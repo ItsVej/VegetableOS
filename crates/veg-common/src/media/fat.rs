@@ -1,4 +1,4 @@
-//! Byte-exact version 1 FAT16 writer. See docs/personalised-install.md for the
+//! Byte-exact version 1 FAT16 writer. See docs/personalised-install-reference.md for the
 //! browser implementation contract. fatfs is an independent reader/verifier.
 use std::io::{Cursor, Read};
 use zeroize::Zeroizing;

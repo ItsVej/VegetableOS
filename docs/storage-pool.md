@@ -7,7 +7,7 @@ and the remaining space as a blank GPT Linux LVM partition named
 (minimum install size **64 GiB**) get a whole-disk OS root and **no workspace
 pool**. The live screen and serial log explicitly report this limitation. A
 small-disk install can run the host but cannot run workspaces without separate
-storage. See [storage overrides](personalised-install.md#root-and-workspace-pool-sizing).
+storage. See [storage overrides](personalised-install-reference.md#root-and-workspace-pool-sizing).
 Existing whole-disk installations are not repartitioned by an OS update.
 
 Fresh installs automatically start Incus, ensure the pool and admit workspaces

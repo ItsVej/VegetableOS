@@ -761,7 +761,7 @@ GPT entry.
 Supported disks from 64 GiB to below the threshold install with a whole-disk OS
 root and **no workspace pool**, reported on screen and serial. Personal configs
 can set a strict versioned root size; the threshold follows that size. Details:
-[personalised installation](../docs/personalised-install.md#root-and-workspace-pool-sizing).
+[personalised installation](../docs/personalised-install-reference.md#root-and-workspace-pool-sizing).
 The installer records the PARTUUID only after creating and verifying a blank
 reservation. A static conditional oneshot after firstboot starts Incus, ensures
 that exact pool and admits workspaces. Signature and conflicting-state checks

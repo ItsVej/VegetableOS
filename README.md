@@ -31,16 +31,16 @@ hub.
 
 ## Get started
 
-VegetableOS is in beta. Signed installer downloads are pending. Building and
-installing from source is the current path for early adopters.
+VegetableOS is in beta. Signed installer downloads are pending. The
+[installation walkthrough](docs/personalised-install.md) takes you from source
+to a running workspace.
 
-1. Prepare a dedicated x86-64 PC with UEFI, a USB drive of at least 8 GB, and
-   a Cloudflare-managed domain with an API token for DNS and Tunnel setup.
-   Back up the target disk. Installation erases it.
-2. Build the generic ISO and the `veg` CLI, then personalise the USB drive
-   using the [installation guide](docs/personalised-install.md).
-3. Boot the first machine as your hub. Sign in to Canopy, then
-   [create an Ubuntu workspace and connect T3 Code](docs/start-work.md).
+1. [Install the `veg` CLI](docs/personalised-install.md#1-get-the-source-and-install-the-cli)
+   and [build the generic ISO](docs/personalised-install.md#2-build-the-generic-iso).
+2. [Personalise an ISO file or USB stick](docs/personalised-install.md#3-create-your-personalised-installer)
+   with your disk choice, owner details and Cloudflare settings.
+3. [Boot your hub and sign in to Canopy](docs/personalised-install.md#4-boot-the-hub-and-open-canopy),
+   then [create a workspace and connect T3 Code](docs/start-work.md).
 
 Read the [workspace guide](docs/workspaces.md) for storage, networking and
 checkpoints. The [Windows provisioning pilot](templates/windows-11/README.md)

@@ -1,69 +1,196 @@
 # Install VegetableOS
 
+Build the generic installer and the `veg` CLI, personalise one USB stick, and
+boot the PC you want to use as your hub. The same stick can add more PCs later.
+
 ## Before you begin
 
-You need a spare 64-bit computer with UEFI boot, a USB drive (at least 8 GB) that can be erased, and another computer to prepare it. Back up the spare computer: installation erases the selected disk, including its existing operating system and files. Disconnect external storage you do not want the installer to consider.
+- **Build computer.** Use an x86-64 Linux host with Git, Rustup, a C compiler
+  and linker, Python 3.11 or later, curl, Docker, OpenSSH, mise and pnpm.
+  The checkout pins Node 24 in mise and pnpm in `package.json`. Check the
+  [build host requirements](dev-bench.md#prerequisites)
+  for Docker, KVM and disk space.
+- **Target computer.** Use a spare x86-64 PC with hardware virtualisation and
+  UEFI boot enabled. For this installer, boot with Secure Boot off. Use an
+  internal drive of at least **167 GiB** for the default workspace storage
+  layout. Drives from **64 GiB** up to that threshold can install the OS
+  without the default workspace pool. See the [storage sizing reference](personalised-install-reference.md#root-and-workspace-pool-sizing).
+- **USB stick.** Use at least **8 GB**, with enough room for the ISO you build.
+  Back it up. Writing the installer erases it.
+- **Owner access.** Have a Cloudflare-managed domain and access to its account
+  dashboard. The wizard opens a link for creating a short-lived API token
+  with the required DNS, Tunnel and Access permissions. Bring an OpenSSH
+  public key or let the wizard generate a dedicated key pair. Keep the private
+  key on your preparation computer.
 
-### Supported-preparation-computer readiness checklist
-Before starting, ensure your environment meets these readiness criteria:
-- [ ] **Preparation computer**: A Linux or macOS workstation with terminal access, the Rust toolchain (for building CLI from source), OpenSSH, and a modern web browser. On macOS, `veg` personalises to a file (`--out`) and runs `veg workspace ssh-config`; writing the stick itself needs Linux or the in-browser configurator.
-- [ ] **Target spare computer**: Dedicated 64-bit x86_64 hardware with UEFI boot enabled (CSM/legacy boot disabled). Connect to wired AC power and preferably wired Ethernet during installation.
-- [ ] **USB flash drive**: At least 8 GB storage capacity. The entire drive will be wiped.
-- [ ] **Cloudflare domain & token**: An active domain on Cloudflare and an API token with Zone DNS and Tunnel permissions for secure ingress.
-- [ ] **Owner access credentials**: Your personal OpenSSH public key (`~/.ssh/id_ed25519.pub` or similar), OR choose to let the `veg` wizard generate a dedicated owner key pair automatically (bringing an existing public key is **not mandatory**).
-- [ ] **Console recovery choice**: Decide whether to configure an optional console password (enabling physical monitor/keyboard login) or rely on SSH with your owner key for emergency recovery. If the console password is skipped, use SSH with your owner key for local recovery. Root password login is disabled.
+Back up the target PC and disconnect any external storage you want to keep.
+Installation erases the disk you select. Prefer wired Ethernet for the first boot.
 
-### Build the installer and CLI
-Signed installer downloads are pending. Set up a Linux host using the
-[development bench requirements](dev-bench.md). From the repository root, build
-the Ubuntu workspace template first, then the generic installer and owner CLI.
+## 1. Get the source and install the CLI
+
+Signed downloads are pending. Clone the repository on your build computer. If
+you already have a Git checkout below `~/Projects/_agent-work/`, use it. The
+template builder checks that path before starting a privileged Docker build.
 
 ```sh
-cargo xtask template
-cargo xtask iso
+mkdir -p "$HOME/Projects/_agent-work"
+git clone https://github.com/ItsVej/VegetableOS.git "$HOME/Projects/_agent-work/VegetableOS"
+cd "$HOME/Projects/_agent-work/VegetableOS"
+
 cargo build --locked --release -p veg-cli
+mkdir -p "$HOME/.local/bin"
+install -m 755 target/release/veg "$HOME/.local/bin/veg"
+export PATH="$HOME/.local/bin:$PATH"
+veg --version
 ```
 
-The ISO is at `target/iso/vegetableos-live.iso` and the CLI is at
-`target/release/veg`. Commands below use `veg` from your PATH. See the
-[image build guide](../image/README.md) for build details.
+The checkout pins the Rust toolchain. Add `$HOME/.local/bin` to your shell's
+PATH if you want to use `veg` in later terminal sessions. You can also run
+`target/release/veg` directly without installing it.
 
-The [browser configurator](personalised-install-reference.md) verifies the ISO
-against a release manifest signed by a [pinned release key](../releases/keys.json).
+## 2. Build the generic ISO
 
-## 1. Personalise your stick
+From the repository root, build the Ubuntu workspace template before the
+installer. Install the pinned Node runtime and JavaScript dependencies first.
+The template builder uses Biome from those dependencies. The Docker build can
+take a while.
 
-Run `veg iso personalize --fleet --iso target/iso/vegetableos-live.iso` from
-your build checkout or supply the local path to the ISO. The CLI wizard guides
-you through setup.
-1. Enter your email, domain and hostnames (or accept recommended defaults).
-2. Follow the guided link to generate your short-lived Cloudflare token and paste it when prompted.
-3. The wizard will detect connected USB storage devices and allow you to select your target USB drive directly. It writes and verifies the personalized image safely without needing manual `dd` commands.
-4. **Important**: Note the 14-day setup code displayed at the end of the process. It is shown exactly once and cannot be retrieved from the USB stick (only a cryptographic hash is stored on the media).
+```sh
+mise install
+mise run install
+mise exec -- cargo xtask template
+mise exec -- cargo xtask iso
+veg iso inspect target/iso/vegetableos-live.iso
+```
 
-A version 1 config with `--config` is for a single-machine stick: drop `--fleet`. There is no automatic version 1 to version 2 upgrade. To create a fleet profile, run `veg iso personalize --fleet` without `--config`.
+The output is `target/iso/vegetableos-live.iso`. Keep this generic ISO as your
+reusable base. It carries no fleet credentials. See the [image build guide](../image/README.md)
+for details.
 
-Under sudo, setup prints the SSH alias block. Add it to your normal user's `~/.ssh/config`; setup does not write any SSH config under sudo. New hub and resume files belong to the invoking user; replaced files keep their owner.
+## 3. Create your personalised installer
 
-Keep the personal installer private: it contains Wi-Fi and tunnel settings. Choose the install disk carefully; unattended installation erases that disk.
+### Run the wizard as your normal user
 
-## 2. Boot the stick & expected progress
+Use fleet mode even if you are starting with one PC. The wizard asks for the
+machine count, including the hub, and how many days the join credential should
+last. The clock starts when you answer the wizard. The expiry appears in the
+wizard review and in `veg iso inspect`.
 
-Insert the USB stick into your spare machine and boot from UEFI USB:
-1. **Unattended installation**: The installer boots the generic secret-free base image, locates the embedded personalized configuration partition, and writes the OS to the target disk.
-2. **Hub claim and reboot**: Before installing the first hub, the installer erases its hub configuration block from the stick and verifies the erasure; failure aborts installation. After installation, the computer reboots. The same stick can then install additional machines awaiting your passkey approval.
-3. **Hub initialization**: On first boot, the hub initializes its local storage pool, brings up network interfaces, and launches the Cloudflare tunnel.
-4. **Ready state**: When ready, the physical console display shows **"Your garden is ready"**, displaying your public dashboard URL and a QR code to open it.
+The wizard also asks for your owner account and SSH key, install disk rule,
+network settings and Cloudflare access. Review the disk rule and whether it
+allows overwriting an existing installation before creating the installer.
 
-## 3. Open your garden
+```sh
+mkdir -p -m 700 "$HOME/vegetableos-media"
+veg iso personalize --fleet --iso target/iso/vegetableos-live.iso \
+  --out "$HOME/vegetableos-media/vegetableos-fleet.iso"
+veg iso inspect "$HOME/vegetableos-media/vegetableos-fleet.iso"
+```
 
-Open the dashboard URL. Enter the emailed Cloudflare code, then enter your setup code on Canopy’s welcome screen. Choose **Create your passkey** and use Touch ID, Windows Hello, or your password manager. Canopy signs you in and opens the dashboard. After that, Cloudflare asks for an email code about once a month per browser. Canopy asks for your passkey again after 12 hours without an open dashboard, 7 days after you signed in, or after the hub restarts.
+On macOS, install the CLI from source as in step 1, copy the generic ISO
+from the Linux build host, and substitute its local path for `--iso`. Use
+a new output filename. If you plan to write with `veg` on Linux or want to
+reuse your answers before the first boot, tell the wizard to save the answers
+to `$HOME/vegetableos-media/vegos.toml`, using the full path in the prompt.
 
-Cloudflare is the front door. Your VegetableOS passkey authorises sign-in and approvals; SSH also requires your owner SSH key. No extra Cloudflare MFA or App Launcher enrollment is needed.
+Keep the setup code printed after creating the media. It is shown once and
+expires in 14 days. Revoke the short-lived Cloudflare API token after setup.
+[Cloudflare setup and token permissions](runbooks/hub-bootstrap.md)
 
-### Recovery and troubleshooting
-- **Lost or expired setup code?** If the setup code expires or is misplaced before passkey enrollment, use the documented [local console recovery](owner-authorisation.md) via SSH with your owner key, or at the physical console if a console password was configured.
-- **Unreachable network?** Verify Ethernet link lights or check Wi-Fi credentials in your config. The machine requires outbound HTTPS access to establish the Cloudflare tunnel.
-- **Target disk errors?** Ensure the machine has an internal disk that meets the minimum size requirements, or specify an exact disk serial in the configuration wizard.
+### Put the installer on one USB stick
 
-For media safety, automation, format contracts and browser configuration, see the [installer reference](personalised-install-reference.md) and [Access runbook](runbooks/access.md).
+Use a local disk imager to write the **whole saved ISO** to **one** stick.
+On Linux, you can instead use the verified CLI writer below with your saved
+TOML. In both cases, choose a fresh stick or fully scrub one with older or
+unknown history before reuse. The ISO, TOML and USB stick contain private
+fleet settings.
+
+On Linux, list the connected drives and identify the USB stick by size,
+model and transport.
+
+```sh
+lsblk -o PATH,SIZE,MODEL,TRAN,TYPE,MOUNTPOINTS
+```
+
+Unmount each of its mounted partitions using your file manager or
+`udisksctl unmount -b /dev/sdX1` with the actual partition path.
+
+For a stick previously written by a disk imager, `dd`, or an older `veg`,
+or one with unknown history, run the full scrub first. Replace `/dev/sdX`
+with the whole USB device you identified. This erases that whole device.
+
+```sh
+sudo "$HOME/.local/bin/veg" iso scrub --full /dev/sdX
+```
+
+To use the **Linux CLI writer**, use the generic ISO and the saved TOML.
+Replace `/dev/sdX` with the whole USB device, such as `/dev/sdb`. Check the
+device shown by `veg`, then type `ERASE`. The CLI verifies the write.
+
+```sh
+sudo "$HOME/.local/bin/veg" iso personalize --fleet \
+  --iso target/iso/vegetableos-live.iso \
+  --config "$HOME/vegetableos-media/vegos.toml" --device /dev/sdX
+```
+
+If you are running the checkout binary directly, substitute
+`"$PWD/target/release/veg"` for `"$HOME/.local/bin/veg"`. This command creates
+fresh media and prints a new Canopy setup code. Use the code for the stick
+you actually boot. If you used a disk imager to copy the saved ISO, keep the
+code from the original wizard.
+
+### Retry before installing the hub
+
+If a write was interrupted before any machine booted the media, reuse
+the saved TOML with the Linux CLI writer or create a fresh file.
+
+```sh
+veg iso personalize --fleet --iso target/iso/vegetableos-live.iso \
+  --config "$HOME/vegetableos-media/vegos.toml" \
+  --out "$HOME/vegetableos-media/vegetableos-retry.iso"
+```
+
+Scrub the earlier copy and keep the setup code from the successful retry.
+After the hub claims the stick, reuse that physical stick for additional
+machines. Recreating media from the unclaimed file could attempt another
+hub claim. See the [installer reference](personalised-install-reference.md#non-interactive-use)
+for single-machine media, overrides and a separately saved `hub.toml`. The
+browser configurator requires a signed release manifest.
+
+## 4. Boot the hub and open Canopy
+
+1. Boot the hub from the USB device in its UEFI boot menu. The first machine
+   to boot the stick becomes the hub. The installer verifies erasure of the
+   hub block, displays the selected disk and starts installation automatically.
+   Review the disk rule in the wizard before booting.
+2. Wait for the installation-complete message and for the machine to power
+   off. Remove the USB stick, keep it for any additional machines, and power
+   the hub on from its internal disk. Wait for the dashboard URL on its console.
+   Read the console error if installation or first boot fails.
+3. Open the dashboard URL, sign in with the emailed Cloudflare code, and enter
+   the Canopy setup code. Choose **Create your passkey**.
+4. Follow [Start work from Canopy](start-work.md) to create a workspace and
+   open it in T3 Code.
+
+## 5. Add machines and retire the media
+
+Boot each additional machine from the **same** stick while the hub is online
+and reachable on the LAN. Install before the join credential expires. When
+each machine powers off after installing, remove the stick and power it on.
+In Canopy, open **Machines → Welcome a machine**. Select the new machine,
+compare its fingerprint with the one on its console, and review the selection.
+Choose **Approve with passkey**. [Fleet adoption](adoption.md)
+
+After the final installation, scrub the stick and each saved ISO. On Linux,
+check the USB path again before running the scrub. These commands clear the
+personalised settings. Repeat the file command for every copy you saved,
+including any retry ISO.
+
+```sh
+sudo "$HOME/.local/bin/veg" iso scrub /dev/sdX
+veg iso scrub "$HOME/vegetableos-media/vegetableos-fleet.iso"
+```
+
+Use the [media recovery guidance](personalised-install-reference.md#one-stick-for-the-fleet-version-2)
+for older or lost media. For an expired setup code or inaccessible dashboard,
+see [owner recovery](owner-authorisation.md) and the [Access runbook](runbooks/access.md).
