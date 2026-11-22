@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ApiError, request } from "@/lib/api";
 import { Button } from "./ui/button";
 
-export function useWorkspaceAction(node: string, name: string, state?: string) {
+export function useWorkspaceAction(node: string, name: string, state?: string, kind?: "windows") {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -18,7 +18,7 @@ export function useWorkspaceAction(node: string, name: string, state?: string) {
     try {
       await request(
         "POST",
-        `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(name)}/${action}`,
+        `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(name)}/${action}${kind === "windows" ? "?kind=windows" : ""}`,
       );
       setMessage(`Workspace ${name} ${action === "start" ? "started" : "stopped"}.`);
     } catch (error) {
@@ -64,16 +64,18 @@ export function WorkspaceAction({
   node,
   name,
   state,
+  kind,
   variant = "outline",
   size = "sm",
 }: {
   node: string;
   name: string;
   state?: string;
+  kind?: "windows";
   variant?: "outline" | "default";
   size?: "sm" | "default";
 }) {
-  const action = useWorkspaceAction(node, name, state);
+  const action = useWorkspaceAction(node, name, state, kind);
   return (
     <>
       <Button

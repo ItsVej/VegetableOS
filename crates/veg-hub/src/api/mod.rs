@@ -5,7 +5,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::StatusCode,
     middleware::{self, Next},
     routing::{get, post},
@@ -1421,7 +1421,7 @@ async fn model_login_start(
     State(s): State<Shared>,
     Path(n): Path<String>,
     headers: axum::http::HeaderMap,
-    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+    Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Value> {
     let provider = params.get("provider").map_or("codex", String::as_str);
     if ![
@@ -1863,19 +1863,37 @@ mod approval_expiry_tests {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum WorkspaceKind {
+    Windows,
+}
+#[derive(Deserialize)]
+struct WorkspaceQuery {
+    kind: Option<WorkspaceKind>,
+}
+
 async fn start_workspace(
     State(s): State<Shared>,
     Path((n, name)): Path<(String, String)>,
+    Query(query): Query<WorkspaceQuery>,
 ) -> Result<Value> {
-    workspace_action(s, n, name, "start").await
+    workspace_action(s, n, name, "start", query).await
 }
 async fn stop_workspace(
     State(s): State<Shared>,
     Path((n, name)): Path<(String, String)>,
+    Query(query): Query<WorkspaceQuery>,
 ) -> Result<Value> {
-    workspace_action(s, n, name, "stop").await
+    workspace_action(s, n, name, "stop", query).await
 }
-async fn workspace_action(s: Shared, n: String, name: String, action: &str) -> Result<Value> {
+async fn workspace_action(
+    s: Shared,
+    n: String,
+    name: String,
+    action: &str,
+    query: WorkspaceQuery,
+) -> Result<Value> {
     if !veg_common::validation::valid_dns(&name, false)
         || name.contains('.')
         || name.len() > 40
@@ -1883,7 +1901,11 @@ async fn workspace_action(s: Shared, n: String, name: String, action: &str) -> R
     {
         return Err(error("invalid workspace name"));
     }
-    let value = node(s, n, vec![format!("workspace-{action}"), name])
+    let prefix = match query.kind {
+        Some(WorkspaceKind::Windows) => "windows",
+        None => "workspace",
+    };
+    let value = node(s, n, vec![format!("{prefix}-{action}"), name])
         .await
         .map_err(|(code, _)| {
             (
@@ -1905,6 +1927,14 @@ fn workspace_result(value: Json<Value>) -> Result<Value> {
             "Workspace not found. Refresh the workspace list.",
         ),
         Some("already_running") => (StatusCode::CONFLICT, "This workspace is already running."),
+        Some("task_paused") => (
+            StatusCode::CONFLICT,
+            "This workspace's task is paused. Open the machine's Recovery panel and clear the pause with your passkey before starting it.",
+        ),
+        Some("upgrade_required") => (
+            StatusCode::CONFLICT,
+            "This workspace needs a configuration upgrade. On the machine, run sudo veg-node workspace upgrade with the workspace name, then start it again.",
+        ),
         _ => (
             StatusCode::CONFLICT,
             "Workspace operation refused. Check this machine and its approved workspace configuration.",
@@ -1930,6 +1960,8 @@ mod workspace_lifecycle_tests {
                 ("busy", 409),
                 ("not_found", 404),
                 ("already_running", 409),
+                ("task_paused", 409),
+                ("upgrade_required", 409),
                 ("private secret", 409),
             ] {
                 let inbox: Shared = Arc::default();
@@ -1940,7 +1972,8 @@ mod workspace_lifecycle_tests {
                     .seen
                     .insert("a".into(), crate::rollup::now());
                 let app = router_session(inbox.clone(), "/unused".into(), 0);
-                let uri = format!("/owner/nodes/a/workspaces/demo/{action}");
+                let query = if status == "ok" { "?kind=windows" } else { "" };
+                let uri = format!("/owner/nodes/a/workspaces/demo/{action}{query}");
                 let call = tokio::spawn(async move {
                     app.oneshot(
                         Request::builder()
@@ -1964,7 +1997,17 @@ mod workspace_lifecycle_tests {
                 };
                 assert_eq!(
                     command["args"],
-                    json!([format!("workspace-{action}"), "demo"])
+                    json!([
+                        format!(
+                            "{}-{action}",
+                            if status == "ok" {
+                                "windows"
+                            } else {
+                                "workspace"
+                            }
+                        ),
+                        "demo"
+                    ])
                 );
                 crate::aggregate::exchange(
                     &mut *inbox.lock().await,
@@ -1975,6 +2018,12 @@ mod workspace_lifecycle_tests {
                 assert_eq!(response.status().as_u16(), expected);
                 let body = to_bytes(response.into_body(), 16384).await.unwrap();
                 assert!(!String::from_utf8_lossy(&body).contains("secret"));
+                if status == "task_paused" {
+                    assert!(String::from_utf8_lossy(&body).contains("clear the pause"));
+                }
+                if status == "upgrade_required" {
+                    assert!(String::from_utf8_lossy(&body).contains("configuration upgrade"));
+                }
             }
         }
     }
@@ -1995,10 +2044,16 @@ mod workspace_lifecycle_tests {
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
             for name in ["Demo", "demo-", "a.b"] {
                 assert_eq!(
-                    workspace_action(Arc::default(), "a".into(), name.into(), action)
-                        .await
-                        .unwrap_err()
-                        .0,
+                    workspace_action(
+                        Arc::default(),
+                        "a".into(),
+                        name.into(),
+                        action,
+                        WorkspaceQuery { kind: None }
+                    )
+                    .await
+                    .unwrap_err()
+                    .0,
                     StatusCode::BAD_REQUEST
                 );
             }

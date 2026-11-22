@@ -1,8 +1,9 @@
 //! Task handles travel only on the host control socket and Incus stdin file channel.
 use serde_json::json;
-use std::{collections::BTreeMap, fs};
+use std::{collections::BTreeMap, fs, path::Path};
 
 const GUEST_FILE: &str = "/run/veg-task-token";
+pub(crate) const START_PAUSED: &str = "workspace task is paused";
 
 fn guest(project: &str, deliver: Option<&str>) -> Result<(), String> {
     let instance = format!("ws-{project}");
@@ -30,8 +31,7 @@ fn guest(project: &str, deliver: Option<&str>) -> Result<(), String> {
         .map_err(|_| "guest task token file transfer failed".into())
 }
 
-pub(crate) fn start(project: &str, running: bool) -> Result<bool, String> {
-    let dir = crate::snapshot::directory(project)?;
+fn start_bindings(dir: &Path, running: bool) -> Result<(bool, BTreeMap<String, String>), String> {
     let pending = dir.join("broker-tokens.json");
     let restored = pending.try_exists().map_err(|e| e.to_string())?;
     let delivered = dir.join("delivered-binding.json");
@@ -43,6 +43,28 @@ pub(crate) fn start(project: &str, running: bool) -> Result<bool, String> {
         } else {
             BTreeMap::new()
         };
+    if tokens.len() > 1 {
+        return Err("restore requires at most one active task for guest delivery".into());
+    }
+    Ok((restored, tokens))
+}
+
+pub(crate) fn check_start(project: &str, running: bool) -> Result<(), String> {
+    let dir = crate::snapshot::directory(project)?;
+    let (_, tokens) = start_bindings(&dir, running)?;
+    let task = tokens.keys().next().map_or(project, String::as_str);
+    let paused = crate::panic::broker_request(&json!({"command":"paused_tasks"}))?;
+    let paused: Vec<String> =
+        serde_json::from_str(&paused).map_err(|_| "invalid broker pause state")?;
+    if paused.iter().any(|name| name == task) {
+        return Err(START_PAUSED.into());
+    }
+    Ok(())
+}
+
+pub(crate) fn start(project: &str, running: bool) -> Result<bool, String> {
+    let dir = crate::snapshot::directory(project)?;
+    let (restored, tokens) = start_bindings(&dir, running)?;
     let mut task = project.to_owned();
     let mut replaced = true;
     let token = if tokens.is_empty() {
@@ -53,9 +75,6 @@ pub(crate) fn start(project: &str, running: bool) -> Result<bool, String> {
             &json!({"command":"issue","workspace":project,"task":project,"ttl":86400}),
         )?
     } else {
-        if tokens.len() != 1 {
-            return Err("restore requires at most one active task for guest delivery".into());
-        }
         let (bound_task, token) = tokens
             .into_iter()
             .next()
@@ -157,6 +176,32 @@ pub(crate) fn stop(project: &str, running: bool) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::{cell::RefCell, rc::Rc};
+
+    #[test]
+    fn start_preflight_preserves_pause_for_the_restored_task() {
+        let root = tempfile::tempdir().unwrap();
+        crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+        let dir = crate::snapshot::directory("demo").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("broker-tokens.json"),
+            br#"{"restored":"capability"}"#,
+        )
+        .unwrap();
+        crate::panic::EFFECT.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(|effect, args| {
+                assert_eq!(effect, "broker-request");
+                assert_eq!(args, json!({"command":"paused_tasks"}));
+                Ok(json!("[\"restored\"]"))
+            }));
+        });
+        assert_eq!(
+            check_start("demo", false).unwrap_err(),
+            "workspace task is paused"
+        );
+        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+        crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    }
 
     #[test]
     fn delivery_uses_only_stdin_file_channel_and_stop_revokes() {

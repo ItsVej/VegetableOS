@@ -11,7 +11,7 @@ import { Icon } from "./shell";
 import { StartWork, type Setup } from "./start-work";
 import { Button } from "./ui/button";
 import { type Machine, VegIcon } from "./vegetables";
-import { ActionMessages, useWorkspaceAction } from "./workspace-action";
+import { ActionMessages, useWorkspaceAction, WorkspaceAction } from "./workspace-action";
 import { StatusPill } from "./workspace-status";
 
 const machineState = (state: string) => (state.toLowerCase() === "ready" ? "Online" : state);
@@ -485,6 +485,9 @@ export function Workspaces({
                   {pilot.cpus && <span>{pilot.cpus} vCPU</span>}
                   {pilot.memory && <span>{spaced(pilot.memory)} RAM</span>}
                 </p>
+                <div className="workspace-card-foot">
+                  <WorkspaceAction node={node} name={pilot.name} state={pilot.state} kind="windows" />
+                </div>
                 <details>
                   <summary>Incus console</summary>
                   <p>Use an Incus client connected to {machineName} with a SPICE viewer.</p>

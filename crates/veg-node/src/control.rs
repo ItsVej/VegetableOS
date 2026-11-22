@@ -225,7 +225,12 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             serde_json::from_str::<veg_common::adoption_control::Sign>(body)
                 .is_ok_and(|r| r.valid())
         }
-        [verb, name] if verb == "workspace-start" || verb == "workspace-stop" => {
+        [verb, name]
+            if matches!(
+                verb.as_str(),
+                "workspace-start" | "workspace-stop" | "windows-start" | "windows-stop"
+            ) =>
+        {
             crate::workspace::validate_name(name).is_ok()
         }
         [verb, task] if verb == "prepare-clear-pause" => crate::panic::validate_task(task).is_ok(),
@@ -420,6 +425,8 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     match args[0].as_str() {
         "workspace-start" => crate::workspace::owner_lifecycle("start", &args[1]),
         "workspace-stop" => crate::workspace::owner_lifecycle("stop", &args[1]),
+        "windows-start" => crate::windows_workspace::lifecycle(true, &args[1]),
+        "windows-stop" => crate::windows_workspace::lifecycle(false, &args[1]),
         "bootstrap" => bootstrap_relay(&args[1]),
         "workspace-snapshots" => crate::snapshot::owner_list(&args[1]),
         "prepare-restore" => crate::snapshot::owner_prepare_restore(&args[1], &args[2]),

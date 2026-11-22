@@ -484,13 +484,17 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
                     }
                     Ok(Some(instance))
                 })?;
+                let windows = crate::windows_workspace::running()?;
                 for (project, _) in allocations {
                     crate::panic::broker_request(
-                        &json!({"command":"pause_workspace","workspace":project}),
+                        &json!({"command":"invalidate_workspace","workspace":project}),
                     )?;
                 }
                 for (project, instance) in running {
                     ws::maintenance_stop(&project, &instance)?;
+                }
+                for name in windows {
+                    crate::windows_workspace::set_state(&name, false)?;
                 }
                 record["boot_id"] = json!(
                     fs::read_to_string("/proc/sys/kernel/random/boot_id")
@@ -980,7 +984,14 @@ mod tests {
             assert_eq!(read().unwrap()["state"], "staged");
             assert_eq!(read().unwrap()["pending_health"], true);
             apply().unwrap();
+            crate::incus::TEST_API.with(|slot| {
+                *slot.borrow_mut() = Some(Box::new(|method, path| {
+                    assert_eq!((method, path), ("GET", "/instances?recursion=1"));
+                    Ok(Some(json!([])))
+                }));
+            });
             worker("apply").unwrap();
+            crate::incus::TEST_API.with(|slot| *slot.borrow_mut() = None);
             assert!(
                 calls
                     .borrow()

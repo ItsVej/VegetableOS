@@ -46,6 +46,7 @@ export type Setup = {
       }[]
     | null;
   windows_pilots?: { name: string; state: string; cpus?: string | null; memory?: string | null }[] | null;
+  windows_template?: { id: string; system_disk_gib: number } | null;
   workspace_listing?: "available" | "unavailable";
   workspace_status?: Step;
   chatgpt: Step & { managed_by_hub?: boolean };
@@ -243,6 +244,7 @@ export function StartWork({
   // null follows the default: the whole machine when it is free, otherwise a custom size.
   const [wholeChoice, setWholeChoice] = useState<boolean | null>(null);
   const [created, setCreated] = useState("");
+  const [preferWindows, setPreferWindows] = useState(false);
   const [allocation, setAllocation] = useState<Setup["defaults"] | null>(null);
   const machines = useMachines();
   const nodes: { node: string; name?: string; role?: string; model?: string }[] =
@@ -282,7 +284,18 @@ export function StartWork({
   const wholeAvailable = Boolean(
     data?.resource_availability && data.whole_machine_available && data.workspaces?.length === 0,
   );
-  const wholeMachine = wholeChoice ?? wholeAvailable;
+  const windows = preferWindows ? data?.windows_template : null;
+  const wholeMachine = !windows && (wholeChoice ?? wholeAvailable);
+  const defaults =
+    data && windows
+      ? {
+          ...data.defaults,
+          size_gib: Math.min(
+            data.defaults.size_gib,
+            Math.max(0, data.capacity.size_gib - windows.system_disk_gib),
+          ),
+        }
+      : data?.defaults;
   const setWholeMachine = setWholeChoice;
   const returnFocus = useRef<HTMLElement | null>(null);
   const returnFocusLabel = useRef("");
@@ -313,11 +326,16 @@ export function StartWork({
     setStep(s);
     setWholeMachine(null);
     setAllocation(null);
+    setPreferWindows(false);
     setMessage("");
     setCreated("");
   };
   async function submit(form: HTMLFormElement) {
     if (!data || !node || busy) return;
+    if (step === "New workspace" && preferWindows && !windows) {
+      setMessage("The private Windows image is no longer available on this machine.");
+      return;
+    }
     setBusy(true);
     setMessage("");
     const fields = new FormData(form);
@@ -327,19 +345,19 @@ export function StartWork({
         const result = (await request("POST", `/owner/nodes/${encodeURIComponent(node)}/workspaces`, {
           name: fields.get("name"),
           template: fields.get("template"),
-          size_gib: Number(fields.get("size_gib") ?? data.defaults.size_gib),
+          size_gib: Number(fields.get("size_gib") ?? defaults?.size_gib),
           vcpu: Number(fields.get("vcpu") ?? data.defaults.vcpu),
           memory_gib: Number(fields.get("memory_gib") ?? data.defaults.memory_gib),
           t3_connect: fields.has("t3_connect"),
           whole_machine: wholeMachine,
-        })) as { operation?: unknown } | null;
+        })) as { operation?: unknown; workspace?: string } | null;
         if (result && typeof result === "object" && "operation" in result) {
           // Older machines still ask for a creation passkey.
           await client.invalidateQueries({ queryKey: ["approvals"] });
           setMessage("Ready for your approval. The workspace stays off until you start it.");
         } else {
           await client.invalidateQueries({ queryKey: ["start-work"] });
-          setCreated(name);
+          setCreated(result?.workspace ?? name);
           setMessage("Created");
         }
       } else {
@@ -392,9 +410,14 @@ export function StartWork({
         {step === "New workspace" && created && node ? (
           <div role="status">
             <p>Workspace {created} is ready. It stays off until you start it.</p>
+            {windows && <WorkspaceAction node={node} state="Stopped" name={created} kind="windows" />}
             <a
               className="setup-primary"
-              href={`/workspaces/${encodeURIComponent(node)}/${encodeURIComponent(created)}/setup`}
+              href={
+                windows
+                  ? "/workspaces"
+                  : `/workspaces/${encodeURIComponent(node)}/${encodeURIComponent(created)}/setup`
+              }
             >
               Open {created}
             </a>
@@ -428,6 +451,21 @@ export function StartWork({
                 {data.workspace_status.reason}
               </p>
             )}
+            {data.windows_template && (
+              <label>
+                Operating system
+                <select
+                  value={windows ? "windows" : "ubuntu"}
+                  onChange={(event) => {
+                    setPreferWindows(event.currentTarget.value === "windows");
+                    setAllocation(null);
+                  }}
+                >
+                  <option value="ubuntu">Ubuntu</option>
+                  <option value="windows">Windows 11 Pro</option>
+                </select>
+              </label>
+            )}
             <label>
               Workspace name
               <input
@@ -436,52 +474,54 @@ export function StartWork({
                 name="name"
                 required
                 aria-describedby="workspace-name-help"
-                pattern={"[a-z]([a-z0-9\\-]{0,38}[a-z0-9])?"}
-                maxLength={40}
+                pattern={windows ? "[a-z]([a-z0-9\\-]{0,34}[a-z0-9])?" : "[a-z]([a-z0-9\\-]{0,38}[a-z0-9])?"}
+                maxLength={windows ? 36 : 40}
               />
             </label>
             <small id="workspace-name-help">
-              1–40 characters. Start with a lowercase letter; use lowercase letters, numbers and dashes. End
-              with a letter or number.
+              1–{windows ? 36 : 40} characters. Start with a lowercase letter; use lowercase letters, numbers
+              and dashes. End with a letter or number.
             </small>
-            <fieldset className="workspace-modes">
-              <legend>How much of this machine?</legend>
-              <label className="workspace-mode" data-selected={wholeMachine}>
-                <input
-                  type="radio"
-                  name="sizing"
-                  checked={wholeMachine}
-                  disabled={!wholeAvailable}
-                  aria-describedby="single-workspace-help"
-                  onChange={() => setWholeMachine(true)}
-                />
-                <span>
-                  <strong>Whole machine (recommended)</strong>
-                  <small>All available CPU, memory and workspace storage, after host reserves.</small>
-                </span>
-              </label>
-              <label className="workspace-mode" data-selected={!wholeMachine}>
-                <input
-                  type="radio"
-                  name="sizing"
-                  checked={!wholeMachine}
-                  onChange={() => setWholeMachine(false)}
-                />
-                <span>
-                  <strong>Custom size</strong>
-                  <small>Choose limits and leave room for other workspaces.</small>
-                </span>
-              </label>
-              <p id="single-workspace-help" className="help">
-                {!data.resource_availability
-                  ? "Whole machine needs resource availability from the machine. Update the node or check its capacity, then reopen this form."
-                  : wholeAvailable
-                    ? "Whole machine needs an empty machine. Sizes stay fixed; delete this workspace before creating another."
-                    : data.whole_machine
-                      ? `This machine is reserved for ${data.whole_machine}. Delete it before creating another workspace.`
-                      : "Whole machine is unavailable because this machine already has workspaces, including stopped ones. Custom size is selected instead."}
-              </p>
-            </fieldset>
+            {!windows && (
+              <fieldset className="workspace-modes">
+                <legend>How much of this machine?</legend>
+                <label className="workspace-mode" data-selected={wholeMachine}>
+                  <input
+                    type="radio"
+                    name="sizing"
+                    checked={wholeMachine}
+                    disabled={!wholeAvailable}
+                    aria-describedby="single-workspace-help"
+                    onChange={() => setWholeMachine(true)}
+                  />
+                  <span>
+                    <strong>Whole machine (recommended)</strong>
+                    <small>All available CPU, memory and workspace storage, after host reserves.</small>
+                  </span>
+                </label>
+                <label className="workspace-mode" data-selected={!wholeMachine}>
+                  <input
+                    type="radio"
+                    name="sizing"
+                    checked={!wholeMachine}
+                    onChange={() => setWholeMachine(false)}
+                  />
+                  <span>
+                    <strong>Custom size</strong>
+                    <small>Choose limits and leave room for other workspaces.</small>
+                  </span>
+                </label>
+                <p id="single-workspace-help" className="help">
+                  {!data.resource_availability
+                    ? "Whole machine needs resource availability from the machine. Update the node or check its capacity, then reopen this form."
+                    : wholeAvailable
+                      ? "Whole machine needs an empty machine. Sizes stay fixed; delete this workspace before creating another."
+                      : data.whole_machine
+                        ? `This machine is reserved for ${data.whole_machine}. Delete it before creating another workspace.`
+                        : "Whole machine is unavailable because this machine already has workspaces, including stopped ones. Custom size is selected instead."}
+                </p>
+              </fieldset>
+            )}
             <fieldset className="workspace-resources">
               <legend>{wholeMachine ? "Whole machine allocation" : "Resource limits"}</legend>
               <p className="help">
@@ -519,9 +559,14 @@ export function StartWork({
                       ["size_gib", "Workspace disk", "GiB", 1024],
                     ] as const
                   ).map(([key, label, unit, ceiling]) => {
-                    const available = data.resource_availability?.[key] ?? data.capacity[key];
+                    const available = Math.max(
+                      0,
+                      (data.resource_availability?.[key] ?? data.capacity[key]) -
+                        (key === "size_gib" ? (windows?.system_disk_gib ?? 0) : 0),
+                    );
+                    const minimum = windows ? { vcpu: 2, memory_gib: 4, size_gib: 1 }[key] : 1;
                     const limit = wholeMachine ? available : Math.min(available, ceiling);
-                    const amount = wholeMachine ? available : (allocation ?? data.defaults)[key];
+                    const amount = wholeMachine ? available : (allocation ?? defaults ?? data.defaults)[key];
                     return (
                       <div className="workspace-resource" key={key}>
                         <label htmlFor={`workspace-${key}`}>
@@ -548,16 +593,19 @@ export function StartWork({
                           type="number"
                           disabled={wholeMachine}
                           name={key}
-                          min={1}
+                          min={minimum}
                           max={limit}
                           value={amount || ""}
                           required
                           onChange={(e) =>
-                            setAllocation({ ...(allocation ?? data.defaults), [key]: e.target.valueAsNumber })
+                            setAllocation({
+                              ...(allocation ?? defaults ?? data.defaults),
+                              [key]: e.target.valueAsNumber,
+                            })
                           }
                         />
                         <small id={`workspace-${key}-help`}>
-                          {wholeMachine ? "Fixed at creation" : `Choose 1–${limit} ${unit}`}
+                          {wholeMachine ? "Fixed at creation" : `Choose ${minimum}–${limit} ${unit}`}
                         </small>
                       </div>
                     );
@@ -568,8 +616,8 @@ export function StartWork({
                 <summary>Resource details</summary>
                 <p className="help">
                   vCPUs are logical processors. These are fixed limits, not live usage. Disk capacity is
-                  consumed as you write; snapshots share the storage pool. A separate 15 GiB system disk is
-                  included.
+                  consumed as you write; snapshots share the storage pool. A separate{" "}
+                  {windows?.system_disk_gib ?? 15} GiB system disk is included.
                 </p>
                 {!wholeMachine && (
                   <p className="help">
@@ -578,30 +626,33 @@ export function StartWork({
                   </p>
                 )}
               </details>
-              <input type="hidden" name="template" value={data.template} />
+              <input type="hidden" name="template" value={windows?.id ?? data.template} />
               <details>
                 <summary>System version</summary>
-                <p>{data.template}</p>
+                <p>{windows ? "Windows 11 Pro" : data.template}</p>
               </details>
             </fieldset>
-            <div>
-              <label className="workspace-check">
-                <input
-                  type="checkbox"
-                  name="t3_connect"
-                  defaultChecked
-                  aria-describedby="workspace-t3-help"
-                />
-                <strong>Allow T3 Connect (recommended)</strong>
-              </label>
-              <p id="workspace-t3-help" className="help">
-                Open this workspace from T3 Code and T3 mobile with your T3 account. Use a dedicated T3
-                account for the fleet. Uncheck to connect over SSH only.
-              </p>
-            </div>
+            {!windows && (
+              <div>
+                <label className="workspace-check">
+                  <input
+                    type="checkbox"
+                    name="t3_connect"
+                    defaultChecked
+                    aria-describedby="workspace-t3-help"
+                  />
+                  <strong>Allow T3 Connect (recommended)</strong>
+                </label>
+                <p id="workspace-t3-help" className="help">
+                  Open this workspace from T3 Code and T3 mobile with your T3 account. Use a dedicated T3
+                  account for the fleet. Uncheck to connect over SSH only.
+                </p>
+              </div>
+            )}
             <p className="help">
-              Internet, local network and SSH to your other workspaces are on by default. Change them later in
-              the workspace’s Network tab.
+              {windows
+                ? "This Windows workspace starts offline. Use the Incus console for Windows first-run setup."
+                : "Internet, local network and SSH to your other workspaces are on by default. Change them later in the workspace’s Network tab."}
             </p>
             <p className="help">
               Capacity is checked again on the machine. The workspace is created stopped.
@@ -616,6 +667,7 @@ export function StartWork({
               className="setup-primary"
               disabled={
                 busy ||
+                (preferWindows && !windows) ||
                 (wholeMachine && !data.whole_machine_available) ||
                 Boolean(data.whole_machine) ||
                 Boolean(data.availability_error) ||
@@ -623,8 +675,13 @@ export function StartWork({
                 data.defaults.size_gib < 1 ||
                 data.defaults.vcpu < 1 ||
                 data.defaults.memory_gib < 1 ||
-                data.workspace_status?.state === "unavailable" ||
-                data.workspace_status?.state === "in progress"
+                (Boolean(windows) &&
+                  ((defaults?.size_gib ?? 0) < 1 ||
+                    data.defaults.vcpu < 2 ||
+                    data.defaults.memory_gib < 4)) ||
+                (!windows &&
+                  (data.workspace_status?.state === "unavailable" ||
+                    data.workspace_status?.state === "in progress"))
               }
               type="submit"
             >

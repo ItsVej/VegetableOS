@@ -1,0 +1,245 @@
+//! Owner-controlled Windows VMs with private, node-local images and no guest network.
+use crate::{incus::api, workspace};
+use serde_json::{Value, json};
+
+pub(crate) const TEMPLATE: &str = "windows-11-pro";
+pub(crate) const ROOT_GIB: u64 = 72;
+
+pub(crate) fn is_pilot(instance: &Value) -> bool {
+    instance["type"] == "virtual-machine"
+        && instance["expanded_config"]["image.os"] == "Windows"
+        && instance["config"]["user.vegetableos.windows-pilot"] == "true"
+}
+
+fn devices(name: &str, root: &str) -> Value {
+    json!({
+        "root":{"type":"disk","pool":"workspaces","path":"/","size":root,"io.bus":"nvme"},
+        "data":{"type":"disk","pool":"workspaces","source":format!("{name}-data"),"io.bus":"nvme"},
+        "vtpm":{"type":"tpm"}
+    })
+}
+
+fn validate(instance: &Value, name: &str) -> Result<(), String> {
+    workspace::validate_name(name)?;
+    let config = &instance["expanded_config"];
+    let root = instance["expanded_devices"]["root"]["size"]
+        .as_str()
+        .ok_or("Windows system disk size is missing")?;
+    if name.starts_with("ws-")
+        || instance["name"] != name
+        || instance["architecture"] != "x86_64"
+        || instance["ephemeral"] != false
+        || !is_pilot(instance)
+        || config["security.secureboot"] != "true"
+        || config["security.guestapi"] != "false"
+        || !config["boot.autostart"].is_null() && config["boot.autostart"] != "false"
+        || !config["limits.cpu"]
+            .as_str()
+            .and_then(|v| v.parse::<u16>().ok())
+            .is_some_and(|v| (2..=64).contains(&v))
+        || !config["limits.memory"]
+            .as_str()
+            .and_then(|v| workspace::size_gib(v).ok())
+            .is_some_and(|v| (4..=256).contains(&v))
+        || workspace::size_gib(root)? < 64
+        || instance["expanded_devices"] != devices(name, root)
+        || config.as_object().is_none_or(|c| {
+            c.keys().any(|key| {
+                !key.starts_with("image.")
+                    && !key.starts_with("volatile.")
+                    && !matches!(
+                        key.as_str(),
+                        "security.secureboot"
+                            | "security.guestapi"
+                            | "limits.cpu"
+                            | "limits.memory"
+                            | "boot.autostart"
+                            | "user.vegetableos.windows-pilot"
+                    )
+            })
+        })
+    {
+        return Err("Windows workspace isolation configuration changed".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn image() -> Result<Option<String>, String> {
+    let Some(alias) = api("GET", &format!("/images/aliases/{TEMPLATE}"), None, true)? else {
+        return Ok(None);
+    };
+    let fingerprint = alias["target"]
+        .as_str()
+        .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("Windows image fingerprint invalid")?;
+    let image = api("GET", &format!("/images/{fingerprint}"), None, true)?
+        .ok_or("Windows image is missing")?;
+    if image["public"] != false
+        || image["type"] != "virtual-machine"
+        || image["architecture"] != "x86_64"
+        || image["properties"]["os"] != "Windows"
+        || image["properties"]["release"] != "11-Pro"
+    {
+        return Err("Windows image must be a private Windows x64 VM".into());
+    }
+    Ok(Some(fingerprint.into()))
+}
+
+pub(crate) fn create(request: crate::start_work::Request) -> Result<Value, String> {
+    let (Some(cpu @ 2..=64), Some(memory @ 4..=256), Some(size @ 1..=1024)) =
+        (request.vcpu, request.memory_gib, request.size_gib)
+    else {
+        return Err(
+            "Windows requires custom resources: at least 2 vCPU, 4 GiB RAM, and a data disk".into(),
+        );
+    };
+    workspace::validate_name(&request.name)?;
+    let name = format!("win-{}", request.name);
+    workspace::validate_name(&name)?;
+    if request.t3_connect == Some(true) || request.whole_machine == Some(true) {
+        return Err("Windows requires custom resources without T3 Connect".into());
+    }
+
+    let _lock = workspace::operation_lock()?;
+    crate::panic::allow_operations()?;
+    crate::vsock::check()?;
+    let rows = crate::start_work::instances()?;
+    crate::start_work::check_exclusive(&rows, false, None)?;
+    let (cpu_left, memory_left) = crate::start_work::whole_capacity(&rows)?;
+    if cpu > cpu_left || memory > memory_left {
+        return Err("CPU or memory availability changed. Lower the limits, refresh availability and prepare approval again.".into());
+    }
+    let fingerprint = image()?.ok_or("Private Windows image is unavailable on this machine")?;
+    let instance_path = format!("/instances/{name}");
+    let data = format!("{name}-data");
+    let data_path = format!("/storage-pools/workspaces/volumes/custom/{data}");
+    if api("GET", &instance_path, None, true)?.is_some() {
+        return Err("Windows workspace or its data disk already exists".into());
+    }
+    let config = json!({"size":format!("{size}GiB"),"user.vegetableos.windows-workspace":name});
+    let pending = api("GET", &data_path, None, true)?;
+    if let Some(volume) = &pending
+        && (volume["content_type"] != "block"
+            || volume["config"]["size"] != config["size"]
+            || volume["config"]["user.vegetableos.windows-workspace"] != name
+            || !volume["used_by"].as_array().is_some_and(Vec::is_empty))
+    {
+        return Err("Windows workspace or its data disk already exists".into());
+    }
+    crate::pool::workspace_admit(ROOT_GIB + if pending.is_none() { size } else { 0 })
+        .map_err(|_| "Insufficient workspace storage for the Windows system and data disks")?;
+    if pending.is_none() {
+        api(
+            "POST",
+            "/storage-pools/workspaces/volumes/custom",
+            Some(&json!({"name":data,"type":"custom","content_type":"block","config":config})),
+            false,
+        )?;
+    }
+    let spec = json!({
+        "name":name,"type":"virtual-machine","architecture":"x86_64","profiles":[],
+        "config":{
+            "user.vegetableos.windows-pilot":"true","image.os":"Windows","boot.autostart":"false",
+            "security.secureboot":"true","security.guestapi":"false",
+            "limits.cpu":cpu.to_string(),"limits.memory":format!("{memory}GiB")
+        },
+        "devices":devices(&name, &format!("{ROOT_GIB}GiB")),
+        "source":{"type":"image","fingerprint":fingerprint}
+    });
+    api("POST", "/instances", Some(&spec), false)?;
+    let result = api("GET", &instance_path, None, false)?
+        .ok_or("Windows workspace missing after creation")?;
+    validate(&result, &name)?;
+    Ok(json!({"status":"created","workspace":name,"t3_connect":false}))
+}
+
+pub(crate) fn lifecycle(start: bool, name: &str) -> Result<Value, String> {
+    workspace::validate_name(name)?;
+    let result = (|| -> Result<&str, String> {
+        let _lock = workspace::operation_lock()?;
+        let path = format!("/instances/{name}");
+        let Some(instance) = api("GET", &path, None, true)? else {
+            return Ok("not_found");
+        };
+        if !is_pilot(&instance) {
+            return Ok("not_found");
+        }
+        validate(&instance, name)?;
+        if start {
+            crate::panic::allow_operations()?;
+            crate::pool::run(&["admit".into()])?;
+            crate::vsock::check()?;
+        }
+        match (start, instance["status_code"].as_u64()) {
+            (true, Some(103)) => return Ok("already_running"),
+            (false, Some(102)) => return Ok("ok"),
+            (true, Some(102)) | (false, Some(103)) => (),
+            _ => return Ok("busy"),
+        }
+        set_state(name, start)?;
+        Ok("ok")
+    })();
+    let status = match result {
+        Ok(status) => status,
+        Err(error) if error == workspace::BUSY => "busy",
+        Err(_) => "refused",
+    };
+    Ok(json!({"status":status,"workspace":name}))
+}
+
+pub(crate) fn running() -> Result<Vec<String>, String> {
+    let rows = api("GET", "/instances?recursion=1", None, false)?.ok_or("missing instances")?;
+    let mut names = Vec::new();
+    for instance in rows.as_array().ok_or("invalid instances")? {
+        if !is_pilot(instance) || instance["status_code"] == 102 {
+            continue;
+        }
+        if instance["status_code"] != 103 {
+            return Err(
+                "Windows workspace must exit its current operation before updating the machine"
+                    .into(),
+            );
+        }
+        let name = instance["name"]
+            .as_str()
+            .ok_or("missing Windows workspace name")?;
+        validate(instance, name)?;
+        names.push(name.to_owned());
+    }
+    Ok(names)
+}
+
+// Called with the workspace operation lock. Incus shuts down the guest cleanly.
+pub(crate) fn set_state(name: &str, start: bool) -> Result<(), String> {
+    workspace::validate_name(name)?;
+    if start {
+        crate::panic::allow_operations()?;
+    }
+    let action = if start { "start" } else { "stop" };
+    api(
+        "PUT",
+        &format!("/instances/{name}/state"),
+        Some(&json!({"action":action,"timeout":60,"force":false,"stateful":false})),
+        false,
+    )?;
+    Ok(())
+}
+
+#[test]
+fn windows_start_refuses_host_mounts_and_network_devices() {
+    let name = "win11-pilot";
+    let mut instance = json!({
+        "name":name,"architecture":"x86_64","type":"virtual-machine","ephemeral":false,
+        "config":{"user.vegetableos.windows-pilot":"true"},
+        "expanded_config":{"image.os":"Windows","security.secureboot":"true","security.guestapi":"false","limits.cpu":"2","limits.memory":"6GiB"},
+        "expanded_devices":devices(name,"72GiB")
+    });
+    validate(&instance, name).unwrap();
+    for device in [
+        json!({"type":"disk","source":"/","path":"C:\\"}),
+        json!({"type":"nic","nictype":"bridged","parent":"vegbr-ws"}),
+    ] {
+        instance["expanded_devices"]["extra"] = device;
+        assert!(validate(&instance, name).is_err());
+    }
+}

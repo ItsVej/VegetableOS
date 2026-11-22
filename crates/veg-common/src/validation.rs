@@ -346,6 +346,11 @@ pub fn workspace_prepare_message(message: &str) -> &str {
         | "The configured model broker is unreachable. Start veg-broker.service before continuing." => {
             message
         }
+        "Private Windows image is unavailable on this machine"
+        | "Windows workspace or its data disk already exists"
+        | "Insufficient workspace storage for the Windows system and data disks"
+        | "Windows requires custom resources: at least 2 vCPU, 4 GiB RAM, and a data disk"
+        | "Windows requires custom resources without T3 Connect" => message,
         _ => "This machine could not prepare the workspace. Check the machine and try again.",
     }
 }

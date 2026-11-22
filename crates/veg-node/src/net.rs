@@ -627,16 +627,16 @@ fn normalize(mut object: Value) -> Value {
 }
 #[cfg(test)]
 fn validate_at(live: &Value, addresses: &[String]) -> Result<(), String> {
-    validate_fence(live, objects_at(addresses), TABLE)
+    validate_fence(live.clone(), objects_at(addresses), TABLE)
 }
-fn validate_fence(live: &Value, objects: Vec<Value>, table: &str) -> Result<(), String> {
+fn validate_fence(mut live: Value, objects: Vec<Value>, table: &str) -> Result<(), String> {
     let expected: Vec<_> = objects.into_iter().map(normalize).collect();
     let mut actual = Vec::new();
-    for object in live["nftables"]
-        .as_array()
+    for mut object in live["nftables"]
+        .as_array_mut()
         .ok_or("missing nftables rules")?
+        .drain(..)
     {
-        let mut object = object.clone();
         if object.get("metainfo").is_some() {
             continue;
         }
@@ -697,14 +697,13 @@ fn validate_fence(live: &Value, objects: Vec<Value>, table: &str) -> Result<(), 
     // each chain: membership alone would accept an accept-before-drop rewrite.
     for family in ["bridge", "inet", "arp"] {
         for chain in ["prerouting", "input", "forward", "output"] {
-            let rules = |items: &[Value]| {
-                items
-                    .iter()
-                    .filter(|o| o["rule"]["family"] == family && o["rule"]["chain"] == chain)
-                    .cloned()
-                    .collect::<Vec<_>>()
-            };
-            if rules(&actual) != rules(&expected) {
+            let in_chain =
+                |o: &&Value| o["rule"]["family"] == family && o["rule"]["chain"] == chain;
+            if !actual
+                .iter()
+                .filter(in_chain)
+                .eq(expected.iter().filter(in_chain))
+            {
                 return Err(format!("{table} nftables rule order changed; refusing"));
             }
         }
@@ -829,7 +828,7 @@ pub fn check() -> Result<(), String> {
     check_bridge()?;
     let rules = crate::workspace::command("/usr/sbin/nft", &["-j", "list", "ruleset"], None)?;
     validate_fence(
-        &serde_json::from_str(&rules).map_err(|e| e.to_string())?,
+        serde_json::from_str(&rules).map_err(|e| e.to_string())?,
         approved_workspace_objects(&crate::t3_access::ssh_addresses()?)?,
         TABLE,
     )
@@ -872,18 +871,17 @@ fn install_workspace_fence(addresses: &[String]) -> Result<(), String> {
             .into_iter()
             .map(|o| json!({"add":o})),
     );
-    crate::workspace::command(
-        "/usr/sbin/nft",
-        &["-j", "-f", "-"],
-        Some(&json!({"nftables":commands}).to_string()),
-    )?;
+    let transaction =
+        serde_json::to_string(&std::collections::BTreeMap::from([("nftables", commands)]))
+            .map_err(|e| e.to_string())?;
+    crate::workspace::command("/usr/sbin/nft", &["-j", "-f", "-"], Some(&transaction))?;
     let live: Value = serde_json::from_str(&crate::workspace::command(
         "/usr/sbin/nft",
         &["-j", "list", "ruleset"],
         None,
     )?)
     .map_err(|e| e.to_string())?;
-    validate_fence(&live, approved_workspace_objects(addresses)?, TABLE)
+    validate_fence(live, approved_workspace_objects(addresses)?, TABLE)
 }
 
 /// Install every guest-class fence before Incus can recover any instance.
@@ -925,7 +923,7 @@ fn incus_fence_with(
         let live: Value =
             serde_json::from_str(&run("/usr/sbin/nft", &["-j", "list", "ruleset"], None)?)
                 .map_err(|e| e.to_string())?;
-        validate_fence(&live, objects, table)?;
+        validate_fence(live, objects, table)?;
     }
     Ok(())
 }
@@ -1495,7 +1493,7 @@ pub fn ensure_runner() -> Result<(), String> {
         None,
     )?)
     .map_err(|e| e.to_string())?;
-    validate_fence(&live, runner_objects(), "veg_ci")
+    validate_fence(live, runner_objects(), "veg_ci")
 }
 
 fn runner_objects() -> Vec<Value> {
@@ -1547,7 +1545,7 @@ mod runner_tests {
     fn fixed_runner_contract() {
         let expected: Value =
             serde_json::from_str(include_str!("../tests/runner-nft.json")).unwrap();
-        assert!(validate_fence(&expected, runner_objects(), "veg_ci").is_ok());
+        assert!(validate_fence(expected.clone(), runner_objects(), "veg_ci").is_ok());
         let mut extra = expected.clone();
         extra["nftables"]
             .as_array_mut()
@@ -1556,21 +1554,21 @@ mod runner_tests {
                 "family": "inet", "table": "veg_ci", "chain": "input",
                 "expr": [{"accept": null}]
             }}));
-        assert!(validate_fence(&extra, runner_objects(), "veg_ci").is_err());
+        assert!(validate_fence(extra, runner_objects(), "veg_ci").is_err());
         for (i, object) in expected["nftables"].as_array().unwrap().iter().enumerate() {
             if object.get("rule").is_none() {
                 continue;
             }
             let mut bad = expected.clone();
             bad["nftables"].as_array_mut().unwrap().remove(i);
-            assert!(validate_fence(&bad, runner_objects(), "veg_ci").is_err());
+            assert!(validate_fence(bad, runner_objects(), "veg_ci").is_err());
             for j in 0..object["rule"]["expr"].as_array().unwrap().len() {
                 let mut bad = expected.clone();
                 bad["nftables"][i]["rule"]["expr"]
                     .as_array_mut()
                     .unwrap()
                     .remove(j);
-                assert!(validate_fence(&bad, runner_objects(), "veg_ci").is_err());
+                assert!(validate_fence(bad, runner_objects(), "veg_ci").is_err());
             }
         }
     }
@@ -1761,7 +1759,7 @@ mod connect_tests {
                 String::from_utf8_lossy(&result.stderr)
             );
             let live: Value = serde_json::from_slice(&result.stdout).unwrap();
-            validate_fence(&live, objects.clone(), TABLE).unwrap();
+            validate_fence(live, objects.clone(), TABLE).unwrap();
             {
                 let fixture = concat!(
                     env!("CARGO_MANIFEST_DIR"),
@@ -1809,7 +1807,7 @@ mod connect_tests {
         let ssh = vec!["10.231.2.3".into()];
         assert_eq!(objects_connect(&ssh, &[]), objects_at(&ssh));
         validate_fence(
-            &json!({"nftables":objects_at(&ssh)}),
+            json!({"nftables":objects_at(&ssh)}),
             objects_connect(&ssh, &[]),
             TABLE,
         )
@@ -1850,8 +1848,8 @@ mod connect_tests {
         let addresses = vec!["10.231.2.3".into()];
         let expected = objects_connect(&[], &addresses);
         let live = json!({"nftables":expected});
-        assert!(validate_fence(&live, objects_connect(&[], &addresses), TABLE).is_ok());
-        assert!(validate_fence(&live, objects_connect(&[], &[]), TABLE).is_err());
+        assert!(validate_fence(live.clone(), objects_connect(&[], &addresses), TABLE).is_ok());
+        assert!(validate_fence(live.clone(), objects_connect(&[], &[]), TABLE).is_err());
         for (from, to) in [
             ("7844", "443"),
             ("tcp", "udp"),
@@ -1859,7 +1857,7 @@ mod connect_tests {
             ("10.231.2.3", "10.231.2.4"),
         ] {
             let bad: Value = serde_json::from_str(&live.to_string().replace(from, to)).unwrap();
-            assert!(validate_fence(&bad, objects_connect(&[], &addresses), TABLE).is_err());
+            assert!(validate_fence(bad, objects_connect(&[], &addresses), TABLE).is_err());
         }
     }
 }
@@ -1955,7 +1953,7 @@ mod network_tests {
                 objects.iter().any(|o| o["rule"]["chain"] == "network_nat"),
                 policy.local_network || policy.internet
             );
-            validate_fence(&json!({"nftables":objects}), objects.clone(), TABLE).unwrap();
+            validate_fence(json!({"nftables":objects}), objects.clone(), TABLE).unwrap();
         }
     }
 }
@@ -2048,7 +2046,7 @@ fn network_rules_round_trip_through_isolated_kernel_when_available() {
             String::from_utf8_lossy(&output.stderr)
         );
         let live: Value = serde_json::from_slice(&output.stdout).unwrap();
-        validate_fence(&live, objects, TABLE)
+        validate_fence(live, objects, TABLE)
             .unwrap_or_else(|error| panic!("combination {bits}: {error}"));
     }
 }

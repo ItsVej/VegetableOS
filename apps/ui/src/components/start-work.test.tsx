@@ -696,6 +696,49 @@ it.each([true, false])("creates with T3 Connect %s bound into the request", asyn
   }
 });
 
+it("creates and starts Windows through its node's private template", async () => {
+  const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+    if (options?.method === "POST") return new Response(JSON.stringify({ workspace: "win-demo" }));
+    if (path === "/owner/nodes" || path === "/owner/approvals") return new Response("[]");
+    return new Response(
+      JSON.stringify({
+        ...setup,
+        windows_template: { id: "windows-11-pro", system_disk_gib: 72 },
+      }),
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <StartWork machine={{ node: "aubergine", name: "Aubergine" }} open />
+      </QueryClientProvider>,
+    );
+    fireEvent.change(await screen.findByLabelText("Operating system"), { target: { value: "windows" } });
+    expect(screen.queryByText("Allow T3 Connect (recommended)")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "demo" } });
+    fireEvent.submit(screen.getByLabelText("Workspace name").closest("form")!);
+    const start = await screen.findByRole("button", { name: "Start workspace win-demo" });
+    const create = fetcher.mock.calls.find(([, opts]) => opts?.method === "POST");
+    expect(create?.[0]).toBe("/owner/nodes/aubergine/workspaces");
+    expect(JSON.parse(String(create?.[1]?.body))).toMatchObject({
+      template: "windows-11-pro",
+      name: "demo",
+      size_gib: 28,
+      t3_connect: false,
+      whole_machine: false,
+    });
+    fireEvent.click(start);
+    expect(await screen.findByText("Workspace win-demo started.")).toBeVisible();
+    expect(fetcher).toHaveBeenCalledWith(
+      "/owner/nodes/aubergine/workspaces/win-demo/start?kind=windows",
+      expect.objectContaining({ method: "POST" }),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each([true, false])("offers whole machine only on an empty machine: %s", async (empty) => {
   const fetcher = vi.fn(
     async (path: string, options?: RequestInit) =>
