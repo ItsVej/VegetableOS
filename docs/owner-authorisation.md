@@ -528,3 +528,17 @@ Keep both keys when archiving a partial result. Adoption can resume after the
 active record is archived; future replacement includes the then-current fleet.
 The browser’s **Discard cached view** control changes only local public state;
 it cannot cancel an approval or erase the root’s recovery record.
+
+## Dismiss an approval request
+
+In Canopy, open the expired or unconfirmed request and choose **Dismiss**. To do the same from the owner
+CLI, use **Copy ID** under **Technical details** and run:
+
+```sh
+veg owner approval-dismiss <request-id>
+```
+
+The CLI uses `VEG_OWNER_URL` and `VEG_OWNER_COOKIE_JAR` from the
+[owner CLI session setup](workspaces.md#network). Dismissal
+removes the request from the hub queue. If the result was unconfirmed, check the
+workspace or machine directly before preparing another request.

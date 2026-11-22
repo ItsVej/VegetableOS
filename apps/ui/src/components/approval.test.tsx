@@ -446,7 +446,7 @@ it("shows each signed batch member by mapped name with ID fallback and all signe
   expect(selection).toHaveTextContent("node-a");
   expect(selection).toHaveTextContent("node-b");
   expect(selection).not.toHaveTextContent("This machine");
-  expect(screen.getByText("2 selected")).toBeVisible();
+  expect(screen.getByText("2 selected machines")).toBeVisible();
   expect(container.querySelector("details")).toHaveAttribute("open");
   expect(await screen.findByText(value.digest)).toBeVisible();
 });
@@ -471,7 +471,7 @@ it("flags unusual OS update node and target", async () => {
   );
 });
 
-it("handles transport loss after dispatch as OUTCOME UNKNOWN and forbids re-signing", async () => {
+it("handles transport loss after dispatch as Result unconfirmed and forbids re-signing", async () => {
   const passkey = await import("@/lib/passkey");
   vi.spyOn(passkey, "signOperation").mockResolvedValue({
     id: "pinned",
@@ -486,16 +486,16 @@ it("handles transport loss after dispatch as OUTCOME UNKNOWN and forbids re-sign
   render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} onDismiss={onDismiss} />);
   fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
   await waitFor(() => expect(submit).toHaveBeenCalledOnce());
-  expect(await screen.findByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
-  expect(screen.getByText(/It may have reached the machine and already changed its state/)).toBeVisible();
-  expect(screen.getByRole("link", { name: /Verify machine/ })).toBeVisible();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Result unconfirmed");
+  expect(screen.getByText(/The machine may have acted/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open Machines" })).toBeVisible();
   fireEvent.click(screen.getByText("Technical diagnostics"));
   expect(screen.getByText(/Network timeout after dispatch/)).toBeVisible();
   // No repeat signing button offered
   expect(screen.queryByRole("button", { name: /Approve with passkey/ })).toBeNull();
   // Dismiss is available
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
-  expect(onDismiss).toHaveBeenCalledOnce();
+  await waitFor(() => expect(onDismiss).toHaveBeenCalledOnce());
 });
 
 it("permits retry when signing is cancelled BEFORE dispatch without claiming outcome unknown", async () => {
@@ -510,7 +510,7 @@ it("permits retry when signing is cancelled BEFORE dispatch without claiming out
   await waitFor(() => expect(sign).toHaveBeenCalledOnce());
   expect(submit).not.toHaveBeenCalled();
   expect(screen.getByRole("alert")).toHaveTextContent("User cancelled passkey dialog");
-  expect(screen.queryByText("OUTCOME UNKNOWN")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Result unconfirmed" })).toBeNull();
   // Re-sign button remains available
   expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeEnabled();
 });
@@ -528,8 +528,8 @@ it("persists outcome unknown advisory across remount/reload and reconciles expli
   const value = await pending();
   const { unmount } = render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} />);
   fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
-  const verifyLink = screen.getByRole("link", { name: /Verify machine/ });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Result unconfirmed");
+  const verifyLink = screen.getByRole("link", { name: "Open Machines" });
   expect(verifyLink).toBeVisible();
 
   // Simulate navigating away / remounting with the same surviving queued request
@@ -537,23 +537,22 @@ it("persists outcome unknown advisory across remount/reload and reconciles expli
   const freshSubmit = vi.fn();
   const second = render(<ApprovalScreen pending={value} credentialId="AQ" submit={freshSubmit} />);
 
-  // Should immediately mount in OUTCOME UNKNOWN state; signing button is suppressed
-  expect(screen.getByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  // Should immediately mount in Result unconfirmed state; signing button is suppressed
+  expect(screen.getByRole("alert")).toHaveTextContent("Result unconfirmed");
   expect(screen.queryByRole("button", { name: /Approve with passkey/ })).toBeNull();
   expect(JSON.stringify(window.localStorage)).not.toContain("Response connection reset by peer");
 
-  // Owner acknowledgement never claims node verification or restores the signed request.
-  expect(screen.getByText("Result unconfirmed")).toBeVisible();
-  expect(screen.queryByText("Needs your passkey")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "I checked the machine’s state" }));
-  expect(screen.getByRole("status")).toHaveTextContent("Canopy has not verified the result");
-  expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
-  expect(freshSubmit).not.toHaveBeenCalled();
+  const id = hex(Uint8Array.from(value.operation.id));
+  const key = `veg-unknown-outcome:${id}:${value.digest}:${value.operation.node}`;
+  localStorage.setItem(
+    key,
+    JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), acknowledgedAt: 2 }),
+  );
   second.unmount();
   render(<ApprovalScreen pending={value} credentialId="AQ" submit={freshSubmit} />);
-  expect(screen.getByRole("status")).toHaveTextContent("You marked this as checked");
-  expect(screen.getByRole("button", { name: "I checked the machine’s state" })).toBeDisabled();
+  expect(screen.getByText("You marked this as checked. The result is still unconfirmed.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+  expect(freshSubmit).not.toHaveBeenCalled();
 });
 
 it("saves the advisory before dispatch so reload during an in-flight request cannot invite re-signing", async () => {
@@ -572,7 +571,7 @@ it("saves the advisory before dispatch so reload during an in-flight request can
   await waitFor(() => expect(submit).toHaveBeenCalledOnce());
   unmount();
   render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} />);
-  expect(screen.getByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  expect(screen.getByRole("alert")).toHaveTextContent("Result unconfirmed");
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
   const entries = Object.keys(localStorage).filter((key) => key.startsWith("veg-unknown-outcome:"));
   expect(entries).toHaveLength(1);
@@ -597,7 +596,7 @@ it("does not poison unrelated or new operations when an operation has an unknown
   const op1 = await pending();
   const { unmount } = render(<ApprovalScreen pending={op1} credentialId="AQ" submit={submitFail} />);
   fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Result unconfirmed");
   unmount();
 
   // Now render an unrelated/new operation
@@ -606,7 +605,7 @@ it("does not poison unrelated or new operations when an operation has an unknown
   render(<ApprovalScreen pending={op2} credentialId="AQ" submit={vi.fn()} />);
 
   // op2 must NOT be poisoned by op1's advisory
-  expect(screen.queryByText("OUTCOME UNKNOWN")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Result unconfirmed" })).toBeNull();
   expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeEnabled();
 });
 
@@ -626,7 +625,7 @@ it("reports storage unavailability truthfully without claiming false persistence
   const value = await pending();
   render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} />);
   fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Result unconfirmed");
   expect(
     screen.getByText(/Storage unavailable: this warning cannot be saved across browser reloads/),
   ).toBeVisible();
@@ -640,8 +639,8 @@ it("handles corrupt storage safely by suppressing re-signing until verified", as
     "corrupt-json{",
   );
   render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} />);
-  expect(screen.getByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
-  expect(screen.getByText(/Advisory storage is corrupt for this operation/)).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("Result unconfirmed");
+  expect(screen.getByText(/saved result could not be read/)).toBeVisible();
   expect(screen.queryByRole("button", { name: /Approve with passkey/ })).toBeNull();
 });
 

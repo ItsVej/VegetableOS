@@ -131,7 +131,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Dismiss a workspace deletion notice from the owner queue */
+    /** Remove one request from the hub approval queue */
     post: {
       parameters: {
         query?: never;
@@ -141,7 +141,11 @@ export interface paths {
       };
       requestBody: {
         content: {
-          "application/json": components["schemas"]["Pending"];
+          "application/json":
+            | {
+                id: string;
+              }
+            | components["schemas"]["Pending"];
         };
       };
       responses: {
@@ -173,15 +177,6 @@ export interface paths {
           };
           content?: never;
         };
-        /** @description Node rejected operation or containment incomplete */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": string;
-          };
-        };
         /** @description JSON extraction rejected request */
         413: {
           headers: {
@@ -202,15 +197,6 @@ export interface paths {
             [name: string]: unknown;
           };
           content?: never;
-        };
-        /** @description Node transport unavailable */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": string;
-          };
         };
       };
     };

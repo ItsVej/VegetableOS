@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import type { Operation, Pending } from "@/lib/api";
@@ -42,17 +42,15 @@ export function ApprovalScreen({
   pending,
   credentialId,
   submit,
-  machineDisplayName = "This machine",
+  machineDisplayName,
   machineNames,
-  onBusyChange,
   onDismiss,
-  dismissPending = false,
+  expiredActions,
   readOnly = false,
 }: {
   readOnly?: boolean;
-  onBusyChange?: (busy: boolean) => void;
-  onDismiss?: () => void;
-  dismissPending?: boolean;
+  onDismiss?: () => void | Promise<void>;
+  expiredActions?: ReactNode;
   machineDisplayName?: string;
   machineNames?: (node: string) => string;
   pending: Pending;
@@ -63,8 +61,10 @@ export function ApprovalScreen({
     node === "batch"
       ? "Selected machines"
       : node === pending.operation.node
-        ? machineDisplayName
-        : (machineNames?.(node) ?? node);
+        ? machineDisplayName && machineDisplayName !== node
+          ? machineDisplayName
+          : visibleText(node, true)
+        : (machineNames?.(node) ?? visibleText(node, true));
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -83,14 +83,14 @@ export function ApprovalScreen({
       active = false;
     };
   }, [pending.operation]);
-  const opIdHex = Array.isArray(pending.operation?.id)
-    ? pending.operation.id.map((b) => b.toString(16).padStart(2, "0")).join("")
-    : "";
+  const opIdHex = Array.isArray(pending.operation?.id) ? hex(Uint8Array.from(pending.operation.id)) : "";
   const [initialAdvisory] = useState(() =>
     getUnknownOutcomeAdvisory(opIdHex, pending.digest, pending.operation?.node ?? ""),
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
+  const [dismissError, setDismissError] = useState(false);
   const [done, setDone] = useState(false);
   const [outcomeUnknown, setOutcomeUnknown] = useState(
     Boolean(initialAdvisory.advisory) || initialAdvisory.corrupt,
@@ -118,9 +118,6 @@ export function ApprovalScreen({
       );
     }
   }, [opIdHex, pending.digest, pending.operation?.node]);
-  useEffect(() => {
-    onBusyChange?.(busy || Boolean(error) || outcomeUnknown);
-  }, [busy, error, outcomeUnknown, onBusyChange]);
   try {
     validateOperation(pending.operation);
   } catch {
@@ -189,8 +186,29 @@ export function ApprovalScreen({
     [op.kind, op.node, op.target, ...Object.keys(op.parameters)].some((v) => visibleText(v, true) !== v) ||
     Object.values(op.parameters).some((v) => visibleText(v) !== v);
   const affected = affectedResourceLink(op);
+  const needsApproval = !outcomeUnknown && !done && !expired;
+  const showExpired = expired && !outcomeUnknown && !busy && !done && !error;
+  const dismissAction = onDismiss && (
+    <Button
+      variant={outcomeUnknown && acknowledged ? "default" : "outline"}
+      disabled={dismissing}
+      onClick={async () => {
+        setDismissing(true);
+        setDismissError(false);
+        try {
+          await onDismiss();
+        } catch {
+          setDismissError(true);
+        } finally {
+          setDismissing(false);
+        }
+      }}
+    >
+      {dismissing ? "Dismissing…" : "Dismiss"}
+    </Button>
+  );
   async function approve() {
-    if (expired) return;
+    if (!needsApproval || busy || dismissing) return;
     setBusy(true);
     setError("");
     setOutcomeUnknown(false);
@@ -229,35 +247,102 @@ export function ApprovalScreen({
     }
   }
   return (
-    <Card>
+    <Card className="approval-review">
       <CardHeader>
-        <span
-          className={`state-pill ${outcomeUnknown ? "state-awaiting" : done ? "state-online" : expired ? "state-offline" : "state-awaiting"}`}
-        >
-          {outcomeUnknown
-            ? "Result unconfirmed"
-            : done
-              ? "Approval delivered"
-              : expired
-                ? "Expired"
-                : "Needs your passkey"}
-        </span>
-        {!outcomeUnknown && !done && !expired && (
-          <p className="muted num">
-            Expires in {Math.floor(Math.max(0, op.expires - now / 1000) / 60)}:
-            {String(Math.floor(Math.max(0, op.expires - now / 1000) % 60)).padStart(2, "0")}
-          </p>
+        {needsApproval && (
+          <>
+            <span className="state-pill state-awaiting">Needs your passkey</span>
+            <p className="muted num">
+              Expires in {Math.floor(Math.max(0, op.expires - now / 1000) / 60)}:
+              {String(Math.floor(Math.max(0, op.expires - now / 1000) % 60)).padStart(2, "0")}
+            </p>
+          </>
         )}
         <h2>{approvalTitle(op, machineName(op.node))}</h2>
+        <p className="approval-machine">
+          {op.kind === "os-update" ? (
+            `${updateNodes.length} selected machines`
+          ) : (
+            <>
+              <VegIcon name={machineName(op.node)} />
+              <span>{machineName(op.node)}</span>
+            </>
+          )}
+        </p>
       </CardHeader>
       <CardContent>
+        {outcomeUnknown && (
+          <section className="approval-notice approval-notice-unknown" aria-labelledby="approval-outcome">
+            <div role="alert">
+              <h3 id="approval-outcome">
+                <Icon name="alert" /> Result unconfirmed
+              </h3>
+              <p>
+                {storageCorrupt
+                  ? "This browser’s saved result could not be read. Check the machine before preparing another request."
+                  : "You signed this request. The machine may have acted even though Canopy received no confirmation."}
+              </p>
+            </div>
+            <p>
+              {acknowledged
+                ? "You marked this as checked. The result is still unconfirmed."
+                : op.kind === "workspace-delete"
+                  ? `Check whether ${visibleText(op.target)} is still listed on ${machineName(op.node)} before requesting another deletion.`
+                  : "Check whether the change took effect before preparing a new request."}
+            </p>
+            <div className="approval-notice-actions">
+              <Button asChild variant={acknowledged ? "outline" : "default"}>
+                <a href={affected.href}>
+                  {affected.href === "/workspaces" ? "Open Workspaces" : "Open Machines"}
+                </a>
+              </Button>
+              {dismissAction}
+            </div>
+            {onDismiss && <p className="approval-notice-note">Dismiss removes the request from Approvals.</p>}
+            {storageUnavailableWarning && (
+              <p className="approval-notice-note">
+                Storage unavailable: this warning cannot be saved across browser reloads.
+              </p>
+            )}
+          </section>
+        )}
+        {showExpired && (
+          <section className="approval-notice" aria-labelledby="approval-expired">
+            <h3 id="approval-expired">Expired</h3>
+            <p role="status">
+              {op.kind === "workspace-delete"
+                ? "This deletion request expired. To try again, return to Workspaces, confirm the workspace name and sign a new request."
+                : "This request expired. Check the current state before preparing a new request."}
+            </p>
+            <div className="approval-notice-actions">
+              {expiredActions || (
+                <Button asChild variant="outline">
+                  <a href={affected.href}>
+                    {op.kind === "workspace-delete" ? "Go to Workspaces" : affected.label}
+                  </a>
+                </Button>
+              )}
+              {dismissAction}
+            </div>
+          </section>
+        )}
+        {error && (
+          <div className="approval-notice">
+            <p role="alert">{error}</p>
+            {dismissAction}
+          </div>
+        )}
+        {dismissError && (
+          <p role="alert">Couldn’t dismiss the request. Check your connection and try again.</p>
+        )}
+        {done && <p role="status">Approval delivered. The machine is the authority.</p>}
         {hidden && (
           <p role="note" className="unicode-warning">
             Warning: non-ASCII identifiers or invisible/control characters shown as Unicode escapes.
           </p>
         )}
         <section className="change-summary">
-          <h3>What will change</h3>
+          <h3>{outcomeUnknown || showExpired ? "Requested change" : "What will change"}</h3>
           {op.kind === "os-update" && (
             <section className="update-selection" aria-label="OS update selection">
               <p>
@@ -395,35 +480,22 @@ export function ApprovalScreen({
             <ChangeParameters kind={op.kind} parameters={op.parameters} now={now} />
           )}
         </section>
-        <dl className="approval-facts">
-          <div>
-            <dt>{op.kind === "os-update" ? "Machines" : "Machine"}</dt>
-            <dd>
-              {op.kind === "os-update" ? (
-                <>{updateNodes.length} selected</>
-              ) : (
-                <>
-                  <VegIcon name={machineName(op.node)} /> {machineName(op.node)}
-                  <small>
-                    <code>{visibleText(op.node, true)}</code>
-                  </small>
-                </>
-              )}
-            </dd>
-          </div>
-          {workspace && (
-            <div>
-              <dt>Workspace</dt>
-              <dd>{visibleText(workspace, true)}</dd>
-            </div>
-          )}
-          {task && (
-            <div>
-              <dt>Task</dt>
-              <dd>{visibleText(task, true)}</dd>
-            </div>
-          )}
-        </dl>
+        {(workspace || task) && (
+          <dl className="approval-facts">
+            {workspace && (
+              <div>
+                <dt>Workspace</dt>
+                <dd>{visibleText(workspace, true)}</dd>
+              </div>
+            )}
+            {task && (
+              <div>
+                <dt>Task</dt>
+                <dd>{visibleText(task, true)}</dd>
+              </div>
+            )}
+          </dl>
+        )}
         <details open={op.kind === "os-update"}>
           <summary>Technical details</summary>
           <section aria-label="Signed operation">
@@ -492,103 +564,18 @@ export function ApprovalScreen({
             </dl>
           </section>
         )}
-        {outcomeUnknown && (
-          <div
-            role="alert"
-            className="outcome-unknown-banner mt-3 p-3 rounded-lg border border-amber-500/40 bg-amber-500/10"
-          >
-            <h4 className="font-semibold text-base mb-1">OUTCOME UNKNOWN</h4>
-            <p className="text-sm">
-              The request was signed with your passkey, but we could not confirm the result. It may have
-              reached the machine and already changed its state.
-            </p>
-            <p className="text-sm my-1">
-              Verify the affected workspace or machine state directly before taking further action. Do not
-              replay or re-sign this request.
-            </p>
-            {op.expires * 1000 <= now && (
-              <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 my-1">
-                Notice: The request signing window has expired. The outcome remains uncertain.
-              </p>
-            )}
-            {storageCorrupt && (
-              <p className="text-xs text-amber-700 dark:text-amber-300 font-semibold my-1">
-                Advisory storage is corrupt for this operation. Signing is suppressed for safety until
-                verified on the machine.
-              </p>
-            )}
-            <p className="text-sm my-1">
-              {op.kind === "workspace-delete"
-                ? `On ${machineName(op.node)}, check whether ${visibleText(op.target)} is still listed in Workspaces. If it is absent, do not prepare another deletion. If it is still present, refresh its state before deciding whether to prepare a new request.`
-                : "Open the affected resource and check whether the requested change took effect on the selected machine. If it did not, prepare a new request there after checking its current state."}
-            </p>
-            {acknowledged && (
-              <p role="status" className="text-sm my-1">
-                You marked this as checked. Canopy has not verified the result. This signed request will not
-                be offered for approval again.
-              </p>
-            )}
-            <div className="actions flex items-center gap-3 mt-2 flex-wrap">
-              <a href={affected.href} className="verify-resource-link text-sm underline font-medium">
-                {affected.label} &rarr;
-              </a>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={acknowledged}
-                onClick={() => {
-                  const existing = getUnknownOutcomeAdvisory(opIdHex, pending.digest, op.node).advisory;
-                  const result = recordUnknownOutcomeAdvisory({
-                    opId: opIdHex,
-                    digest: pending.digest,
-                    destination: op.node,
-                    recordedAt: existing?.recordedAt ?? Date.now(),
-                    acknowledgedAt: Date.now(),
-                  });
-                  setAcknowledged(true);
-                  setStorageCorrupt(false);
-                  if (!result.persisted) setStorageUnavailableWarning(true);
-                }}
-              >
-                I checked the machine’s state
-              </Button>
-              {onDismiss && (
-                <Button variant="outline" size="sm" disabled={dismissPending} onClick={onDismiss}>
-                  Dismiss
-                </Button>
-              )}
-            </div>
-            {storageUnavailableWarning && (
-              <p className="text-xs text-amber-700 dark:text-amber-300 mt-2">
-                Storage unavailable: this warning cannot be saved across browser reloads. Verify machine state
-                before leaving this page.
-              </p>
-            )}
-            {submitError && (
-              <details className="delivery-diagnostics mt-2">
-                <summary className="text-xs text-muted-foreground cursor-pointer">
-                  Technical diagnostics
-                </summary>
-                <pre className="text-xs overflow-x-auto p-2 bg-muted/40 rounded mt-1">{submitError}</pre>
-              </details>
-            )}
-          </div>
+        {submitError && (
+          <details className="delivery-diagnostics">
+            <summary>Technical diagnostics</summary>
+            <pre>{submitError}</pre>
+          </details>
         )}
-        {expired && !outcomeUnknown && (
-          <div role="status">
-            <p>
-              This request expired. Check the current state before preparing a fresh request; this request
-              cannot be signed again.
-            </p>
-            <a href={affected.href}>{affected.label}</a>
-          </div>
-        )}
-        {!outcomeUnknown && !expired && (
+        {(needsApproval || busy) && (
           <div className="approval-actions">
             <Button
               variant={op.kind === "workspace-delete" ? "danger" : "default"}
               onClick={approve}
-              disabled={busy || done}
+              disabled={busy || dismissing}
             >
               <Icon name="key" />{" "}
               {busy
@@ -602,29 +589,12 @@ export function ApprovalScreen({
             </p>
           </div>
         )}
-        <p className="verify-note">
-          {op.kind === "os-update"
-            ? "Every selected machine checks your passkey itself."
-            : `${machineName(op.node)} checks your passkey itself.`}{" "}
-          Only you can approve.
-        </p>
         {op.kind === "restore" && (
           <p>
             Restore brings back the local disk only. It cannot undo pushes, messages or spend. Review any
             prepared restore in Approvals.
           </p>
         )}
-        {error && (
-          <>
-            <p role="alert">{error}</p>
-            {onDismiss && (
-              <Button variant="outline" disabled={dismissPending} onClick={onDismiss}>
-                Dismiss
-              </Button>
-            )}
-          </>
-        )}
-        {done && <p role="status">Approval delivered. The machine is the authority.</p>}
       </CardContent>
     </Card>
   );

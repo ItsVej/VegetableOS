@@ -1,4 +1,4 @@
-//! Owner management operations via SSH to the hub.
+//! Owner management operations through the hub.
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -6,7 +6,7 @@ use crate::cloudflare::files::Output;
 use crate::workspace::{classify_ssh_error, default_ssh_config, hub_alias};
 use veg_common::validation::valid_dns;
 
-pub const USAGE: &str = "usage: veg owner register-start <exact-pwa-hostname> <https-origin> [--config <path>] [--out <path>]; register-finish <registration.json> [--config <path>]";
+pub const USAGE: &str = "usage: veg owner register-start <exact-pwa-hostname> <https-origin> [--config <path>] [--out <path>]; register-finish <registration.json> [--config <path>]; approval-dismiss <request-id>";
 
 pub(crate) trait SshTransport {
     fn preflight(&self, config: &Path, hub: &str) -> Result<(), String>;
@@ -100,8 +100,58 @@ pub(crate) fn run_with_transport<T: SshTransport>(
     match action {
         Some("register-start") => handle_register_start(transport, &args[1..]),
         Some("register-finish") => handle_register_finish(transport, &args[1..]),
+        Some("approval-dismiss") => match &args[1..] {
+            [id] => dismiss_approval(id),
+            _ => Err(USAGE.into()),
+        },
         _ => Err(USAGE.into()),
     }
+}
+
+fn dismiss_approval(id: &str) -> Result<(), String> {
+    if !veg_common::install_config::fleet::valid_hex(id, 32) {
+        return Err("expected the 64-character request ID from Technical details".into());
+    }
+    let base = std::env::var("VEG_OWNER_URL").map_err(|_| "VEG_OWNER_URL required")?;
+    let url = url::Url::parse(&base).map_err(|_| "invalid owner URL")?;
+    let hostname = url.host_str().ok_or("owner URL must be an HTTPS origin")?;
+    validate_rp_and_origin(hostname, base.trim_end_matches('/'))?;
+    let jar = std::env::var("VEG_OWNER_COOKIE_JAR").map_err(|_| "VEG_OWNER_COOKIE_JAR required")?;
+    let jar = std::fs::canonicalize(jar).map_err(|_| "owner cookie jar could not be opened")?;
+    let jar = jar
+        .to_str()
+        .filter(|path| !path.contains('='))
+        .ok_or("unsupported cookie jar path")?;
+    let endpoint = format!(
+        "{}/owner/approvals/dismiss",
+        url.origin().ascii_serialization()
+    );
+    let body = serde_json::json!({"id": id}).to_string();
+    let output = std::process::Command::new("/usr/bin/curl")
+        .args([
+            "--disable",
+            "--silent",
+            "--fail",
+            "--max-time",
+            "30",
+            "--cookie",
+            jar,
+            "--header",
+            "Content-Type: application/json",
+            "--data",
+            &body,
+            &endpoint,
+        ])
+        .output()
+        .map_err(|e| format!("cannot run curl: {e}"))?;
+    if !output.status.success()
+        || !serde_json::from_slice::<Value>(&output.stdout)
+            .is_ok_and(|result| result["status"] == "dismissed")
+    {
+        return Err("could not dismiss request; check the hub and your owner session".into());
+    }
+    println!("Request dismissed from Approvals.");
+    Ok(())
 }
 
 fn validate_options(bytes: &[u8], rp: &str) -> Result<(), String> {

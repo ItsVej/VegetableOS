@@ -139,7 +139,7 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/nodes/{node}/workspaces/{workspace}/metrics") => get(workspace_metrics),
             ("get", "/owner/approvals") => get(approvals),
             ("post", "/owner/approvals") => post(approve),
-            ("post", "/owner/approvals/dismiss") => post(dismiss_deletion),
+            ("post", "/owner/approvals/dismiss") => post(dismiss_approval),
             ("get", "/owner/tasks") => get(tasks),
             ("get", "/owner/nodes/{node}/paused-tasks") => get(paused_tasks),
             ("get", "/owner/completions") => get(completions),
@@ -320,6 +320,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/openapi.json",
         ) => Route::OwnerRead,
         ("POST", "/owner/passkey" | "/owner/approvals") => Route::RelayAssertion,
+        ("POST", "/owner/approvals/dismiss") => Route::DismissApproval,
         (
             "POST",
             "/owner/models/remove"
@@ -343,7 +344,6 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/workspaces/{name}/restore"
             | "/owner/updates"
             | "/owner/updates/packages"
-            | "/owner/approvals/dismiss"
             | "/owner/nodes/{node}/thaw"
             | "/owner/nodes/{node}/tasks/{task}/clear-pause",
         ) => Route::PrepareOperation,
@@ -477,25 +477,61 @@ async fn approvals(State(s): State<Shared>) -> Json<Value> {
     ))
 }
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum DismissApproval {
+    ById(DismissById),
+    Deletion(DismissDeletion),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DismissById {
+    id: String,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DismissDeletion {
     operation: veg_common::authz::Operation,
     digest: String,
 }
-async fn dismiss_deletion(
+
+async fn dismiss_approval(
     State(s): State<Shared>,
-    Json(request): Json<DismissDeletion>,
+    Json(request): Json<DismissApproval>,
 ) -> Result<Value> {
-    let op = request.operation;
-    if op.kind != "workspace-delete" || request.digest != veg_common::identity::hex(&op.digest()) {
-        return Err(error("invalid deletion notice"));
+    // Only remove the hub's queue entry. A dispatched operation may still complete on its node.
+    match request {
+        DismissApproval::ById(request) => {
+            if request.id.len() != 64 {
+                return Err(error("expected a 64-character hexadecimal request ID"));
+            }
+            let id = veg_common::identity::unhex(&request.id).map_err(error)?;
+            let id = json!(id.as_slice());
+            s.lock()
+                .await
+                .requests
+                .retain(|(_, body)| body["operation"]["id"] != id);
+        }
+        // Beta.7 clients may still have the deletion screen loaded during an update.
+        DismissApproval::Deletion(request) => {
+            let op = request.operation;
+            if op.kind != "workspace-delete"
+                || request.digest != veg_common::identity::hex(&op.digest())
+            {
+                return Err(error("invalid deletion notice"));
+            }
+            let operation = json!(op);
+            s.lock().await.requests.retain(|(node, pending)| {
+                node != &op.node
+                    || pending["operation"] != operation
+                    || pending["digest"] != request.digest
+            });
+        }
     }
-    let operation = json!(op);
-    s.lock().await.requests.retain(|(node, pending)| {
-        node != &op.node || pending["operation"] != operation || pending["digest"] != request.digest
-    });
     Ok(Json(json!({"status":"dismissed"})))
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Approval {
@@ -826,6 +862,49 @@ mod tests {
                     .to_str()
                     .unwrap()
                     .contains("require-trusted-types-for")
+            );
+        }
+    }
+    #[tokio::test]
+    async fn dismiss_approval_requires_owner_session_and_removes_only_the_selected_request() {
+        let inbox: Shared = Arc::default();
+        let operations = [[1_u8; 32], [2_u8; 32]];
+        for id in operations {
+            inbox
+                .lock()
+                .await
+                .requests
+                .push(("node-a".into(), json!({"operation":{"id":id,"expires":1}})));
+        }
+        let app = router_session(inbox.clone(), "/unused".into(), 0);
+        for (session, id, expected, remaining) in [
+            (false, "01".repeat(32), 403, 2),
+            (true, "invalid".into(), 400, 2),
+            (true, "01".repeat(32), 200, 1),
+            (true, "01".repeat(32), 200, 1),
+        ] {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/owner/approvals/dismiss")
+                .header("content-type", "application/json");
+            if session {
+                request = request.header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)));
+            }
+            let response = app
+                .clone()
+                .oneshot(
+                    request
+                        .body(axum::body::Body::from(json!({"id":id}).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), expected);
+            let inbox = inbox.lock().await;
+            assert_eq!(inbox.requests.len(), remaining);
+            assert_eq!(
+                inbox.requests.last().unwrap().1["operation"]["id"],
+                json!(operations[1])
             );
         }
     }

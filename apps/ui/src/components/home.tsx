@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Assertion, api, type Queue, request } from "@/lib/api";
 import { useMachines } from "@/lib/machines";
+import { hex } from "@/lib/approval";
 import { storedCredentialId } from "@/lib/passkey";
 import { SettingsNavigation } from "./settings-navigation";
 import { scrollToHashOnce } from "@/lib/scroll-once";
@@ -32,19 +33,16 @@ class QueueCardBoundary extends Component<{ children: ReactNode }, { failed: boo
     );
   }
 }
-const operationId = (row: Queue[number]) =>
-  row?.canonical?.operation?.id.map((b) => b.toString(16).padStart(2, "0")).join("");
+const operationId = (row: Queue[number]) => {
+  const id = row?.canonical?.operation?.id;
+  return Array.isArray(id) ? hex(Uint8Array.from(id)) : undefined;
+};
 // Malformed rows have no operation id; they still open so the owner sees why signing is refused.
 const rowKey = (row: Queue[number]) => operationId(row) ?? `malformed:${JSON.stringify(row)}`;
 export function approvalQueueStatus(row: Queue[number], now: number): string {
   const op = row?.canonical?.operation;
   if (op) {
-    const advisory = getUnknownOutcomeAdvisory(
-      op.id.map((byte) => byte.toString(16).padStart(2, "0")).join(""),
-      row.canonical.digest,
-      op.node,
-    );
-    if (advisory.advisory?.acknowledgedAt) return "Checked by you · result unconfirmed";
+    const advisory = getUnknownOutcomeAdvisory(operationId(row) ?? "", row.canonical.digest, op.node);
     if (advisory.advisory || advisory.corrupt) return "Result unconfirmed";
   }
   if (row?.expired || (op?.expires ?? Infinity) * 1000 <= now) return "Expired";
@@ -54,14 +52,11 @@ export function approvalQueueStatus(row: Queue[number], now: number): string {
 export function approvalQueueStatusTone(row: Queue[number], now: number): string {
   const status = approvalQueueStatus(row, now);
   if (status === "Expired") return "state-offline";
-  if (status.includes("unconfirmed"))
-    return status.includes("Checked by you") ? "state-hub" : "state-awaiting";
   return "state-awaiting";
 }
 export function Home({ area = "approvals" }: { area?: "approvals" | "machines" | "agents" | "safety" }) {
   const client = useQueryClient();
   const [now, setNow] = useState(Date.now);
-  const [dismissed, setDismissed] = useState<string[]>([]);
   useEffect(() => {
     if (area !== "approvals") return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -95,8 +90,6 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
   const [approvalStatus, setApprovalStatus] = useState("");
   const [approvalDiagnostics, setApprovalDiagnostics] = useState<string | null>(null);
   const [approvalLink, setApprovalLink] = useState<{ href: string; label: string } | null>(null);
-  const [dismissError, setDismissError] = useState("");
-  const [dismissPending, setDismissPending] = useState(false);
   const [selectedApproval, setSelectedApproval] = useState<string | null>(null);
 
   const queue = useQuery({
@@ -129,37 +122,7 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
     window.addEventListener("hashchange", selectHash);
     return () => window.removeEventListener("hashchange", selectHash);
   }, [queue.data, selectedApproval]);
-  const rows = Array.isArray(queue.data) ? queue.data.filter((row) => !dismissed.includes(rowKey(row))) : [];
-  async function dismissApproval(row: Queue[number]) {
-    const key = rowKey(row);
-    if (row?.canonical?.operation?.kind === "workspace-delete") {
-      if (dismissPending) return;
-      const pending = row.canonical;
-      setDismissError("");
-      setDismissPending(true);
-      try {
-        await api.dismissDeletion(pending);
-        await client.cancelQueries({ queryKey: ["approvals"] });
-        client.setQueryData<Queue>(["approvals"], (current) =>
-          current?.filter(
-            (entry) =>
-              operationId(entry) !== key ||
-              entry.canonical.digest !== pending.digest ||
-              entry.canonical.operation.node !== pending.operation.node,
-          ),
-        );
-        void client.invalidateQueries({ queryKey: ["approvals"] });
-      } catch {
-        setDismissError("Could not dismiss the deletion notice. Try again.");
-        return;
-      } finally {
-        setDismissPending(false);
-      }
-    } else {
-      setDismissed((old) => [...old, key]);
-    }
-    setSelectedApproval((current) => (current === key ? null : current));
-  }
+  const rows = Array.isArray(queue.data) ? queue.data : [];
   const detailBackRef = useRef<HTMLButtonElement>(null);
   const detailRef = useRef<HTMLElement>(null);
   const lastSelectedTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -249,7 +212,7 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
               Approvals
             </h1>
           </div>
-          <p>Review what will change. Each machine checks your passkey before acting.</p>
+          <p>Review changes that need your passkey and follow up on past requests.</p>
           {queue.isPending && <p role="status">Loading approvals…</p>}
           {queue.error && (
             <p role="alert">
@@ -258,11 +221,13 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
             </p>
           )}
           {queue.isSuccess && !rows.length && (
-            <p id="approvals-empty-status" tabIndex={-1}>
-              No pending changes. Your garden can keep working.
-            </p>
+            <div className="approvals-empty">
+              <Icon name="check" />
+              <p id="approvals-empty-status" tabIndex={-1}>
+                No pending changes
+              </p>
+            </div>
           )}
-          {dismissError && <p role="alert">{dismissError}</p>}
           {approvalStatus && (
             <div role="status" className="delivery-status">
               <p>
@@ -297,10 +262,12 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
           <div className={`approval-layout ${rows.length && selectedApproval !== null ? "has-detail" : ""}`}>
             {rows.length > 0 && (
               <nav className="approval-list" aria-label="Pending changes">
-                <p className="list-label">Requests {rows.length}</p>
+                <p className="approval-list-label">
+                  {rows.length} {rows.length === 1 ? "request" : "requests"}
+                </p>
                 {rows.map((row) => (
                   <Button
-                    key={JSON.stringify(row)}
+                    key={rowKey(row)}
                     ref={(el) => {
                       if (el) triggerRefs.current.set(rowKey(row), el);
                       else triggerRefs.current.delete(rowKey(row));
@@ -313,21 +280,18 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
                       setSelectedApproval(rowKey(row));
                     }}
                   >
-                    <span>
-                      <strong>
-                        {row?.canonical?.operation
-                          ? approvalTitle(row.canonical.operation, machineName(row.canonical.operation.node))
-                          : "Change from hub"}
-                      </strong>
-                      <small>
-                        {row?.canonical?.operation?.node === "batch"
-                          ? "Selected machines"
-                          : machineName(row?.canonical?.operation?.node ?? "")}{" "}
-                        ·{" "}
-                        <span className={`state-pill ${approvalQueueStatusTone(row, now)}`}>
-                          {approvalQueueStatus(row, now)}
-                        </span>
-                      </small>
+                    <strong>
+                      {row?.canonical?.operation
+                        ? approvalTitle(row.canonical.operation, machineName(row.canonical.operation.node))
+                        : "Change from hub"}
+                    </strong>
+                    <small>
+                      {row?.canonical?.operation?.node === "batch"
+                        ? "Selected machines"
+                        : machineName(row?.canonical?.operation?.node ?? "")}
+                    </small>
+                    <span className={`state-pill ${approvalQueueStatusTone(row, now)}`}>
+                      {approvalQueueStatus(row, now)}
                     </span>
                   </Button>
                 ))}
@@ -350,10 +314,17 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
                     <QueueCard
                       row={row}
                       expired={row?.expired || (row?.canonical?.operation?.expires ?? Infinity) * 1000 <= now}
-                      dismiss={() => void dismissApproval(row)}
-                      dismissPending={
-                        dismissPending && row?.canonical?.operation?.kind === "workspace-delete"
-                      }
+                      dismiss={async () => {
+                        await api.dismissApproval(rowKey(row));
+                        await client.cancelQueries({ queryKey: ["approvals"] });
+                        client.setQueryData<Queue>(["approvals"], (old) =>
+                          old?.filter((entry) => rowKey(entry) !== rowKey(row)),
+                        );
+                        setSelectedApproval((current) => (current === rowKey(row) ? null : current));
+                        setApprovalStatus("Request dismissed from Approvals.");
+                        setApprovalDiagnostics(null);
+                        setApprovalLink(null);
+                      }}
                       machineNames={machineName}
                       machineDisplayName={machineName(row?.canonical?.operation?.node ?? "")}
                       credentialId={credentialId}
@@ -399,7 +370,6 @@ function QueueCard({
   row,
   expired,
   dismiss,
-  dismissPending,
   machineDisplayName,
   machineNames,
   credentialId,
@@ -408,8 +378,7 @@ function QueueCard({
 }: {
   row: Queue[number];
   expired: boolean;
-  dismiss: () => void;
-  dismissPending: boolean;
+  dismiss: () => Promise<void>;
   machineDisplayName: string;
   machineNames: (node: string) => string;
   credentialId: string;
@@ -418,8 +387,6 @@ function QueueCard({
 }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [signing, setSigning] = useState(false);
-  const [done, setDone] = useState(false);
   const op = row.canonical.operation;
   const canRecreate = ["workspace-create", "model-route"].includes(op.kind);
   async function recreate() {
@@ -431,58 +398,24 @@ function QueueCard({
         await request("POST", `${base}/workspaces`, JSON.parse(op.parameters.workspace ?? "null"));
       else if (op.kind === "model-route") await request("POST", `${base}/model-route`);
       await refresh();
-      dismiss();
     } catch (e) {
       setError(String(e));
     } finally {
       setBusy(false);
     }
   }
-  const advisory = getUnknownOutcomeAdvisory(
-    op.id.map((byte) => byte.toString(16).padStart(2, "0")).join(""),
-    row.canonical.digest,
-    op.node,
-  );
-  if (expired && !signing && !done && !advisory.advisory && !advisory.corrupt)
-    return (
-      <section aria-label="Expired approval">
-        <h2>Expired</h2>
-        <ApprovalScreen
-          pending={row.canonical}
-          credentialId={credentialId}
-          machineDisplayName={machineDisplayName}
-          machineNames={machineNames}
-          readOnly
-          submit={async () => {
-            throw new Error("Expired request cannot be submitted");
-          }}
-        />
-        {op.kind === "workspace-delete" ? (
-          <p>
-            This deletion request expired. For safety, deletions cannot be automatically recreated. Return to
-            Workspaces, re-confirm the exact workspace name, and approve with your passkey.
-          </p>
-        ) : (
-          <p>This request can no longer be approved.</p>
-        )}
-        {op.kind === "workspace-delete" && <a href="/workspaces">Go to Workspaces</a>}
-        {canRecreate && (
-          <Button disabled={busy} onClick={recreate}>
-            {busy ? "Preparing…" : "Create again"}
-          </Button>
-        )}
-        <Button variant="outline" disabled={dismissPending} onClick={dismiss}>
-          Dismiss
-        </Button>
-        {error && <p role="alert">{error}</p>}
-      </section>
-    );
   return (
-    <div id={`approvals-${row.canonical.operation.id.map((b) => b.toString(16).padStart(2, "0")).join("")}`}>
+    <div id={`approvals-${operationId(row)}`}>
       <ApprovalScreen
-        onBusyChange={setSigning}
+        readOnly={expired}
         onDismiss={dismiss}
-        dismissPending={dismissPending}
+        expiredActions={
+          canRecreate && (
+            <Button disabled={busy} onClick={recreate}>
+              {busy ? "Preparing…" : "Create again"}
+            </Button>
+          )
+        }
         pending={row.canonical}
         machineDisplayName={machineDisplayName}
         machineNames={machineNames}
@@ -492,7 +425,6 @@ function QueueCard({
             operation: row.canonical.operation,
             assertion: assertion as Assertion,
           });
-          setDone(true);
           const link = row?.canonical?.operation ? affectedResourceLink(row.canonical.operation) : undefined;
           onDelivered(
             "Approval delivered. Check the affected workspace or machine to verify its state.",
@@ -503,6 +435,7 @@ function QueueCard({
           return result;
         }}
       />
+      {error && <p role="alert">{error}</p>}
     </div>
   );
 }

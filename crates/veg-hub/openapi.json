@@ -617,7 +617,22 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Pending"
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": ["id"],
+                    "type": "object"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Pending"
+                  }
+                ]
               }
             }
           },
@@ -630,7 +645,8 @@
                 "schema": {
                   "properties": {
                     "status": {
-                      "const": "dismissed"
+                      "const": "dismissed",
+                      "type": "string"
                     }
                   },
                   "required": ["status"],
@@ -653,16 +669,6 @@
           "403": {
             "description": "Owner session required"
           },
-          "409": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Node rejected operation or containment incomplete"
-          },
           "413": {
             "description": "JSON extraction rejected request"
           },
@@ -671,16 +677,6 @@
           },
           "422": {
             "description": "JSON extraction rejected request"
-          },
-          "503": {
-            "content": {
-              "text/plain": {
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "description": "Node transport unavailable"
           }
         },
         "security": [
@@ -689,7 +685,7 @@
             "OwnerSession": []
           }
         ],
-        "summary": "Dismiss a workspace deletion notice from the owner queue"
+        "summary": "Remove one request from the hub approval queue"
       }
     },
     "/owner/completions": {

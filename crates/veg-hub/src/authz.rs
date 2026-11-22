@@ -21,6 +21,7 @@ pub enum Route<'a> {
     OwnerStatus,
     OwnerRead,
     RelayAssertion,
+    DismissApproval,
     PrepareOperation,
     Panic,
     Unknown,
@@ -44,6 +45,7 @@ pub fn permitted(listener: Listener, principal: &Principal, route: Route<'_>) ->
             Route::OwnerStatus
             | Route::OwnerRead
             | Route::RelayAssertion
+            | Route::DismissApproval
             | Route::PrepareOperation
             | Route::Panic,
         ) => true,
@@ -89,27 +91,28 @@ mod tests {
             Route::OwnerStatus,
             Route::OwnerRead,
             Route::RelayAssertion,
+            Route::DismissApproval,
             Route::PrepareOperation,
             Route::Panic,
             Route::Unknown,
         ];
         // Rows: anonymous, node a, node b, owner. Columns: routes above.
         let node = [
-            [false; 10],
+            [false; 11],
             [
-                true, false, true, false, false, false, false, false, false, false,
+                true, false, true, false, false, false, false, false, false, false, false,
             ],
             [
-                false, true, false, true, false, false, false, false, false, false,
+                false, true, false, true, false, false, false, false, false, false, false,
             ],
-            [false; 10],
+            [false; 11],
         ];
         let owner = [
-            [false; 10],
-            [false; 10],
-            [false; 10],
+            [false; 11],
+            [false; 11],
+            [false; 11],
             [
-                false, false, false, false, true, true, true, true, true, false,
+                false, false, false, false, true, true, true, true, true, true, false,
             ],
         ];
         for (listener, expected) in [(Listener::Node, node), (Listener::Owner, owner)] {

@@ -104,6 +104,23 @@ pub fn spec() -> Value {
     spec
 }
 fn extend_paths(spec: &mut Value) {
+    let dismiss = &mut spec["paths"]["/owner/approvals/dismiss"]["post"];
+    dismiss["summary"] = json!("Remove one request from the hub approval queue");
+    dismiss["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"oneOf":[
+        {"type":"object","additionalProperties":false,"required":["id"],
+         "properties":{"id":{"type":"string","pattern":"^[0-9a-f]{64}$"}}},
+        {"$ref":"#/components/schemas/Pending"}
+    ]}}}});
+    if let Some(responses) = dismiss["responses"].as_object_mut() {
+        responses.remove("409");
+        responses.remove("503");
+        for code in ["413", "415", "422"] {
+            responses.insert(
+                code.into(),
+                json!({"description":"JSON extraction rejected request"}),
+            );
+        }
+    }
     for (path, methods) in [
         (
             "/owner/nodes/{node}/workspaces/{name}/t3-login",
@@ -159,12 +176,6 @@ fn extend_paths(spec: &mut Value) {
     spec["paths"]["/owner/nodes/{node}/workspace-delete"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["workspace"],"properties":{"workspace":{"type":"string"}}}}}});
     spec["paths"]["/owner/nodes/{node}/workspace-delete"]["post"]["responses"]["200"]["content"] =
         json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
-    let dismiss = &mut spec["paths"]["/owner/approvals/dismiss"]["post"];
-    dismiss["summary"] = json!("Dismiss a workspace deletion notice from the owner queue");
-    dismiss["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}}});
-    for code in ["413", "415", "422"] {
-        dismiss["responses"][code] = json!({"description":"JSON extraction rejected request"});
-    }
     let network = json!({"type":"object","additionalProperties":false,"required":["other_workspaces","local_network","internet"],"properties":{"other_workspaces":{"type":"boolean"},"local_network":{"type":"boolean"},"internet":{"type":"boolean"}}});
     spec["paths"]["/owner/nodes/{node}/workspaces/{name}/network"]["post"]["requestBody"] =
         json!({"required":true,"content":{"application/json":{"schema":network.clone()}}});
@@ -201,7 +212,7 @@ fn response_schema(method: &str, path: &str) -> Value {
         }
         ("get", "/owner/approvals") => json!({"$ref":"#/components/schemas/Queue"}),
         ("post", "/owner/approvals/dismiss") => {
-            json!({"type":"object","required":["status"],"properties":{"status":{"const":"dismissed"}}})
+            json!({"type":"object","required":["status"],"properties":{"status":{"const":"dismissed","type":"string"}}})
         }
         (_, "/owner/tasks" | "/owner/completions") => {
             json!({"$ref":"#/components/schemas/Projection"})
