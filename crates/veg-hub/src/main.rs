@@ -537,7 +537,7 @@ mod tests {
                 axum::http::StatusCode::SERVICE_UNAVAILABLE
             );
         }
-        let mut fleet = FleetTls::generate("veg-xps-01").unwrap();
+        let mut fleet = FleetTls::generate("veg-hub-01").unwrap();
         let unpinned: FleetTls =
             serde_json::from_slice(&serde_json::to_vec(&fleet).unwrap()).unwrap();
         fleet.renew_leaves().unwrap();
@@ -557,9 +557,9 @@ mod tests {
             .unwrap();
         });
         for (client, node, expected) in [
-            (&fleet, "veg-xps-01", Some("204")),
+            (&fleet, "veg-hub-01", Some("204")),
             (&fleet, "veg-other-01", Some("403")),
-            (&unpinned, "veg-xps-01", None),
+            (&unpinned, "veg-hub-01", None),
         ] {
             let mut roots = rustls::RootCertStore::empty();
             roots.add(fleet.ca.clone().into()).unwrap();
@@ -607,7 +607,7 @@ mod tests {
 
     #[tokio::test]
     async fn running_hub_exits_with_error_when_renewal_is_due() {
-        let fleet = FleetTls::generate("veg-xps-01").unwrap();
+        let fleet = FleetTls::generate("veg-hub-01").unwrap();
         let key = rcgen::KeyPair::try_from(fleet.ca_key.as_slice()).unwrap();
         let issuer = rcgen::Issuer::from_ca_cert_der(&fleet.ca.clone().into(), &key).unwrap();
         let client_key = rcgen::KeyPair::generate().unwrap();

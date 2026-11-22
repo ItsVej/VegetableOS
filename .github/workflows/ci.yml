@@ -1,8 +1,8 @@
-# CI is opt-in to save GitHub Actions minutes (free tier, private repo).
+# CI is opt-in to save GitHub Actions minutes.
 # It runs only for non-draft PRs carrying the `ci` label (any base, so a stacked gate PR works), or on
 # manual dispatch. Unrelated label events create a skipped run that cannot cancel a real one.
 # The local gate (`mise run check`, also run by the pre-commit hook) is the default; CI runs once per phase
-# gate. From Phase 7 these jobs move to the fleet's own GARM runners.
+# gate.
 name: ci
 
 on:
@@ -10,9 +10,6 @@ on:
   pull_request:
     types: [labeled, synchronize, ready_for_review]
     paths-ignore:
-      - "research/**"
-      - "plans/**"
-      - "reviews/**"
       - "**/*.md"
       - "assets/**"
 

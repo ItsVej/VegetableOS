@@ -1,6 +1,6 @@
 # IT changeset
 
-Run on the disposable ProBook dev bench after importing the workspace template,
+Run on the disposable development bench after importing the workspace template,
 starting the broker, enrolling a test owner passkey and staging verified recipes.
 `cargo xtask itest changeset` boots a NIC-less disposable dev VM with a
 read-only template/binary transport and a serial-number-checked scratch disk.

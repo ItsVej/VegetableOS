@@ -22,7 +22,7 @@ export PATH=/run/restore-bin:/usr/sbin:/usr/bin
 umask 077
 install -d -m 700 /var/lib/vegetableos/tls
 restore-authenticator identity /var/lib/vegetableos/tls/local.json
-veg-node approve register-start vegos.lodekennes.com https://vegos.lodekennes.com --first-node > /run/register-options.json
+veg-node approve register-start vegos.example.com https://vegos.example.com --first-node > /run/register-options.json
 restore-authenticator register /run/test-owner.pem /run/register-options.json > /run/register-response.json
 veg-node approve register-finish /run/register-response.json
 install -m 644 vegetableos-snapshots.{service,timer} /run/systemd/system/
@@ -108,7 +108,7 @@ printf 'hub\n' > /etc/vegetableos/role
 printf 'restore-test-node\n' > /etc/hostname
 # Real Access verification against an ephemeral offline RSA issuer. Only the
 # transported debug hub can use this fixed loopback source in a QEMU fixture.
-printf '{"hostname":"vegos.lodekennes.com","team":"bench","audience":"%064d","email":"owner@example.org"}\n' 0 > /etc/vegetableos/owner-access.json
+printf '{"hostname":"vegos.example.com","team":"bench","audience":"%064d","email":"owner@example.org"}\n' 0 > /etc/vegetableos/owner-access.json
 chmod 600 /etc/vegetableos/owner-access.json
 restore-authenticator access-issuer /etc/vegetableos/owner-access.json > /run/owner-issuer.json
 # Shared node lock directory has an exact production mode; only the marker

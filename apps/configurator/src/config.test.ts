@@ -21,9 +21,9 @@ it("stores the selected owner username and rejects root", async () => {
   const data = new FormData();
   data.set("hostname", "veg-test");
   data.set("ssh_keys", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
-  data.set("username", "lode");
+  data.set("username", "devuser");
   const options = { fleet: false, role: "hub", target: "blank", wifi: false };
-  expect(await buildConfig(data, options)).toContain('username = "lode"');
+  expect(await buildConfig(data, options)).toContain('username = "devuser"');
   data.set("username", "root");
   await expect(buildConfig(data, options)).rejects.toThrow();
 });

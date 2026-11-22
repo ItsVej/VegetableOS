@@ -1,9 +1,8 @@
 # Development bench
 
-Until week 8 the ProBook keeps its normal Linux OS and runs image builds and the
-VegetableOS dev VM. Run locally on `db-probook-01` (`lk-db-probook-01`); these
-commands never contact other machines. At week 8 it becomes the
-`veg-probook-01` appliance, which must not receive offloaded builds.
+Use a dedicated Linux development host for image builds and the development VM.
+Run these commands from a local checkout. Reserve installed appliances for
+workspace workloads.
 
 ## Prerequisites
 
@@ -129,7 +128,7 @@ diagnose disabled nesting. No AMD module setting is changed.
 The suite traps exit/signals to remove its scratch disks, OVMF vars, extracted
 boot files and B archive, retaining logs/results. SIGKILL or power loss cannot
 run a trap: inspect active Docker processes before cleaning leftovers. Do not
-run the suite and dev VM simultaneously on this 15 GiB bench. Neither runs in
+run the suite and dev VM simultaneously on a memory-constrained bench. Neither runs in
 `mise run check`.
 
 `devvm down` requests guest poweroff and waits for the container to exit, keeping
@@ -146,7 +145,7 @@ S6 also captures `rpm -Va` and fails on any capability (`P`) mismatch; see
 The [pool suite](storage-pool.md#integration-proof) uses a separate disposable dev
 VM profile, a dedicated virtual disk, no guest networking, and real LVM
 usage to verify storage provisioning and admission. Do not run it concurrently
-with the installer suite or ordinary dev VM on this 15 GiB bench.
+with the installer suite or ordinary dev VM on a memory-constrained bench.
 
 ## Workspace template
 
@@ -176,4 +175,4 @@ in [owner access and migration](owner-user.md). The disposable `xtask devvm`
 root login above remains a development-only transport and does not describe
 installed-node access.
 
-Workspace work uses fleet MCP `start_work` / `stop_work` directly (decision 64), without task templates or spending budgets. Model usage remains read-only in the ledger.
+Workspace work uses fleet MCP `start_work` / `stop_work` directly, without task templates or spending budgets. Model usage remains read-only in the ledger.

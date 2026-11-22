@@ -1,6 +1,6 @@
-# Phase 5 ProBook bench
+# Phase 5 Development bench
 
-Run locally on the ProBook dev bench, one disposable VM suite at a time. Keep
+Run locally on the development bench, one disposable VM suite at a time. Keep
 at least 25 GiB free; use file-backed scratch disks and never a physical disk.
 Export `CARGO_INCREMENTAL=0` before every Cargo or mise command. Use the pinned,
 cached ISO and template inputs for the offline suites.

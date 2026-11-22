@@ -2,7 +2,7 @@
 
 ## Current multi-provider policy
 
-[Founder decision 73](../../research/council/beta-conclusion.md) delegates all
+The [current model policy](../../docs/decisions/simple-multi-provider.md) delegates all
 model availability and request validation to CLIProxyAPI. The broker authenticates
 workspace capabilities, injects the host credential and records usage. It has no
 per-model grants, catalog preflight, input/output token or body-size cap, per-workspace
@@ -33,7 +33,7 @@ not substitute similarly named forks or the management UI repository.
 - Version: **v8.0.48**, MIT (vendored [licence](LICENSE)).
 - Artifact: <https://github.com/router-for-me/CLIProxyAPI/releases/download/v8.0.48/CLIProxyAPI_8.0.48_linux_amd64_no-plugin.tar.gz>
 - SHA-256: `fb3bada1cdd05a8ef84b9f3b777c1019092c87def6405d057fbe1b2be9def22f`.
-- Downloaded once anonymously and independently hashed on db-xps-02; matches
+- Downloaded once anonymously and independently hashed on a development host; matches
   GitHub release asset digest. No binary is committed. Static x86-64 ELF, plugins
   excluded. The image build verifies the same archive with `ADD --checksum`.
 

@@ -14,7 +14,7 @@ size refusal. The UI tests independently refuse selections over 1,024 machines.
 The transport vector includes a real Ed25519 WebAuthn signature, generated
 X25519 keys, exact JSON plaintext bytes, and the full encrypted envelope.
 
-The command without `--hermetic` refuses to claim a live pass. On the ProBook,
+The command without `--hermetic` refuses to claim a live pass. On the development bench,
 record all of these separately with installed disposable nodes:
 
 1. Advertise a fake machine and a fake hub. Discovery can show an unverified

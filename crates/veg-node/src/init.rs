@@ -12,7 +12,7 @@ use veg_common::validation::{
 };
 
 type Result<T> = std::result::Result<T, String>;
-const USAGE: &str = "usage: veg-node init --hub --owner-ssh-key <path> [--owner-ssh-key <path> ...] [--hostname veg-xps-01] [--tunnel-id <uuid> --ssh-hostname <fqdn> --access-team <team-name> --access-aud <AUD tag>] [--dry-run]";
+const USAGE: &str = "usage: veg-node init --hub --owner-ssh-key <path> [--owner-ssh-key <path> ...] [--hostname veg-hub-01] [--tunnel-id <uuid> --ssh-hostname <fqdn> --access-team <team-name> --access-aud <AUD tag>] [--dry-run]";
 const SSH_PATH: &str = "/etc/ssh/sshd_config.d/00-vegetableos-hub.conf";
 const SSH_SERVICE_PATH: &str = "/etc/systemd/system/sshd.service.d/00-vegetableos-hub.conf";
 const SSH_SERVICE: &str =
@@ -70,7 +70,7 @@ fn parse(args: &[String]) -> Result<Options> {
     if !hub {
         return Err(USAGE.into());
     }
-    let hostname = hostname.unwrap_or_else(|| "veg-xps-01".into());
+    let hostname = hostname.unwrap_or_else(|| "veg-hub-01".into());
     if !valid_hostname(&hostname) {
         return Err("invalid static hostname (lowercase DNS labels, at most 64 bytes)".into());
     }

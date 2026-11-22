@@ -103,9 +103,9 @@ it("shows skills installed directly in the workspace alongside managed skills", 
               state: "running",
               skills: [
                 {
-                  name: "hello-lode",
-                  description: "Confirm Lode's skills are installed.",
-                  location: "~/.agents/skills/hello-lode",
+                  name: "hello-world",
+                  description: "Confirm the example skill is installed.",
+                  location: "~/.agents/skills/hello-world",
                 },
               ],
             }
@@ -117,7 +117,7 @@ it("shows skills installed directly in the workspace alongside managed skills", 
       <WorkspaceSkills workspace="node/demo" />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText("hello-lode")).toBeInTheDocument();
-  expect(screen.getByText("Confirm Lode's skills are installed.")).toBeInTheDocument();
-  expect(screen.getByText("~/.agents/skills/hello-lode")).toBeInTheDocument();
+  expect(await screen.findByText("hello-world")).toBeInTheDocument();
+  expect(screen.getByText("Confirm the example skill is installed.")).toBeInTheDocument();
+  expect(screen.getByText("~/.agents/skills/hello-world")).toBeInTheDocument();
 });

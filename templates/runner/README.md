@@ -12,7 +12,7 @@ Action, auto-update or package resolver runs during a review job. The root-owned
 which makes OpenCode 1.14.19 skip its optional config-dependency installation.
 Default plugins and model catalog fetching are disabled.
 
-Build on the ProBook dev bench after building the base template:
+Build on the development bench after building the base template:
 
 ```sh
 python3 templates/runner/build.py --dry-run

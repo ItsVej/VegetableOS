@@ -1,19 +1,19 @@
 # First live Codex task
 
-Live execution is **blocked** until `containment-2` passes on `veg-xps-01`.
+Live execution is **blocked** until `containment-2` passes on a dedicated test installation.
 This repository change alone is not permission to start it. Never provision a
 metered OpenAI fallback. Subscription outages leave models paused (decision 47).
 
 ## Credential-free drill
 
-1. On the ProBook dev bench, build the ISO and template from this commit with
+1. On the development bench, build the ISO and template from this commit with
    `cargo xtask iso` and `cargo xtask template`. Run `cargo xtask itest template`,
    then `cargo xtask itest containment-2` from the supported bench checkout
    under `~/Projects/_agent-work`. The latter composes the complete egress paired
    controls (LAN, metadata, host, routed destinations, IPv6, UDP, ICMP and peers)
    with the actual broker unit and synthetic adapter. Save the full serial/drill
    log, image IDs, template checksums, commit, unit properties and nftables counters.
-2. On a dedicated test installation of `veg-xps-01`, provision two disposable
+2. On that dedicated test installation, provision two disposable
    workspaces `alpha` and `beta` with the current template and production fence.
    Do this before any real login or broker state exists. The hub performs **no
    builds**: no checkout, Cargo or toolchain is required. On the bench, export
@@ -82,7 +82,7 @@ metered OpenAI fallback. Subscription outages leave models paused (decision 47).
 
 1. Inspect the effective broker unit/drop-ins, namespace settings, bridge fence
    and proxy allowlist. Retain the gate evidence in
-   [the evidence record](../../reviews/p3/codex-live.md). Do not open additional
+   your private test record. Do not open additional
    host ports, relay guest identity, enable a default route or whitelist OpenAI.
 2. On the hub, run `sudo veg-model-login`. Complete ChatGPT device consent in the
    owner's browser. Do not record codes, tokens, cookies, auth JSON or terminal

@@ -23,7 +23,7 @@ VEG_ITEST_NODE=restore-test-node source ./broker-fixture.sh
 umask 077
 install -d -m 700 /var/lib/vegetableos/tls
 restore-authenticator identity /var/lib/vegetableos/tls/local.json
-veg-node approve register-start vegos.lodekennes.com https://vegos.lodekennes.com --first-node > /run/register-options.json
+veg-node approve register-start vegos.example.com https://vegos.example.com --first-node > /run/register-options.json
 restore-authenticator register /run/test-owner.pem /run/register-options.json > /run/register-response.json
 veg-node approve register-finish /run/register-response.json
 approved_restore() {

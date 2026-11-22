@@ -1,6 +1,6 @@
 # Fleet MCP on the hub
 
-`POST https://vegos.lodekennes.com/mcp` is a stateless Streamable HTTP MCP
+`POST https://vegos.example.com/mcp` is a stateless Streamable HTTP MCP
 endpoint (protocol `2025-03-26`, JSON responses; GET/SSE is not required).
 Every tool requires an exact `node`. It exposes only `nodes`, `status`,
 `list_workspaces`, `start_work`, `stop_work`, `checkpoint`, `ledger_query`, `metrics`
@@ -70,7 +70,7 @@ separately in Cloudflare. No credential is written into a template or guest VM.
 
 Claude Code runs on the **owner workstation**, never as a fleet recipe. Add an
 HTTP MCP server named `vegetableos-fleet` with URL
-`https://vegos.lodekennes.com/mcp` and these headers, resolving values from the
+`https://vegos.example.com/mcp` and these headers, resolving values from the
 workstation's secret store rather than committing expanded values:
 
 ```text
@@ -92,7 +92,7 @@ in the remote workspace or its T3 runtime. Use a distinct token per client.
 Verify `initialize`, `tools/list`, then `tools/call`:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"start_work","arguments":{"node":"veg-xps-01","workspace":"project-check"}}}
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"start_work","arguments":{"node":"veg-hub-01","workspace":"project-check"}}}
 ```
 
 Unknown tools and extra arguments, including commands, image names, assertions and policy, are rejected. `start_work` accepts `node`, `workspace` and an optional `prompt` of at most 8192 UTF-8 bytes. Prompts are untrusted ledger data, never shell input; delivery to an agent follows in #VOBP9T62. Fleet MCP cannot approve, change workspace setup or egress, restore or thaw.

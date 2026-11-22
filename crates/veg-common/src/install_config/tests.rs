@@ -266,7 +266,7 @@ fn owner_user_backwards_compatibility_and_validation() {
         c.owner.username = Some(invalid.into());
         assert!(c.validate().is_err());
     }
-    c.owner.username = Some("lode".into());
+    c.owner.username = Some("devuser".into());
     assert!(c.validate().is_ok());
     c.owner.password_hash = Some("plaintext".to_owned().into());
     assert!(c.validate().is_err());

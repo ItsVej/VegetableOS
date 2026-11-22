@@ -15,7 +15,7 @@ fn arguments_and_defaults() {
         "--dry-run",
     ]))
     .unwrap();
-    assert_eq!(options.hostname, "veg-xps-01");
+    assert_eq!(options.hostname, "veg-hub-01");
     assert_eq!(options.keys, vec![PathBuf::from("/public/key")]);
     assert!(options.tunnel.is_none());
     assert!(options.dry);
@@ -86,7 +86,7 @@ fn validates_names_and_uuid_without_yaml_injection() {
     ] {
         assert!(!valid_dns(value, false), "{value}");
     }
-    assert!(valid_dns("veg-xps-01", false));
+    assert!(valid_dns("veg-hub-01", false));
     assert!(!valid_dns("localhost", true));
     assert!(valid_dns("ssh.example.invalid", true));
     assert!(!valid_uuid("11111111-1111-4111-8111-111111111111\n"));
@@ -453,7 +453,7 @@ fn boot_policy_normalizes_old_hub_before_workspace_validation() {
     let hub = root.join("etc/ssh/sshd_config.d/00-vegetableos-hub.conf");
     fs::create_dir_all(hub.parent().unwrap()).unwrap();
     let legacy = include_str!("../../tests/sshd-root-legacy.txt");
-    for owner in [None, Some("lode")] {
+    for owner in [None, Some("devuser")] {
         fs::write(
             &hub,
             SSH.replace(
@@ -469,12 +469,12 @@ fn boot_policy_normalizes_old_hub_before_workspace_validation() {
             fs::write(root.join(veg_common::owner_user::MARKER), name).unwrap();
             fs::write(
                 root.join("etc/passwd"),
-                "lode:x:1000:1000::/var/home/lode:/usr/bin/fish\n",
+                "devuser:x:1000:1000::/var/home/devuser:/usr/bin/fish\n",
             )
             .unwrap();
-            fs::create_dir_all(root.join("var/home/lode/.ssh")).unwrap();
+            fs::create_dir_all(root.join("var/home/devuser/.ssh")).unwrap();
             fs::write(
-                root.join("var/home/lode/.ssh/authorized_keys"),
+                root.join("var/home/devuser/.ssh/authorized_keys"),
                 "ssh-ed25519 test\n",
             )
             .unwrap();
@@ -490,7 +490,7 @@ fn boot_policy_normalizes_old_hub_before_workspace_validation() {
         assert_eq!(
             allow,
             if owner.is_some() {
-                "lode veg-jump"
+                "devuser veg-jump"
             } else {
                 "root veg-jump owner"
             }

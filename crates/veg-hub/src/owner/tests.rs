@@ -4,7 +4,7 @@ use openssl::{hash::MessageDigest, pkey::PKey, rsa::Rsa, sign::Signer};
 use tower::ServiceExt;
 fn config() -> OwnerAccess {
     OwnerAccess {
-        hostname: "vegos.lodekennes.com".into(),
+        hostname: "vegos.example.com".into(),
         team: "test".into(),
         audience: "a".repeat(64),
         email: "owner@example.test".into(),

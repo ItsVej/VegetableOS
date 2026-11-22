@@ -20,3 +20,6 @@ __pycache__/
 # Private Cloudflare hub blocks written by `veg cloudflare setup` (and its resume state).
 hub.toml
 hub.toml.resume
+
+# Local evidence can include deployment details and machine identifiers.
+/reviews/

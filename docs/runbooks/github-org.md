@@ -100,13 +100,13 @@ JSON
 
 For `v*`, creation, updates **and deletion** are restricted. Use a dedicated
 non-nested owner-only team, never the general admin role or an App. The team must
-contain exactly `LodeKennes`; confirm that login against the actual org owner
-before applying. Do not add other members or parent teams. Only that team can
+contain only the verified organization owner. Set `RELEASE_OWNER` to that
+account’s GitHub login before applying. Do not add other members or parent teams. Only that team can
 bypass; there is no Integration/Actions bypass.
 
 ```sh
 gh api --method POST orgs/ItsVej/teams -f name=release-owner -f privacy=secret
-gh api --method PUT orgs/ItsVej/teams/release-owner/memberships/LodeKennes -f role=maintainer
+gh api --method PUT "orgs/ItsVej/teams/release-owner/memberships/${RELEASE_OWNER:?verified organization owner}" -f role=maintainer
 owner_team_id=$(gh api orgs/ItsVej/teams/release-owner --jq .id)
 jq -n --argjson team "$owner_team_id" '{
   name: "v tags owner only", target: "tag", enforcement: "active",

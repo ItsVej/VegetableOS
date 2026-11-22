@@ -1,6 +1,6 @@
 # Simple multi-provider delivery (T70)
 
-**Policy update:** [founder decision 73](../../research/council/beta-conclusion.md)
+**Policy update (decision 73):
 supersedes the per-model grants, catalog preflight and broker request limits
 recorded below. All subscription models are available automatically; provider
 payloads pass unchanged to CLIProxyAPI. Native harnesses retain their own provider

@@ -63,25 +63,34 @@ fn overrides_are_exact_unique_and_names_are_provisional() {
         storage: None,
         serial: Some("FAKE-A".into()),
         dmi: None,
-        hostname: Some("veg-xps-01".into()),
+        hostname: Some("veg-hub-01".into()),
         target: None,
     });
     assert!(c.validate().is_ok());
-    assert_eq!(c.hostname("FAKE-A", "", "XPS", true).unwrap(), "veg-xps-01");
-    assert_eq!(c.hostname("FAKE-B", "", "XPS", true).unwrap(), "veg-xps-01");
-    let provisional = c.hostname("FAKE-B", "", "XPS", false).unwrap();
-    assert!(provisional.starts_with("veg-xps-"));
-    assert_ne!(provisional, c.hostname("FAKE-C", "", "XPS", false).unwrap());
+    assert_eq!(
+        c.hostname("FAKE-A", "", "TestPC", true).unwrap(),
+        "veg-hub-01"
+    );
+    assert_eq!(
+        c.hostname("FAKE-B", "", "TestPC", true).unwrap(),
+        "veg-testpc-01"
+    );
+    let provisional = c.hostname("FAKE-B", "", "TestPC", false).unwrap();
+    assert!(provisional.starts_with("veg-testpc-"));
+    assert_ne!(
+        provisional,
+        c.hostname("FAKE-C", "", "TestPC", false).unwrap()
+    );
     c.fleet.overrides.push(Override {
         storage: None,
         serial: None,
         dmi: Some("FAKE-DMI".into()),
-        hostname: Some("veg-probook-01".into()),
+        hostname: Some("veg-node-02".into()),
         target: None,
     });
     assert_eq!(
-        c.hostname("FAKE-B", "FAKE-DMI", "XPS", false).unwrap(),
-        "veg-probook-01"
+        c.hostname("FAKE-B", "FAKE-DMI", "TestPC", false).unwrap(),
+        "veg-node-02"
     );
     assert!(c.machine_override("FAKE-A", "FAKE-DMI").is_err());
     c.fleet.overrides.push(c.fleet.overrides[0].clone());

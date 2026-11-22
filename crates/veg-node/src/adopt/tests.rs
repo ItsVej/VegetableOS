@@ -184,7 +184,7 @@ fn substituted_key_cannot_decrypt_without_console_secret() {
 
 #[test]
 fn hostname_is_one_lowercase_rfc1123_label() {
-    for name in ["pea", "veg-xps-01", "a", "1"] {
+    for name in ["pea", "veg-hub-01", "a", "1"] {
         assert!(valid_hostname(name));
     }
     for name in [
@@ -206,7 +206,7 @@ fn provisioning_username_is_validated_and_bound_to_operation() {
     let mut payload = json!({"node_credential":{}, "owner_ssh_keys":["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]});
     let legacy = serde_json::to_vec(&payload).unwrap();
     assert!(validate_payload(&legacy).is_ok());
-    payload["owner_username"] = json!("lode");
+    payload["owner_username"] = json!("devuser");
     let custom = serde_json::to_vec(&payload).unwrap();
     assert!(validate_payload(&custom).is_ok());
     let pending = Pending::new().unwrap();
@@ -226,7 +226,7 @@ fn provisioning_username_is_validated_and_bound_to_operation() {
         )
         .is_err()
     );
-    for name in ["root", "wheel", "../lode", "Lode", ""] {
+    for name in ["root", "wheel", "../devuser", "Devuser", ""] {
         payload["owner_username"] = json!(name);
         assert!(validate_payload(&serde_json::to_vec(&payload).unwrap()).is_err());
     }

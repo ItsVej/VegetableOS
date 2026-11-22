@@ -7,7 +7,7 @@ bench evidence do not describe the current owner workflow.
 
 Status: transport implemented for the **combined beta hub/node**. Local checks are
 recorded in the task handoff; the Incus suite and a real desktop/Access session
-still require the ProBook bench and owner workstation. This is not live evidence.
+still require the development bench and owner workstation. This is not live evidence.
 
 ## Reproducible source findings
 
@@ -226,7 +226,7 @@ implemented or implied here.
 
 ## Validation and remaining live evidence
 
-`cargo xtask itest t3-access` is written for the disposable ProBook dev VM; **do
+`cargo xtask itest t3-access` is written for the disposable development VM; **do
 not run it on this implementation host**. It runs the entire existing egress suite
 unchanged, then checks owner/wrong-key login, root refusal, the jump's SSH banner
 path and denied destinations, effective root/jump/guest policies, loopback port
@@ -411,7 +411,7 @@ The relay and resolver units use `SystemCallFilter=@system-service`; the relay r
 `getsockopt(SO_ORIGINAL_DST)`, which is included in that syscall group. Live systemd
 sandbox execution still requires bench verification; Python unit tests do not prove it.
 
-The ProBook bench gate is `mise run check:bench`; its `test:netns` task sets `VEG_REQUIRE_NETNS=1`, so missing
+The development bench gate is `mise run check:bench`; its `test:netns` task sets `VEG_REQUIRE_NETNS=1`, so missing
 isolated nft support fails rather than skipping the packet-path checks.
 
 Workspace work uses fleet MCP `start_work` / `stop_work` directly (decision 64), without task templates or spending budgets. Model usage remains read-only in the ledger.

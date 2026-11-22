@@ -14,7 +14,7 @@ The reviewed enabled units, including SSH, audit and systemd-boot updates, are l
 renders a conditional, disabled tunnel unit; the owner verifies Access, places
 tunnel-only credentials and explicitly activates it. No login users, passwords, SSH keys or credentials are added.
 
-From the repository root on the ProBook dev bench, using Docker without sudo
+From the repository root on the development bench, using Docker without sudo
 and with `type=image` mount support:
 
 ```sh
@@ -89,8 +89,7 @@ Nodes run **Fedora's kernel** from the pinned base image. The CachyOS server ker
 installed and benchmarked in #VOBP1T10 and **rejected by the founder on measured evidence** (2026-10-27).
 With the installed image running in QEMU (4 vCPUs), crypto throughput, block I/O and boot time matched
 Fedora's kernel, but starting ordinary programs (`head`, `mkdir`, `dd`) cost about 2.5x as much, even after
-disabling CachyOS's wakeup CPU selector. Measurements and the root-cause bisection are in
-`reviews/p1/VOBP1T10.md`.
+disabling CachyOS's wakeup CPU selector.
 
 ## Installed boot path
 
@@ -132,8 +131,7 @@ bootc's default entry and other settings. S8 verifies it across a distinct-image
 switch/reboot and rollback/reboot. There is no Secure Boot yet; physical access
 still permits USB boot. Installed nodes use the removable-media fallback path
 (`EFI/BOOT/BOOTX64.EFI`); `bootctl status` reports no EFI boot variables. The owner
-must confirm fallback boot, full power-cycle boot and menu edit refusal on
-veg-xps-01's firmware. See the [hub bootstrap](../docs/runbooks/hub-bootstrap.md)
+must confirm fallback boot, full power-cycle boot and menu edit refusal on the target hardware. See the [hub bootstrap](../docs/runbooks/hub-bootstrap.md)
 and [rollback](../docs/runbooks/rollback.md) runbooks. Hardware evidence remains
 pending the owner.
 
@@ -312,9 +310,7 @@ and OCI compression times, component sizes and ESP payload/allocation bytes.
 | Enabled unit files | 52 | 44 |
 
 The measured ISO is 110.3 MiB under 2 GiB. Whether that meets the
-plan's “well under” target is a founder decision. Detailed size, compression,
-installed boot timing and installer-suite captures belong in the task's
-[review record](../reviews/p1/VOBP1T12.md). Repeat the image/ISO builds and the
+plan's “well under” target is a founder decision. Repeat the image and ISO builds and the
 full installer suite when changing packaging, compression or the boot path;
 use the same QEMU profile and fresh installations for timing comparisons.
 
@@ -375,7 +371,7 @@ rootfs archives. Allow tens of GiB for intermediates. The builder mounts only
 the output directory, never the Docker socket, host container storage or home.
 Docker removes the privileged builder on exit; output ownership returns to the
 caller even on failure. No host packages or configuration are changed. Run this
-trusted privileged tooling on the ProBook dev bench. The image workflow builds
+trusted privileged tooling on the development bench. The image workflow builds
 and uploads the ISO only on manual dispatch, guarded to master or v* refs; tag
 builds publish only the container image.
 
@@ -603,7 +599,7 @@ masked.
 
 ### Measured kit and image size
 
-On `db-probook-01`, using the same pinned base and rechunker as T12:
+On a development bench, using the same pinned base and rechunker as T12:
 
 | Measurement | Bytes | Delta from T12 |
 | --- | ---: | ---: |
@@ -623,7 +619,7 @@ Starship archive are absent from the shipped image.
 
 ### Measured SSH cost and protocol checks
 
-On a fresh installation of this ISO in QEMU/KVM inside Docker on `db-probook-01`
+On a fresh installation of this ISO in QEMU/KVM inside Docker on a development bench
 (q35, four vCPUs, 6 GiB RAM), five warm fastfetch runs writing the complete overview
 to an allocated SSH terminal, after one explicit warm-up, took **19 / 16 / 15 /
 17 / 16 ms** (mean 16.6 ms; maximum 19 ms, target <25 ms). An earlier unwarmed
@@ -784,7 +780,7 @@ Personalisation selects the owner username (invoking `USER` when valid, otherwis
 password login is locked and root SSH is disabled. Optional console passwords are
 hashed locally before writing media. See [the owner migration runbook](../docs/owner-user.md).
 
-Fedora 44 repository query on the ProBook dev bench, 2026-11-03, using the pinned
+Fedora 44 repository query on the development bench, 2026-11-03, using the pinned
 `fedora:44` digest from this Containerfile: fish 4.6.0-1.fc44, fzf 0.74.5-1.fc44,
 zoxide 0.9.8-2.fc44, eza 0.23.5-1.fc44, bat 0.26.1-4.fc44 and
 atuin 18.12.1-6.fc44 are packaged. Starship was absent from `dnf info`; retain

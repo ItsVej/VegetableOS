@@ -41,8 +41,8 @@ if [[ ! -e /var/lib/veg-hub-drill ]]; then
   veg-node owner-user owner
   echo S8-OWNER-MIGRATION-PASS
 fi
-test "$(hostname)" = veg-xps-01
-test "$(hostnamectl --static)" = veg-xps-01
+test "$(hostname)" = veg-hub-01
+test "$(hostnamectl --static)" = veg-hub-01
 test "$(cat /etc/vegetableos/role)" = hub
 test ! -e /var/roothome/.ssh/authorized_keys
 test "$(stat -Lc %a /var/home/owner/.ssh/authorized_keys)" = 600

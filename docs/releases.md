@@ -141,7 +141,7 @@ the ISO, manifest and signature through the owner-supplied release source.
 
 ## Browser verification and CORS evidence
 
-On 2026-11-02, a read-only check was run from db-xps-02:
+On 2026-11-02, a read-only check was run from a development host:
 
 ```sh
 curl -sSIL -H 'Origin: https://config.vegetableos.com' https://github.com/cli/cli/releases/download/v2.83.0/gh_2.83.0_checksums.txt
@@ -177,8 +177,7 @@ to the storage quota. `release publish` still refuses oversized GitHub Release
 assets. Use an owner-supplied source for today's ISO and signed manifest: sign
 with `release manifest`/`sign`/`verify` and point nodes at the local source. Hosting
 larger public media is decided at beta exit. Never truncate, split or publish
-unusable media. The [Phase 1 measurement](../reviews/p1/VOBP1T12.md) was
-2,031,865,856 bytes; T14 measured 2,068,981,760 bytes.
+unusable media.
 
 Offline vectors and gates do not establish a real signed release. Remaining:
 founder confirms hosted/public-repository deviation; owner provisions a production

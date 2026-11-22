@@ -16,7 +16,7 @@ class Instructions(unittest.TestCase):
     def test_manifest_libraries_and_registrations(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            module.install(root, HERE.parents[1] / 'plans/agent-toolkit.md')
+            module.install(root, HERE / 'agent-toolkit.md')
             text = (root / 'usr/share/vegetableos/AGENTS.md').read_text()
             for tool in json.loads((HERE / 'tools.json').read_text())['tools']:
                 self.assertIn(f'{tool["name"]} {tool["version"]}: {tool["purpose"]}', text)

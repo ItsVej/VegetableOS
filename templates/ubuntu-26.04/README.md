@@ -495,7 +495,7 @@ for each build.
 
 ### Previous T3 size baseline (2.1.0)
 
-The pre-review 2.1.0 build was measured on `db-probook-01` using the same T2 cloud base and Docker tools.
+The pre-review 2.1.0 build was measured on a development bench using the same T2 cloud base and Docker tools.
 For 2.1.1, use the new build's `artifacts.json` and round-two task evidence.
 These are compressed disk artifact sizes, not allocated workspace usage:
 
@@ -512,7 +512,7 @@ inventories and metadata; compressed disk bytes/sizes vary as described above.
 
 ### T4 size measurements (2.2.0)
 
-Measured on `db-probook-01` with the same pinned cloud base and Docker tools.
+Measured on a development bench with the same pinned cloud base and Docker tools.
 These are compressed artifact sizes; the virtual disk remains **12 GiB**.
 Both final builds have identical `tools.json`, generated third-party notices,
 package inventories and metadata. Disk bytes and compressed sizes vary between
@@ -528,7 +528,7 @@ Metadata grows from 328 to 340 bytes. The final integration suite uses build 2.
 
 ### T5 size measurements (2.3.0)
 
-Measured on `db-probook-01`; the logical disk remains **12 GiB**. These are
+Measured on a development bench; the logical disk remains **12 GiB**. These are
 compressed qcow2 artifact sizes, rather than allocated workspace storage:
 
 | Template build | Compressed bytes | GiB | Delta from T4 |
@@ -572,7 +572,7 @@ used filesystem deltas are recorded alongside the exact full-build sizes.
 
 ### Brave replacement measurements (3.0.0)
 
-Measured on `db-probook-01` using the same 12 GiB virtual root disk. The recorded
+Measured on a development bench using the same 12 GiB virtual root disk. The recorded
 2.6.0 baseline is 3,903,221,248 bytes (3.635 GiB). Both final Brave builds use
 identical source inputs and produce byte-identical inventory and notices.
 
@@ -616,10 +616,9 @@ only, no NIC and no host-path mounts. Tests use `incus exec` over the guest agen
 not SSH. Incus's ephemeral vsock agent identity is runtime platform transport,
 not a provisioned owner/model/cloud credential; it is not baked into the image.
 The founder's 2026-10-30 carve-out permits only the exact incus-agent executable
-on guest AF_VSOCK port 8443. The guest systemd SSH generator is masked; any
-additional listener fails smoke. `security.guestapi=false` is pinned. See
-[the channel scope proof](../../reviews/p2/containment-1.md) for agent-certificate
-permissions, the minimal handshake hostname disclosure and host/peer negatives.
+on guest AF_VSOCK port 8443. The guest systemd SSH generator is masked and the smoke test rejects additional
+listeners. The template sets `security.guestapi=false`. See the
+[workspace guide](../../docs/workspaces.md) for the guest API scope.
 All inventory commands run offline; literal IPv4/IPv6 SSH probes must fail,
 only loopback may exist, and account/configuration/state trees (including `/opt`
 and `/usr/local`) are scanned for

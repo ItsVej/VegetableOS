@@ -10,8 +10,8 @@ use std::{collections::BTreeMap, fs, path::Path};
 use veg_common::authz::Operation;
 use webauthn_rs_core::proto::Base64UrlSafeData;
 use webauthn_rs_core::proto::{CreationChallengeResponse, RegisterPublicKeyCredential};
-const RP: &str = "vegos.lodekennes.com";
-const ORIGIN: &str = "https://vegos.lodekennes.com";
+const RP: &str = "vegos.example.com";
+const ORIGIN: &str = "https://vegos.example.com";
 fn hash(data: &[u8]) -> Vec<u8> {
     ring::digest::digest(&ring::digest::SHA256, data)
         .as_ref()

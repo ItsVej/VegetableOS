@@ -17,7 +17,7 @@ run('ip','link','set','lo','up')
 run('ip','link','add','vegbr-ws','type','bridge');run('ip','addr','add','10.231.0.1/16','dev','vegbr-ws');run('ip','link','set','vegbr-ws','up')
 run('sysctl','-w','net.ipv4.conf.vegbr-ws.forwarding=0')
 run('ip','addr','add','198.41.192.1/32','dev','lo')
-run('ip','addr','add','192.168.1.200/32','dev','lo')
+run('ip','addr','add','192.168.50.20/32','dev','lo')
 policy=json.load(sys.stdin)
 objects=policy['nftables']
 print('bridge netfilter modules:', {name: pathlib.Path('/sys/module', name).exists() for name in ('br_netfilter', 'nf_conntrack_bridge')}, flush=True)
@@ -91,7 +91,7 @@ else:
   c=socket.create_connection(('198.41.192.1',7844),timeout=.3);c.close();raise AssertionError('no grant')
  except (TimeoutError,ConnectionRefusedError):pass
  print('no grant edge denial PASS',flush=True)
-for target in [('10.231.0.1',7844),('192.168.1.200',7844),('198.41.192.1',443),('10.231.0.1',8080),('10.231.2.5',7844)]:
+for target in [('10.231.0.1',7844),('192.168.50.20',7844),('198.41.192.1',443),('10.231.0.1',8080),('10.231.2.5',7844)]:
  try:
   c=socket.create_connection(target,timeout=.3);c.close();raise AssertionError(target)
  except (TimeoutError,ConnectionRefusedError): pass

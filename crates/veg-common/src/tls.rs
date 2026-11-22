@@ -267,11 +267,11 @@ mod tests {
     }
     #[test]
     fn subjects_are_distinct_and_renewal_requires_a_signing_key() {
-        let mut fleet = FleetTls::generate("veg-xps-01").unwrap();
+        let mut fleet = FleetTls::generate("veg-hub-01").unwrap();
         for (cert, expected) in [
             (&fleet.ca, "VegetableOS fleet CA"),
             (&fleet.server, "veg-hub.local"),
-            (&fleet.client, "veg-xps-01"),
+            (&fleet.client, "veg-hub-01"),
         ] {
             let (_, parsed) = x509_parser::parse_x509_certificate(cert).unwrap();
             assert_eq!(
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn renews_expired_and_near_expiry_leaves_from_same_ca() {
         for age in [61, 100] {
-            let mut fleet = FleetTls::generate("veg-xps-01").unwrap();
+            let mut fleet = FleetTls::generate("veg-hub-01").unwrap();
             fleet
                 .issue_leaves(time::OffsetDateTime::now_utc() - time::Duration::days(age))
                 .unwrap();
@@ -316,7 +316,7 @@ mod tests {
     }
     #[test]
     fn tls_requires_current_fleet_client_and_tls13() {
-        let fleet = FleetTls::generate("veg-xps-01").unwrap();
+        let fleet = FleetTls::generate("veg-hub-01").unwrap();
         assert!(handshake(&fleet, Some(&fleet), false));
         assert!(!handshake(&fleet, None, false));
         assert!(!handshake(

@@ -442,26 +442,26 @@ mod remediation_tests {
         write(
             root,
             "etc/passwd",
-            "lode:x:1000:1000::/var/home/lode:/usr/bin/fish\n",
+            "devuser:x:1000:1000::/var/home/devuser:/usr/bin/fish\n",
             0o644,
         )
         .unwrap();
-        write(root, MARKER, "lode\n", 0o644).unwrap();
-        write(root, "var/home/lode/.ssh/authorized_keys", KEY, 0o600).unwrap();
+        write(root, MARKER, "devuser\n", 0o644).unwrap();
+        write(root, "var/home/devuser/.ssh/authorized_keys", KEY, 0o600).unwrap();
         let owner = Owner {
-            username: Some("lode".into()),
+            username: Some("devuser".into()),
             password_hash: Some(format!("$6$salt${}", "a".repeat(86)).into()),
             ssh_keys: vec![],
             github: None,
         };
         let mut run = |cmd: &str, args: &[&str]| {
-            assert!(!(cmd == "usermod" && args == ["--lock", "lode"]));
+            assert!(!(cmd == "usermod" && args == ["--lock", "devuser"]));
             assert_ne!(cmd, "sh");
             assert_ne!(cmd, "useradd");
             Ok(())
         };
         provision(root, &owner, KEY, &mut run).unwrap();
-        migrate(root, "lode", &mut run).unwrap();
+        migrate(root, "devuser", &mut run).unwrap();
         assert_eq!(
             fs::read_to_string(root.join("etc/ssh/vegetableos-owner.keys")).unwrap(),
             KEY
@@ -475,12 +475,12 @@ mod remediation_tests {
         write(
             root,
             "etc/passwd",
-            "lode:x:1000:1000::/var/home/lode:/usr/bin/fish\n",
+            "devuser:x:1000:1000::/var/home/devuser:/usr/bin/fish\n",
             0o644,
         )
         .unwrap();
         let owner = Owner {
-            username: Some("lode".into()),
+            username: Some("devuser".into()),
             password_hash: Some(format!("$6$salt${}", "a".repeat(86)).into()),
             ssh_keys: vec![],
             github: None,
@@ -488,7 +488,7 @@ mod remediation_tests {
         let mut applied = false;
         provision(root, &owner, KEY, &mut |cmd: &str, args: &[&str]| {
             assert_ne!(cmd, "useradd");
-            assert!(!(cmd == "usermod" && args == ["--lock", "lode"]));
+            assert!(!(cmd == "usermod" && args == ["--lock", "devuser"]));
             applied |= cmd == "sh";
             Ok(())
         })
@@ -503,14 +503,14 @@ mod remediation_tests {
         write(
             root,
             "etc/passwd",
-            "lode:x:1000:1000::/var/home/lode:/usr/bin/fish\n",
+            "devuser:x:1000:1000::/var/home/devuser:/usr/bin/fish\n",
             0o644,
         )
         .unwrap();
-        write(root, MARKER, "lode\n", 0o644).unwrap();
+        write(root, MARKER, "devuser\n", 0o644).unwrap();
         write(
             root,
-            "var/home/lode/.ssh/authorized_keys",
+            "var/home/devuser/.ssh/authorized_keys",
             "# emptied\n",
             0o600,
         )
@@ -529,12 +529,12 @@ mod remediation_tests {
         write(
             root,
             "etc/passwd",
-            "lode:x:1000:1000::/var/home/lode:/usr/bin/fish\n",
+            "devuser:x:1000:1000::/var/home/devuser:/usr/bin/fish\n",
             0o644,
         )
         .unwrap();
-        write(root, MARKER, "lode\n", 0o644).unwrap();
-        write(root, "var/home/lode/.ssh/authorized_keys", KEY, 0o600).unwrap();
+        write(root, MARKER, "devuser\n", 0o644).unwrap();
+        write(root, "var/home/devuser/.ssh/authorized_keys", KEY, 0o600).unwrap();
         write(
             root,
             "etc/ssh/sshd_config.d/00-vegetableos-hub.conf",
@@ -554,7 +554,7 @@ mod remediation_tests {
                     fs::read_to_string(root.join("etc/ssh/sshd_config.d/00-vegetableos-hub.conf"))
                         .unwrap();
                 assert!(
-                    hub.contains("AllowUsers lode veg-jump") && !hub.contains("PermitRootLogin")
+                    hub.contains("AllowUsers devuser veg-jump") && !hub.contains("PermitRootLogin")
                 );
                 relabelled = true;
             }

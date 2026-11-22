@@ -419,32 +419,32 @@ mod tests {
     #[test]
     fn enrollment_is_idempotent_private_and_pinned() {
         let tmp = tempfile::tempdir().unwrap();
-        let first = enroll(tmp.path(), "veg-xps-01").unwrap();
-        let next = enroll(tmp.path(), "veg-xps-01").unwrap();
+        let first = enroll(tmp.path(), "veg-hub-01").unwrap();
+        let next = enroll(tmp.path(), "veg-hub-01").unwrap();
         assert_eq!(first.ca_key, next.ca_key);
         assert_eq!(first.client, next.client);
         assert_eq!(
             node_principal(&first, &first.client),
-            Principal::Node("veg-xps-01".into())
+            Principal::Node("veg-hub-01".into())
         );
         assert_eq!(node_principal(&first, &first.server), Principal::Anonymous);
         assert!(enroll(tmp.path(), "veg-other-01").is_err());
         check(&tmp.path().join("tls/local.json"), 0o600, false).unwrap();
         // Recover interrupted first enrollment.
         fs::remove_file(tmp.path().join("fleet-nodes.json")).unwrap();
-        assert_eq!(enroll(tmp.path(), "veg-xps-01").unwrap().ca, first.ca);
+        assert_eq!(enroll(tmp.path(), "veg-hub-01").unwrap().ca, first.ca);
         fs::set_permissions(
             tmp.path().join("tls/local.json"),
             fs::Permissions::from_mode(0o644),
         )
         .unwrap();
-        assert!(enroll(tmp.path(), "veg-xps-01").is_err());
+        assert!(enroll(tmp.path(), "veg-hub-01").is_err());
     }
     #[test]
     fn startup_renews_stored_expired_and_near_expiry_certificates() {
         for age in [61, 100] {
             let tmp = tempfile::tempdir().unwrap();
-            let mut old = enroll(tmp.path(), "veg-xps-01").unwrap();
+            let mut old = enroll(tmp.path(), "veg-hub-01").unwrap();
             let key = rcgen::KeyPair::try_from(old.ca_key.as_slice()).unwrap();
             let issuer = rcgen::Issuer::from_ca_cert_der(&old.ca.clone().into(), &key).unwrap();
             let client_key = rcgen::KeyPair::generate().unwrap();
@@ -477,20 +477,20 @@ mod tests {
                     &serde_json::to_vec(&broken).unwrap(),
                 )
                 .unwrap();
-                assert!(enroll(tmp.path(), "veg-xps-01").is_err());
+                assert!(enroll(tmp.path(), "veg-hub-01").is_err());
                 write_new(
                     &tmp.path().join("tls/local.json"),
                     &serde_json::to_vec(&old).unwrap(),
                 )
                 .unwrap();
             }
-            let renewed = enroll(tmp.path(), "veg-xps-01").unwrap();
+            let renewed = enroll(tmp.path(), "veg-hub-01").unwrap();
             assert_eq!(renewed.ca, old.ca);
             assert_ne!(renewed.client, old.client);
             assert_ne!(renewed.server, old.server);
             assert!(!renewed.needs_renewal().unwrap());
             assert_eq!(
-                enroll(tmp.path(), "veg-xps-01").unwrap().client,
+                enroll(tmp.path(), "veg-hub-01").unwrap().client,
                 renewed.client
             );
         }
@@ -499,7 +499,7 @@ mod tests {
     fn renewal_journal_recovers_every_commit_boundary() {
         for boundary in 0..3 {
             let tmp = tempfile::tempdir().unwrap();
-            let old = enroll(tmp.path(), "veg-xps-01").unwrap();
+            let old = enroll(tmp.path(), "veg-hub-01").unwrap();
             let mut next: FleetTls =
                 serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
             next.renew_leaves().unwrap();
@@ -522,12 +522,12 @@ mod tests {
                 )
                 .unwrap();
             }
-            let recovered = enroll(tmp.path(), "veg-xps-01").unwrap();
+            let recovered = enroll(tmp.path(), "veg-hub-01").unwrap();
             assert_eq!(recovered.client, next.client);
             assert_eq!(recovered.ca, old.ca);
             assert!(!tmp.path().join("tls/renewal.json").exists());
             assert_eq!(
-                enroll(tmp.path(), "veg-xps-01").unwrap().client,
+                enroll(tmp.path(), "veg-hub-01").unwrap().client,
                 next.client
             );
         }
@@ -536,11 +536,11 @@ mod tests {
     fn renewal_journal_that_changes_ca_or_matches_no_pin_is_refused() {
         for case in 0..3 {
             let tmp = tempfile::tempdir().unwrap();
-            let old = enroll(tmp.path(), "veg-xps-01").unwrap();
+            let old = enroll(tmp.path(), "veg-hub-01").unwrap();
             let mut next: FleetTls =
                 serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
             next.renew_leaves().unwrap();
-            let other = FleetTls::generate("veg-xps-01").unwrap();
+            let other = FleetTls::generate("veg-hub-01").unwrap();
             match case {
                 0 => next.ca.clone_from(&other.ca),
                 1 => next.ca_key.clone_from(&other.ca_key),
@@ -557,7 +557,7 @@ mod tests {
             write_new(&tmp.path().join("tls/renewal.json"), &transaction).unwrap();
             let material = fs::read(tmp.path().join("tls/local.json")).unwrap();
             let registry = fs::read(tmp.path().join("fleet-nodes.json")).unwrap();
-            assert!(enroll(tmp.path(), "veg-xps-01").is_err(), "case {case}");
+            assert!(enroll(tmp.path(), "veg-hub-01").is_err(), "case {case}");
             assert_eq!(
                 fs::read(tmp.path().join("tls/local.json")).unwrap(),
                 material
@@ -575,7 +575,7 @@ mod tests {
         fs::set_permissions(tmp.path().join("tls"), fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(tmp.path().join("tls/local.new"), b"partial").unwrap();
         fs::write(tmp.path().join("fleet-nodes.new"), b"partial").unwrap();
-        enroll(tmp.path(), "veg-xps-01").unwrap();
+        enroll(tmp.path(), "veg-hub-01").unwrap();
         let path = tmp.path().join("target.json");
         std::os::unix::fs::symlink(
             tmp.path().join("tls/local.json"),
@@ -583,7 +583,7 @@ mod tests {
         )
         .unwrap();
         assert!(write_new(&path, b"no").is_err());
-        assert!(enroll(tmp.path(), "veg-xps-01").is_ok());
+        assert!(enroll(tmp.path(), "veg-hub-01").is_ok());
     }
     #[tokio::test]
     async fn private_workspace_key_is_not_available_to_owners_or_other_nodes() {
