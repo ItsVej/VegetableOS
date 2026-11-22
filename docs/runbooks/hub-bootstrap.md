@@ -1,20 +1,23 @@
 # Bootstrap the hub
 
-Run this on the owner's trusted computer:
+Use the [installation walkthrough](../personalised-install.md) to build the CLI
+and generic ISO. From a trusted Linux computer, follow the walkthrough to find
+and unmount your USB device, then replace `/dev/sdX` with its whole-disk path.
 
 ```sh
-veg iso personalize --fleet --iso generic.iso --device /dev/sdX
+sudo "$HOME/.local/bin/veg" iso personalize --fleet \
+  --iso target/iso/vegetableos-live.iso --device /dev/sdX
 ```
 
 Answer the questions, open the single token link and paste the short-lived token.
-Insert the stick when prompted. Setup writes and verifies it. Cloudflare management
-runs only on the owner's computer, never on nodes, guests or a hosted service.
+Check the stick shown by the CLI, then type `ERASE`. Setup writes and verifies it.
+Cloudflare management runs on the owner's computer.
 Defaults are `vegos.<zone>` and `vegos-ssh.<zone>`.
 Choose the non-root owner username during personalisation. Host SSH uses that
 account and privileged commands use `sudo`; `--hub-user` can override the
 standalone setup default. Existing nodes use the [owner migration runbook](../owner-user.md).
 
-The token needs these six rows, scoped to the selected account and zone:
+The token needs these permissions, scoped to the selected account and zone.
 
 - Account: Cloudflare Tunnel Edit.
 - Account: Access: Apps and Policies Edit.
