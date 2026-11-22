@@ -24,3 +24,10 @@ The installed Windows 11 Pro pilot on Aubergine started and stopped through
 the new control commands. The hub's existing Ubuntu workspace started after
 its metadata upgrade and owner-approved recovery, mounted its workspace disk
 and received its broker token. Its observed peak was 271,708 KiB.
+
+The subsequent cold clone test on Aubergine exposed a second acquisition of
+the workspace lock under the real `workspace-create` dispatcher. The regression
+test reproduced that refusal and passed after the duplicate lock was removed in
+`1de1c8a`. Opus 5.5 rechecked the delta and returned **CLEAN REVIEW**. The review
+confirmed exactly one lock on owner creation, unchanged admission before the
+first write, and passing Windows node tests. `mise run check` passed again.

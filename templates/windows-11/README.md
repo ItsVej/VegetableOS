@@ -58,6 +58,16 @@ media and any separate data disks, and publish it privately on that node:
 sudo incus publish win11-image-builder --alias windows-11-pro os=Windows release=11-Pro
 ```
 
+On each node, prepare the local image volume before using the form. The first
+clone unpacks the whole image and can take longer than the dashboard request
+allows. Initialize a temporary VM to populate the pool's image cache, then
+remove that temporary VM without starting it:
+
+```sh
+sudo incus init windows-11-pro win11-cache-check --vm --no-profiles --storage workspaces -d root,size=72GiB
+sudo incus delete win11-cache-check
+```
+
 Use **Workspaces → New workspace → Operating system → Windows 11 Pro** on that machine.
 The node checks space for the 72 GiB system disk and the selected data disk. Windows volumes
 and images stay on that machine.
