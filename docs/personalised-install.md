@@ -5,8 +5,8 @@ boot the PC you want to use as your hub. The same stick can add more PCs later.
 
 ## Before you begin
 
-- **Build computer.** Use an x86-64 Linux host with Git, Rustup, Python 3,
-  Docker and OpenSSH. Check the [build host requirements](dev-bench.md#prerequisites)
+- **Build computer.** Use an x86-64 Linux host with Git, Rustup, a C compiler
+  and linker, Python 3, Docker and OpenSSH. Check the [build host requirements](dev-bench.md#prerequisites)
   for Docker, KVM and disk space.
 - **Target computer.** Use a spare x86-64 PC with hardware virtualisation and
   UEFI boot enabled. For this installer, boot with Secure Boot off. Use an
@@ -150,8 +150,9 @@ after setup. [Cloudflare setup and token permissions](runbooks/hub-bootstrap.md)
 
 Boot each additional machine from the **same** stick while the hub is online
 and reachable on the LAN. Install before the join credential expires.
-In Canopy, review each machine marked **Awaiting approval** and approve it
-with your passkey. [Fleet adoption](adoption.md)
+In Canopy, open **Machines → Welcome a machine**. Select the new machine,
+compare its fingerprint with the one on its console, and review the selection.
+Choose **Approve with passkey**. [Fleet adoption](adoption.md)
 
 After the final installation, scrub the stick and each saved ISO. On Linux,
 check the USB path again before running the scrub. These commands clear the
