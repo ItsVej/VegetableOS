@@ -104,6 +104,23 @@ pub fn spec() -> Value {
     spec
 }
 fn extend_paths(spec: &mut Value) {
+    let dismiss = &mut spec["paths"]["/owner/approvals/dismiss"]["post"];
+    dismiss["summary"] = json!("Remove one request from the hub approval queue");
+    dismiss["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"oneOf":[
+        {"type":"object","additionalProperties":false,"required":["id"],
+         "properties":{"id":{"type":"string","pattern":"^[0-9a-f]{64}$"}}},
+        {"$ref":"#/components/schemas/Pending"}
+    ]}}}});
+    if let Some(responses) = dismiss["responses"].as_object_mut() {
+        responses.remove("409");
+        responses.remove("503");
+        for code in ["413", "415", "422"] {
+            responses.insert(
+                code.into(),
+                json!({"description":"JSON extraction rejected request"}),
+            );
+        }
+    }
     for (path, methods) in [
         (
             "/owner/nodes/{node}/workspaces/{name}/t3-login",
@@ -194,6 +211,9 @@ fn response_schema(method: &str, path: &str) -> Value {
             json!({"type":"array","items":{"type":"string"}})
         }
         ("get", "/owner/approvals") => json!({"$ref":"#/components/schemas/Queue"}),
+        ("post", "/owner/approvals/dismiss") => {
+            json!({"type":"object","required":["status"],"properties":{"status":{"const":"dismissed","type":"string"}}})
+        }
         (_, "/owner/tasks" | "/owner/completions") => {
             json!({"$ref":"#/components/schemas/Projection"})
         }

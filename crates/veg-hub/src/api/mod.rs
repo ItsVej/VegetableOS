@@ -5,7 +5,7 @@ use crate::{
 };
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Request, State},
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::StatusCode,
     middleware::{self, Next},
     routing::{get, post},
@@ -63,6 +63,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/nodes/{node}/workspaces/{workspace}/metrics"),
     ("get", "/owner/approvals"),
     ("post", "/owner/approvals"),
+    ("post", "/owner/approvals/dismiss"),
     ("get", "/owner/tasks"),
     ("get", "/owner/nodes/{node}/paused-tasks"),
     ("get", "/owner/completions"),
@@ -138,6 +139,7 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/nodes/{node}/workspaces/{workspace}/metrics") => get(workspace_metrics),
             ("get", "/owner/approvals") => get(approvals),
             ("post", "/owner/approvals") => post(approve),
+            ("post", "/owner/approvals/dismiss") => post(dismiss_approval),
             ("get", "/owner/tasks") => get(tasks),
             ("get", "/owner/nodes/{node}/paused-tasks") => get(paused_tasks),
             ("get", "/owner/completions") => get(completions),
@@ -318,6 +320,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/openapi.json",
         ) => Route::OwnerRead,
         ("POST", "/owner/passkey" | "/owner/approvals") => Route::RelayAssertion,
+        ("POST", "/owner/approvals/dismiss") => Route::DismissApproval,
         (
             "POST",
             "/owner/models/remove"
@@ -474,6 +477,62 @@ async fn approvals(State(s): State<Shared>) -> Json<Value> {
     ))
 }
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum DismissApproval {
+    ById(DismissById),
+    Deletion(DismissDeletion),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DismissById {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DismissDeletion {
+    operation: veg_common::authz::Operation,
+    digest: String,
+}
+
+async fn dismiss_approval(
+    State(s): State<Shared>,
+    Json(request): Json<DismissApproval>,
+) -> Result<Value> {
+    // Only remove the hub's queue entry. A dispatched operation may still complete on its node.
+    match request {
+        DismissApproval::ById(request) => {
+            if request.id.len() != 64 {
+                return Err(error("expected a 64-character hexadecimal request ID"));
+            }
+            let id = veg_common::identity::unhex(&request.id).map_err(error)?;
+            let id = json!(id.as_slice());
+            s.lock()
+                .await
+                .requests
+                .retain(|(_, body)| body["operation"]["id"] != id);
+        }
+        // Beta.7 clients may still have the deletion screen loaded during an update.
+        DismissApproval::Deletion(request) => {
+            let op = request.operation;
+            if op.kind != "workspace-delete"
+                || request.digest != veg_common::identity::hex(&op.digest())
+            {
+                return Err(error("invalid deletion notice"));
+            }
+            let operation = json!(op);
+            s.lock().await.requests.retain(|(node, pending)| {
+                node != &op.node
+                    || pending["operation"] != operation
+                    || pending["digest"] != request.digest
+            });
+        }
+    }
+    Ok(Json(json!({"status":"dismissed"})))
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Approval {
     operation: veg_common::authz::Operation,
@@ -509,6 +568,20 @@ async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Val
             .retain(|(_, v)| v["operation"] != canonical["operation"]);
         return result;
     }
+    let deletion = op.kind == "workspace-delete";
+    let relay = relay_approval(s, a.operation, canonical);
+    if deletion {
+        // The passkey-approved delete may outlive the browser or proxy. Keep its reply receiver alive.
+        tokio::spawn(relay).await.map_err(|_| outcome_unknown())?
+    } else {
+        relay.await
+    }
+}
+async fn relay_approval(
+    s: Shared,
+    op: veg_common::authz::Operation,
+    canonical: Value,
+) -> Result<Value> {
     let result = node(
         s.clone(),
         op.node.clone(),
@@ -789,6 +862,49 @@ mod tests {
                     .to_str()
                     .unwrap()
                     .contains("require-trusted-types-for")
+            );
+        }
+    }
+    #[tokio::test]
+    async fn dismiss_approval_requires_owner_session_and_removes_only_the_selected_request() {
+        let inbox: Shared = Arc::default();
+        let operations = [[1_u8; 32], [2_u8; 32]];
+        for id in operations {
+            inbox
+                .lock()
+                .await
+                .requests
+                .push(("node-a".into(), json!({"operation":{"id":id,"expires":1}})));
+        }
+        let app = router_session(inbox.clone(), "/unused".into(), 0);
+        for (session, id, expected, remaining) in [
+            (false, "01".repeat(32), 403, 2),
+            (true, "invalid".into(), 400, 2),
+            (true, "01".repeat(32), 200, 1),
+            (true, "01".repeat(32), 200, 1),
+        ] {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/owner/approvals/dismiss")
+                .header("content-type", "application/json");
+            if session {
+                request = request.header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)));
+            }
+            let response = app
+                .clone()
+                .oneshot(
+                    request
+                        .body(axum::body::Body::from(json!({"id":id}).to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), expected);
+            let inbox = inbox.lock().await;
+            assert_eq!(inbox.requests.len(), remaining);
+            assert_eq!(
+                inbox.requests.last().unwrap().1["operation"]["id"],
+                json!(operations[1])
             );
         }
     }
@@ -1305,7 +1421,7 @@ async fn model_login_start(
     State(s): State<Shared>,
     Path(n): Path<String>,
     headers: axum::http::HeaderMap,
-    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+    Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Value> {
     let provider = params.get("provider").map_or("codex", String::as_str);
     if ![
@@ -1537,6 +1653,123 @@ mod login_transport_tests {
 #[cfg(test)]
 mod approval_expiry_tests {
     use super::*;
+
+    fn deletion(id: u8) -> veg_common::authz::Operation {
+        veg_common::authz::Operation {
+            kind: "workspace-delete".into(),
+            node: "node-a".into(),
+            target: "demo".into(),
+            parameters: std::collections::BTreeMap::default(),
+            id: [id; 32],
+            expires: u64::try_from(crate::rollup::now()).unwrap() + 300,
+        }
+    }
+
+    fn pending(operation: &veg_common::authz::Operation) -> Value {
+        json!({"operation":operation,"digest":veg_common::identity::hex(&operation.digest())})
+    }
+
+    #[tokio::test]
+    async fn deletion_dismissal_removes_only_the_exact_owner_queue_item() {
+        use axum::body::Body;
+        use tower::ServiceExt;
+
+        let state: Shared = Arc::default();
+        let mut old = deletion(1);
+        old.expires = 1;
+        let old = pending(&old);
+        let replacement = pending(&deletion(2));
+        state.lock().await.requests.extend([
+            ("node-a".into(), old.clone()),
+            ("node-a".into(), replacement.clone()),
+        ]);
+        let app = router_session(state.clone(), "/unused".into(), 0);
+        let post = |body: Value, owner| {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/owner/approvals/dismiss")
+                .header("content-type", "application/json");
+            if owner {
+                request = request.header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)));
+            }
+            app.clone()
+                .oneshot(request.body(Body::from(body.to_string())).unwrap())
+        };
+        assert_eq!(
+            post(old.clone(), false).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        let mut mismatched = old.clone();
+        mismatched["digest"] = replacement["digest"].clone();
+        assert_ne!(
+            post(mismatched, true).await.unwrap().status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            approvals(State(state.clone()))
+                .await
+                .0
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            post(old.clone(), true).await.unwrap().status(),
+            StatusCode::OK
+        );
+        assert_eq!(post(old, true).await.unwrap().status(), StatusCode::OK);
+        let rows = approvals(State(state.clone())).await.0;
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["canonical"], replacement);
+        assert!(state.lock().await.relay.pending.is_empty());
+    }
+
+    #[tokio::test]
+    async fn deletion_confirmation_survives_the_owner_request_disconnecting() {
+        let state: Shared = Arc::default();
+        let operation = deletion(3);
+        {
+            let mut inbox = state.lock().await;
+            inbox.requests.push(("node-a".into(), pending(&operation)));
+            inbox
+                .relay
+                .seen
+                .insert("node-a".into(), crate::rollup::now());
+        }
+        let request = tokio::spawn(approve(
+            State(state.clone()),
+            Json(Approval {
+                operation,
+                assertion: json!({}),
+            }),
+        ));
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            let command = loop {
+                let cmd =
+                    crate::aggregate::exchange(&mut *state.lock().await, "node-a", &Value::Null);
+                if !cmd.is_null() {
+                    break cmd;
+                }
+                tokio::task::yield_now().await;
+            };
+            assert_eq!(command["args"][0], "apply");
+            request.abort();
+            assert!(request.await.unwrap_err().is_cancelled());
+            {
+                let mut inbox = state.lock().await;
+                let id = command["id"].as_u64().unwrap();
+                assert!(!inbox.relay.pending[&id].2.is_closed());
+                let reply = json!({"id":id,"result":{"status":"applied"}});
+                assert!(crate::aggregate::exchange(&mut inbox, "node-a", &reply).is_null());
+            }
+            while !state.lock().await.requests.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
     #[tokio::test]
     async fn local_apply_diagnostics_are_closed_before_reaching_the_browser() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1630,19 +1863,37 @@ mod approval_expiry_tests {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum WorkspaceKind {
+    Windows,
+}
+#[derive(Deserialize)]
+struct WorkspaceQuery {
+    kind: Option<WorkspaceKind>,
+}
+
 async fn start_workspace(
     State(s): State<Shared>,
     Path((n, name)): Path<(String, String)>,
+    Query(query): Query<WorkspaceQuery>,
 ) -> Result<Value> {
-    workspace_action(s, n, name, "start").await
+    workspace_action(s, n, name, "start", query).await
 }
 async fn stop_workspace(
     State(s): State<Shared>,
     Path((n, name)): Path<(String, String)>,
+    Query(query): Query<WorkspaceQuery>,
 ) -> Result<Value> {
-    workspace_action(s, n, name, "stop").await
+    workspace_action(s, n, name, "stop", query).await
 }
-async fn workspace_action(s: Shared, n: String, name: String, action: &str) -> Result<Value> {
+async fn workspace_action(
+    s: Shared,
+    n: String,
+    name: String,
+    action: &str,
+    query: WorkspaceQuery,
+) -> Result<Value> {
     if !veg_common::validation::valid_dns(&name, false)
         || name.contains('.')
         || name.len() > 40
@@ -1650,7 +1901,11 @@ async fn workspace_action(s: Shared, n: String, name: String, action: &str) -> R
     {
         return Err(error("invalid workspace name"));
     }
-    let value = node(s, n, vec![format!("workspace-{action}"), name])
+    let prefix = match query.kind {
+        Some(WorkspaceKind::Windows) => "windows",
+        None => "workspace",
+    };
+    let value = node(s, n, vec![format!("{prefix}-{action}"), name])
         .await
         .map_err(|(code, _)| {
             (
@@ -1672,6 +1927,18 @@ fn workspace_result(value: Json<Value>) -> Result<Value> {
             "Workspace not found. Refresh the workspace list.",
         ),
         Some("already_running") => (StatusCode::CONFLICT, "This workspace is already running."),
+        Some("task_paused") => (
+            StatusCode::CONFLICT,
+            "This workspace's task is paused. Open the machine's Recovery panel and clear the pause with your passkey before starting it.",
+        ),
+        Some("upgrade_required") => (
+            StatusCode::CONFLICT,
+            "This workspace needs a configuration upgrade. On the machine, run sudo veg-node workspace upgrade with the workspace name, then start it again.",
+        ),
+        Some("isolation_changed") => (
+            StatusCode::CONFLICT,
+            "This Windows VM's isolation configuration changed. On its machine, inspect the Incus VM's devices and security settings before starting it.",
+        ),
         _ => (
             StatusCode::CONFLICT,
             "Workspace operation refused. Check this machine and its approved workspace configuration.",
@@ -1697,6 +1964,8 @@ mod workspace_lifecycle_tests {
                 ("busy", 409),
                 ("not_found", 404),
                 ("already_running", 409),
+                ("task_paused", 409),
+                ("upgrade_required", 409),
                 ("private secret", 409),
             ] {
                 let inbox: Shared = Arc::default();
@@ -1707,7 +1976,8 @@ mod workspace_lifecycle_tests {
                     .seen
                     .insert("a".into(), crate::rollup::now());
                 let app = router_session(inbox.clone(), "/unused".into(), 0);
-                let uri = format!("/owner/nodes/a/workspaces/demo/{action}");
+                let query = if status == "ok" { "?kind=windows" } else { "" };
+                let uri = format!("/owner/nodes/a/workspaces/demo/{action}{query}");
                 let call = tokio::spawn(async move {
                     app.oneshot(
                         Request::builder()
@@ -1731,7 +2001,17 @@ mod workspace_lifecycle_tests {
                 };
                 assert_eq!(
                     command["args"],
-                    json!([format!("workspace-{action}"), "demo"])
+                    json!([
+                        format!(
+                            "{}-{action}",
+                            if status == "ok" {
+                                "windows"
+                            } else {
+                                "workspace"
+                            }
+                        ),
+                        "demo"
+                    ])
                 );
                 crate::aggregate::exchange(
                     &mut *inbox.lock().await,
@@ -1742,6 +2022,12 @@ mod workspace_lifecycle_tests {
                 assert_eq!(response.status().as_u16(), expected);
                 let body = to_bytes(response.into_body(), 16384).await.unwrap();
                 assert!(!String::from_utf8_lossy(&body).contains("secret"));
+                if status == "task_paused" {
+                    assert!(String::from_utf8_lossy(&body).contains("clear the pause"));
+                }
+                if status == "upgrade_required" {
+                    assert!(String::from_utf8_lossy(&body).contains("configuration upgrade"));
+                }
             }
         }
     }
@@ -1762,10 +2048,16 @@ mod workspace_lifecycle_tests {
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
             for name in ["Demo", "demo-", "a.b"] {
                 assert_eq!(
-                    workspace_action(Arc::default(), "a".into(), name.into(), action)
-                        .await
-                        .unwrap_err()
-                        .0,
+                    workspace_action(
+                        Arc::default(),
+                        "a".into(),
+                        name.into(),
+                        action,
+                        WorkspaceQuery { kind: None }
+                    )
+                    .await
+                    .unwrap_err()
+                    .0,
                     StatusCode::BAD_REQUEST
                 );
             }

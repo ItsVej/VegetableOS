@@ -44,7 +44,10 @@ test("hub approval forwards the unchanged canonical assertion without scoring", 
   );
   assert.ok(approve.length > 100);
   assert.doesNotMatch(approve, forbidden);
-  assert.match(approve, /vec!\["apply"\.into\(\), canonical\.to_string\(\)\]/);
+  assert.match(approve, /relay_approval\(s, a\.operation, canonical\)/);
+  const relay = source.slice(source.indexOf("async fn relay_approval("), source.indexOf("async fn prepare("));
+  assert.doesNotMatch(relay, forbidden);
+  assert.match(relay, /vec!\["apply"\.into\(\), canonical\.to_string\(\)\]/);
   assert.ok(source.includes("let mut rows = inbox.requests.clone()"));
 });
 test("attention module cannot invoke authorization or execution", () => {

@@ -107,6 +107,36 @@ it("lists workspaces as cards that open the workspace page, including incomplete
   expect(screen.getByRole("button", { name: "Start workspace partial" })).toBeVisible();
 });
 
+it("shows an opted-in Windows pilot under its machine with its Incus console instructions", async () => {
+  const fetch = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () =>
+      url.endsWith("/start-work")
+        ? { workspaces: [], windows_pilots: [{ name: "win11-pilot", state: "Stopped" }] }
+        : [],
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const { Workspaces } = await import("./nodes");
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Workspaces node="aubergine" machine="Aubergine" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("heading", { name: "win11-pilot" })).toBeVisible();
+  expect(screen.getByText("Windows pilot")).toBeVisible();
+  expect(screen.getByText("Stopped")).toBeVisible();
+  expect(screen.queryByText("No workspaces on this machine yet.")).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "win11-pilot" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Start workspace win11-pilot" }));
+  await screen.findByText("Workspace win11-pilot started.");
+  expect(fetch).toHaveBeenCalledWith(
+    "/owner/nodes/aubergine/workspaces/win11-pilot/start?kind=windows",
+    expect.objectContaining({ method: "POST" }),
+  );
+  fireEvent.click(screen.getByText("Incus console"));
+  expect(screen.getByText("sudo incus console win11-pilot --type=vga")).toBeInTheDocument();
+});
+
 it("shows listing unavailable when Incus cannot list workspaces", async () => {
   vi.stubGlobal(
     "fetch",

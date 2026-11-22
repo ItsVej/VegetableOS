@@ -35,6 +35,7 @@ mod telemetry;
 mod template;
 mod updates;
 mod vsock;
+mod windows_workspace;
 mod workspace;
 mod workspace_access;
 mod workspace_clis;

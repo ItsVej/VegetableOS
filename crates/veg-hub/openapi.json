@@ -610,6 +610,84 @@
         "summary": "POST /owner/approvals"
       }
     },
+    "/owner/approvals/dismiss": {
+      "post": {
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "pattern": "^[0-9a-f]{64}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": ["id"],
+                    "type": "object"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Pending"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "const": "dismissed",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["status"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "413": {
+            "description": "JSON extraction rejected request"
+          },
+          "415": {
+            "description": "JSON extraction rejected request"
+          },
+          "422": {
+            "description": "JSON extraction rejected request"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "Remove one request from the hub approval queue"
+      }
+    },
     "/owner/completions": {
       "get": {
         "parameters": [],

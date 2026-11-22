@@ -70,4 +70,5 @@ export const api = {
     ),
   queue: () => request("GET", "/owner/approvals") as Promise<Queue>,
   approve: (body: ApprovalRequest) => request("POST", "/owner/approvals", body),
+  dismissApproval: (id: string) => request("POST", "/owner/approvals/dismiss", { id }),
 };

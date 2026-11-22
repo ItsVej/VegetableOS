@@ -38,6 +38,10 @@ boot triggers `bootc rollback` and reboot. The following boot records the rollba
 outcome. An unapproved boot has no pending-health marker and cannot trigger this
 recovery flow. No update repartitions disks or installs Homebrew on the host.
 
+The OS update revokes running workspace bindings. A later owner-initiated start
+can issue a fresh binding. Existing task pauses still require passkey approval
+in the machine's Recovery panel.
+
 The hub stages all selected nodes, applies one at a time and waits for health;
 it updates itself last. Rollback, failure or timeout stops further nodes.
 Node update state is durable; the hub's running orchestration is in memory.

@@ -184,6 +184,7 @@ it.each(["workspace-create", "model-route", "thaw"])(
       parameters: {
         workspace: JSON.stringify({ name: "demo", template: "test", size_gib: 64, vcpu: 4, memory_gib: 8 }),
         template: JSON.stringify({ workspace: "demo" }),
+        broker_config: JSON.stringify({ route: "subscription" }),
       },
       id: Array(32).fill(3),
       expires: 1,
@@ -216,7 +217,7 @@ it.each(["workspace-create", "model-route", "thaw"])(
       expect(options?.body ?? "").not.toContain("assertion");
       return;
     }
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Dismiss" })));
     expect(screen.queryByRole("heading", { name: "Expired" })).toBeNull();
   },
 );
@@ -376,7 +377,7 @@ it("keeps a submit error visible when the transport rejects after expiry", async
   vi.stubGlobal(
     "fetch",
     vi.fn(async (_url, options) => {
-      if (options.method === "POST")
+      if (_url === "/owner/approvals" && options.method === "POST")
         return new Promise((resolve) => {
           failSubmit = () =>
             resolve({ ok: false, status: 502, json: async () => ({ error: "private proxy diagnostic" }) });
@@ -405,14 +406,14 @@ it("keeps a submit error visible when the transport rejects after expiry", async
     await act(async () => {
       failSubmit();
     });
-    expect(screen.getByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+    expect(screen.getByRole("alert")).toHaveTextContent("Result unconfirmed");
     expect(screen.queryByRole("heading", { name: "Expired" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Create again" })).toBeNull();
     act(() => {
       vi.advanceTimersByTime(2000);
     });
-    expect(screen.getByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Result unconfirmed");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Dismiss" })));
     expect(screen.queryByRole("alert")).toBeNull();
     cleanup();
   } finally {
@@ -475,11 +476,7 @@ it("guides expired workspace-delete safely without duplicate execution", async (
   );
   fireEvent.click(await screen.findByRole("button", { name: /demo/ }));
   expect(screen.getByRole("heading", { name: "Expired" })).toBeVisible();
-  expect(
-    screen.getByText(
-      /This deletion request expired. For safety, deletions cannot be automatically recreated./,
-    ),
-  ).toBeVisible();
+  expect(screen.getByText(/This deletion request expired. To try again, return to Workspaces/)).toBeVisible();
   expect(screen.getByRole("link", { name: "Go to Workspaces" })).toHaveAttribute("href", "/workspaces");
   expect(screen.queryByRole("button", { name: "Create again" })).toBeNull();
 });
@@ -509,7 +506,8 @@ describe("approvals focus management", () => {
   });
 
   it("focuses next remaining request when middle approval is dismissed", async () => {
-    const client = new QueryClient();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
     client.setQueryData(
       ["approvals"],
       [makeExpired(1, "ws-first"), makeExpired(2, "ws-middle"), makeExpired(3, "ws-last")],
@@ -524,7 +522,7 @@ describe("approvals focus management", () => {
     fireEvent.click(middleButton);
 
     const dismissButton = await screen.findByRole("button", { name: "Dismiss" });
-    fireEvent.click(dismissButton);
+    await act(async () => fireEvent.click(dismissButton));
 
     const lastButton = screen.getByRole("button", { name: /ws-last/ });
     expect(document.activeElement).toBe(lastButton);
@@ -544,9 +542,9 @@ describe("approvals focus management", () => {
     fireEvent.click(soloButton);
 
     const dismissButton = await screen.findByRole("button", { name: "Dismiss" });
-    fireEvent.click(dismissButton);
+    await act(async () => fireEvent.click(dismissButton));
 
-    expect(screen.getByText("No pending changes. Your garden can keep working.")).toBeInTheDocument();
+    expect(screen.getByText("No pending changes")).toBeInTheDocument();
     expect(document.activeElement?.id).toBe("approvals-empty-status");
   });
 
@@ -602,7 +600,7 @@ it("keeps unknown and owner-checked queue states distinct from pending, includin
       acknowledgedAt: 2,
     }),
   );
-  expect(approvalQueueStatus(row, 11000)).toBe("Checked by you · result unconfirmed");
+  expect(approvalQueueStatus(row, 11000)).toBe("Result unconfirmed");
   localStorage.removeItem(key);
   expect(approvalQueueStatus(row, 11000)).toBe("Expired");
 });
@@ -621,6 +619,69 @@ it("does not move focus to Approvals on initial load", async () => {
   expect(screen.getByRole("heading", { name: "Approvals" })).not.toHaveFocus();
   expect(screen.getByText(/No pending changes/)).not.toHaveFocus();
 });
+
+it("dismisses an unconfirmed deletion from the queue across reloads", async () => {
+  const { clearUnknownOutcomeAdvisory, recordUnknownOutcomeAdvisory } = await import(
+    "@/lib/unknown-advisory"
+  );
+  const opId = "13".repeat(32);
+  const node = "node-a";
+  const digest = "ab".repeat(32);
+  const canonical = {
+    operation: {
+      kind: "workspace-delete",
+      node,
+      target: "demo",
+      parameters: { size: "64GiB", created_at: "2026-01-01T00:00:00Z" },
+      id: Array(32).fill(19),
+      expires: 1,
+    },
+    digest,
+  };
+  recordUnknownOutcomeAdvisory({ opId, digest, destination: node, recordedAt: 1, acknowledgedAt: 2 });
+  let queue = [{ node, canonical }];
+  let completeDismiss: (() => void) | undefined;
+  const dismissal = new Promise<void>((resolve) => {
+    completeDismiss = resolve;
+  });
+  const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === "/owner/approvals/dismiss" && options?.method === "POST") {
+      expect(JSON.parse(String(options.body))).toEqual({ id: opId });
+      await dismissal;
+      queue = [];
+    }
+    return { ok: true, json: async () => (url === "/owner/approvals" ? queue : {}) };
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const mount = () =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Home area="approvals" />
+      </QueryClientProvider>,
+    );
+  try {
+    const { unmount } = mount();
+    fireEvent.click(await screen.findByRole("button", { name: /Permanently delete workspace demo/ }));
+    await screen.findByText(/You marked this as checked/);
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    fireEvent.click(dismiss);
+    expect(dismiss).toBeDisabled();
+    completeDismiss?.();
+    await waitFor(() =>
+      expect(fetcher.mock.calls.some(([url]) => url === "/owner/approvals/dismiss")).toBe(true),
+    );
+    await screen.findByText(/No pending changes/);
+    expect(screen.queryByLabelText("1 pending")).toBeNull();
+    unmount();
+    mount();
+    await screen.findByText(/No pending changes/);
+    expect(screen.queryByText(/Permanently delete workspace demo/)).toBeNull();
+  } finally {
+    completeDismiss?.();
+    clearUnknownOutcomeAdvisory(opId, digest, node);
+  }
+});
+
 it.each(["established", "empty", "waiting"])("opens welcome only when needed (%s)", async (state) => {
   vi.stubGlobal(
     "fetch",

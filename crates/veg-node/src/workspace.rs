@@ -859,10 +859,15 @@ pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(
     if matches!(action, "create" | "start" | "unfreeze") {
         crate::panic::allow_operations()?;
     }
-    if action == "start" {
+    let starting = if action == "start" {
         crate::snapshot::allow_start(project)?;
-    }
-    if matches!(action, "create" | "start") {
+        let instance = checked_instance(project)?;
+        crate::task_token::check_start(project, instance["status_code"] == 103)?;
+        Some(instance)
+    } else {
+        None
+    };
+    if action == "create" || starting.is_some() {
         crate::pool::run(&["admit".into()])?;
         crate::vsock::check()?;
         crate::t3_access::sync()?;
@@ -872,7 +877,7 @@ pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(
         "create" => create(project, size),
         "upgrade" => upgrade(project),
         "start" => {
-            let instance = checked_instance(project)?;
+            let instance = starting.ok_or("missing workspace start preflight")?;
             // A stopped VM must not boot with a changed or unapproved-template reservation (#VOBP5T7).
             // A running VM skips this guard so provision_start's failure path revokes and stops it.
             if instance["status_code"].as_u64() == Some(102) {
@@ -2220,6 +2225,13 @@ fn owner_lifecycle_status(error: Option<&str>) -> &'static str {
         Some(e) if e.starts_with("workspace operation already running:") => "busy",
         Some("workspace not found") => "not_found",
         Some("workspace already running") => "already_running",
+        Some(crate::task_token::START_PAUSED) => "task_paused",
+        Some(e)
+            if e.starts_with("workspace template differs from ")
+                || e.starts_with("workspace root disk needs growth;") =>
+        {
+            "upgrade_required"
+        }
         Some(_) => "refused",
     }
 }
@@ -2230,6 +2242,17 @@ fn owner_lifecycle_errors_are_closed() {
         (Some("workspace operation already running: locked"), "busy"),
         (Some("workspace not found"), "not_found"),
         (Some("workspace already running"), "already_running"),
+        (Some("workspace task is paused"), "task_paused"),
+        (
+            Some(
+                "workspace template differs from ubuntu-26.04-3.6.2; run veg-node workspace upgrade demo explicitly",
+            ),
+            "upgrade_required",
+        ),
+        (
+            Some("workspace root disk needs growth; stop it"),
+            "upgrade_required",
+        ),
         (Some("private path /etc/secret"), "refused"),
     ] {
         assert_eq!(owner_lifecycle_status(error), status);

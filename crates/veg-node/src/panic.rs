@@ -2183,6 +2183,23 @@ mod tests {
         assert!(result.is_ok(), "{result:?}");
     }
     #[test]
+    fn owner_windows_creation_reaches_frost_admission_under_the_control_lock() {
+        let _fixture = Fixture::new();
+        fs::write(marker(), "{}").unwrap();
+        let result = crate::control::dispatch_relay(&[
+            "workspace-create".into(),
+            json!({
+                "name":"demo", "template":"windows-11-pro", "vcpu":2,
+                "memory_gib":4, "size_gib":8, "whole_machine":false, "t3_connect":false
+            })
+            .to_string(),
+        ]);
+        assert_eq!(
+            result.unwrap_err(),
+            "node panic active; passkey thaw required"
+        );
+    }
+    #[test]
     fn paused_tasks_does_not_take_operation_lock() {
         let _fixture = Fixture::new();
         let lock = ws::operation_lock().unwrap();

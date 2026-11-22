@@ -36,5 +36,6 @@ SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
 TimeoutStartSec=900
 RuntimeMaxSec=900
-MemoryMax=256M
+# Workspace startup validates the full nftables policy and launches provisioning helpers.
+MemoryMax=512M
 TasksMax=32

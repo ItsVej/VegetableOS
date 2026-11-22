@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "aea409b90bafb9caaa1695ad820337271707ad9f0c4292cdc79701f0c5dde7c7",
+  "grammar_sha256": "a1fb3fc22c9a99824bfeadc53e97cc81d1b5a21cfffb3abb41673b0392e342c1",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -762,7 +762,9 @@
         "/etc/ssh/.veg-node-<pid>",
         "/var/lib/vegetableos/ledger.sqlite",
         "/var/lib/vegetableos/mcp-<project>.json",
-        "/var/lib/vegetableos/.tmp<random>"
+        "/var/lib/vegetableos/.tmp<random>",
+        "/run/vegetableos/workspace.lock",
+        "/run/vegetableos/pool.lock"
       ],
       "services": ["reload sshd.service", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
@@ -788,6 +790,18 @@
     },
     "prepare-restore": {
       "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "windows-start": {
+      "writes": ["/run/vegetableos/workspace.lock", "/run/vegetableos/pool.lock"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "windows-stop": {
+      "writes": ["/run/vegetableos/workspace.lock"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
