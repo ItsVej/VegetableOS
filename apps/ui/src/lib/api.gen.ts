@@ -3655,6 +3655,49 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/owner/updates/progress": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/updates/progress */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["UpdateProgress"];
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/owner/workspace-ssh-key": {
     parameters: {
       query?: never;
@@ -3874,6 +3917,66 @@ export interface components {
       /** @enum {string} */
       status: "ok" | "frozen" | "thawed" | "updated" | "restored" | "applied";
       tokens?: string;
+    };
+    UpdateProgress: {
+      now: number;
+      pending: boolean;
+      rollout: components["schemas"]["UpdateRollout"] | null;
+    };
+    /** @description Server-observed fleet update phases; IDs, digests, epoch seconds and fixed reasons only. */
+    UpdateRollout: {
+      current?: string | null;
+      error?: string;
+      failure?: {
+        node: string;
+        reason: string;
+        step: string;
+      } | null;
+      finished_at?: number | null;
+      hub?: string;
+      nodes?: {
+        node: string;
+        /** @enum {unknown} */
+        phase:
+          | "verifying"
+          | "waiting"
+          | "downloading"
+          | "downloaded"
+          | "restarting"
+          | "healthy"
+          | "failed"
+          | "undone"
+          | "undo_failed"
+          | "rolled_back";
+        phases?: {
+          [key: string]: {
+            finished_at?: number | null;
+            started_at: number;
+          };
+        };
+        reason?: string | null;
+        since: number;
+      }[];
+      operation_digest?: string;
+      restored?: boolean;
+      started_at?: number;
+      /** @enum {unknown} */
+      state:
+        | "consuming"
+        | "staging"
+        | "applying"
+        | "restarting_hub"
+        | "undoing"
+        | "applied"
+        | "failed"
+        | "consume_refused"
+        | "interrupted";
+      target?: {
+        image_digest?: string | null;
+        version?: string | null;
+      };
+      undo_failures?: string[];
+      updated_at?: number;
     };
   };
   responses: never;

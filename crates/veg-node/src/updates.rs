@@ -266,9 +266,92 @@ pub(crate) fn check() -> Result<Value, String> {
         }
     }
     let reason = refusal(&target, &status)?;
-    Ok(
-        json!({"current_digest":current,"current_version":current_version,"available":reason.is_none(),"reason":reason,"target":target,"progress":read()?,"checked_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs()}),
+    let progress = read()?;
+    let resumable = reason.is_none() && resumable(&progress, &target)?;
+    let mut result = json!({"current_digest":current,"current_version":current_version,"available":reason.is_none(),"reason":reason,"resumable":resumable,"target":target,"progress":progress,"checked_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs()});
+    if reason.is_none() {
+        result["preflight"] = preflight();
+    }
+    Ok(result)
+}
+/// Advisory, lock-free view of what the restart would refuse or interrupt. The
+/// apply worker still enforces the real checks; this only lets the owner see a
+/// blocker before spending a passkey approval.
+fn preflight() -> Value {
+    preflight_from(
+        ws::allocations().map(|a| a.into_iter().map(|(name, _)| name).collect()),
+        ws::get_instance,
+        crate::windows_workspace::running(),
+        crate::panic::allow_operations().is_err(),
     )
+}
+fn preflight_from(
+    allocations: Result<Vec<String>, String>,
+    mut inspect: impl FnMut(&str) -> Result<Option<Value>, String>,
+    windows: Result<Vec<String>, String>,
+    frozen_node: bool,
+) -> Value {
+    let (mut blockers, mut will_stop) = (Vec::new(), Vec::new());
+    match allocations {
+        Ok(allocations) => {
+            for workspace in allocations {
+                let code = match inspect(&workspace) {
+                    Ok(None) => continue,
+                    Ok(Some(instance)) => match instance["status_code"].as_u64() {
+                        Some(102) => continue,
+                        Some(103) => {
+                            will_stop.push(workspace);
+                            continue;
+                        }
+                        Some(110) => "workspace_frozen",
+                        _ => "workspace_busy",
+                    },
+                    Err(_) => "workspace_unreadable",
+                };
+                blockers.push(json!({"code":code,"workspace":workspace}));
+            }
+        }
+        Err(_) => blockers.push(json!({"code":"workspaces_unreadable"})),
+    }
+    match windows {
+        Ok(names) => will_stop.extend(names),
+        Err(_) => blockers.push(json!({"code":"windows_busy"})),
+    }
+    if frozen_node {
+        blockers.push(json!({"code":"frost"}));
+    }
+    json!({"blockers":blockers,"will_stop":will_stop})
+}
+#[test]
+fn preflight_reports_blockers_and_workspaces_that_will_stop() {
+    let names = || {
+        Ok(["gone", "idle", "busy", "cold", "moving", "broken"]
+            .map(String::from)
+            .to_vec())
+    };
+    let inspect = |name: &str| match name {
+        "gone" => Ok(None),
+        "idle" => Ok(Some(json!({"status_code":102}))),
+        "busy" => Ok(Some(json!({"status_code":103}))),
+        "cold" => Ok(Some(json!({"status_code":110}))),
+        "moving" => Ok(Some(json!({"status_code":106}))),
+        _ => Err("incus unavailable".into()),
+    };
+    let report = preflight_from(names(), inspect, Ok(vec!["win".into()]), false);
+    assert_eq!(report["will_stop"], json!(["busy", "win"]));
+    assert_eq!(
+        report["blockers"],
+        json!([
+            {"code":"workspace_frozen","workspace":"cold"},
+            {"code":"workspace_busy","workspace":"moving"},
+            {"code":"workspace_unreadable","workspace":"broken"}
+        ])
+    );
+    let report = preflight_from(Err("x".into()), inspect, Err("y".into()), true);
+    assert_eq!(
+        report["blockers"],
+        json!([{"code":"workspaces_unreadable"},{"code":"windows_busy"},{"code":"frost"}])
+    );
 }
 pub(crate) fn prepare(nodes: &[String]) -> Result<Value, String> {
     if nodes.is_empty()
@@ -315,16 +398,69 @@ pub(crate) fn consume(body: &str) -> Result<Value, String> {
         assertion: Value,
     }
     let a: Approval = serde_json::from_str(body).map_err(|e| e.to_string())?;
-    let _lock = ws::operation_lock()?;
+    let _lock = ws::operation_lock_within(std::time::Duration::from_secs(20))?;
     crate::panic::allow_operations()?;
-    if read()?["pending_health"] == true {
+    let current = read()?;
+    let target = verified_target()?;
+    let resume = resumable(&current, &target)?;
+    if current["pending_health"] == true && !resume {
         return Err("previous update health is still pending".into());
     }
-    let target = verified_target()?;
     matching(&a.operation, &target)?;
     require_newer(&target)?;
     consume_assertion(&a.operation, &a.assertion)?;
+    if resume {
+        return record_resumed(current, &a.operation);
+    }
     record_consumed(&target, &a.operation)
+}
+/// A stopped rollout can leave this exact release staged and awaiting restart.
+/// bootc cannot discard it, so a fresh owner approval of the same release may
+/// finish it instead of wedging the machine until an unplanned reboot.
+/// A failed apply (for example a frozen workspace) leaves the same deployment staged.
+fn resumable(record: &Value, target: &Target) -> Result<bool, String> {
+    let waiting = record["state"] == "staged"
+        || (record["state"] == "failed" && record["failed_step"] == "apply")
+        || (record["state"] == "undo_failed" && record["undo_from"] == "staged");
+    if !waiting
+        || record["pending_health"] != true
+        || record["target"] != serde_json::to_value(target).map_err(|e| e.to_string())?
+    {
+        return Ok(false);
+    }
+    // Any reboot since staging has already activated or discarded the deployment.
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|e| e.to_string())?;
+    Ok(record["boot_id"].as_str() == Some(boot.as_str()))
+}
+const RESUME_FIELDS: [&str; 5] = [
+    "state",
+    "error",
+    "failed_step",
+    "undo_from",
+    "operation_digest",
+];
+fn record_resumed(mut record: Value, operation: &Operation) -> Result<Value, String> {
+    // Undo must restore exactly what this approval found; only a consumed,
+    // still-standing approval may make the deployment apply-able.
+    let before: serde_json::Map<String, Value> = RESUME_FIELDS
+        .iter()
+        .filter_map(|key| record.get(*key).map(|v| ((*key).to_owned(), v.clone())))
+        .collect();
+    record["resumed_from"] = Value::Object(before);
+    record["operation_digest"] = json!(veg_common::identity::hex(&operation.digest()));
+    record["state"] = json!("staged");
+    record["resumed"] = json!(true);
+    if let Some(record) = record.as_object_mut() {
+        record.remove("error");
+        record.remove("failed_step");
+        record.remove("undo_from");
+    }
+    save(&record)?;
+    audit(
+        "approved_resume",
+        record["operation_digest"].as_str().map(str::to_owned),
+    )?;
+    Ok(record)
 }
 fn consume_assertion(operation: &Operation, assertion: &Value) -> Result<(), String> {
     #[cfg(test)]
@@ -380,7 +516,9 @@ pub(crate) fn undo() -> Result<Value, String> {
     read()
 }
 pub(crate) fn apply() -> Result<Value, String> {
-    let _lock = ws::operation_lock()?;
+    // Periodic jobs hold the lifecycle lock for seconds. Refusing immediately left a
+    // freshly staged machine stuck until an unplanned reboot.
+    let _lock = ws::operation_lock_within(std::time::Duration::from_secs(20))?;
     let mut record = read()?;
     if record["state"] != "staged" {
         return Err("no approved staged update".into());
@@ -442,8 +580,40 @@ fn reboot_preflight_accepts_missing_stopped_and_old_running_templates() {
     );
     assert!(running_for_reboot(allocations(), |_| Err("invalid instance".into())).is_err());
 }
+fn worker_lock(action: &str) -> Result<ws::OperationLock, String> {
+    let wait = std::time::Duration::from_secs(if action == "apply" { 120 } else { 20 });
+    ws::operation_lock_within(wait).inspect_err(|e| {
+        // A restart that never started must not leave the machine "restarting"
+        // forever; record it so a fresh approval can finish the update.
+        if action == "apply"
+            && let Ok(mut record) = read()
+            && record["state"] == "restarting"
+        {
+            record["state"] = json!("failed");
+            record["failed_step"] = json!("apply");
+            record["error"] = json!(e);
+            let _ = save(&record);
+        }
+    })
+}
+/// Undoing a resumed approval restores exactly what that approval found.
+fn restore_resumed(record: &mut Value) {
+    if let Some(fields) = record.as_object_mut() {
+        let before = fields.remove("resumed_from");
+        fields.remove("resumed");
+        for key in RESUME_FIELDS {
+            fields.remove(key);
+        }
+        if let Some(Value::Object(before)) = before {
+            fields.extend(before);
+        }
+    }
+    if !record["state"].is_string() {
+        record["state"] = json!("staged");
+    }
+}
 pub(crate) fn worker(action: &str) -> Result<(), String> {
-    let _lock = ws::operation_lock_within(std::time::Duration::from_secs(20))?;
+    let _lock = worker_lock(action)?;
     let mut record = read()?;
     let result = (|| {
         match action {
@@ -462,6 +632,18 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
                 save(&record)?;
                 stage_target(&target)?;
                 record["state"] = json!("staged");
+            }
+            // A resumed approval keeps the deployment that is already staged.
+            "stage" if record["state"] == "staged" && record["resumed"] == true => {
+                let target = verified_target()?;
+                if serde_json::to_value(&target).map_err(|e| e.to_string())? != record["target"] {
+                    return Err("release changed after approval".into());
+                }
+                require_newer(&target)?;
+            }
+            // Undoing a resumed approval returns to the staged state it found.
+            "undo" if record["state"] == "staged" && record["resumed"] == true => {
+                restore_resumed(&mut record);
             }
             "undo" if record["pending_health"] == true || record["state"] == "approved" => {
                 if record["pending_health"] == true {
@@ -518,7 +700,12 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
         )
     })();
     if let Err(e) = &result {
+        if action == "undo" {
+            // An undo that could not discard a staged deployment leaves it waiting.
+            record["undo_from"] = record["state"].clone();
+        }
         record["error"] = json!(e);
+        record["failed_step"] = json!(action);
         record["state"] = json!(if action == "undo" {
             "undo_failed"
         } else {
@@ -675,8 +862,28 @@ fn package_steps(
     checkpoint()?;
     upgrade()
 }
+/// The relay treats a top-level `error` as a refused command, so a failed
+/// record reports its reason as `last_error` and stays readable data.
 pub(crate) fn status() -> Result<Value, String> {
-    read()
+    let mut record = read()?;
+    if let Some(error) = record.as_object_mut().and_then(|r| r.remove("error")) {
+        record["last_error"] = error;
+    }
+    Ok(record)
+}
+#[test]
+fn status_reports_failures_as_data() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+    save(&json!({"state":"failed","error":"workspace is frozen; thaw it first"})).unwrap();
+    let record = status().unwrap();
+    assert!(record.get("error").is_none());
+    assert_eq!(record["last_error"], "workspace is frozen; thaw it first");
+    assert_eq!(
+        read().unwrap()["error"],
+        "workspace is frozen; thaw it first"
+    );
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }
 
 pub(crate) fn all_packages(force: bool) -> Result<Value, String> {
@@ -1109,6 +1316,7 @@ mod tests {
         assert!(worker("undo").is_err());
         let record = read().unwrap();
         assert_eq!(record["state"], "undo_failed");
+        assert_eq!(record["undo_from"], "staged");
         assert_eq!(record["pending_health"], true);
         assert!(
             record["error"]
@@ -1119,6 +1327,114 @@ mod tests {
         save(&json!({"state":"approved","pending_health":false})).unwrap();
         worker("undo").unwrap();
         assert_eq!(read().unwrap()["state"], "stage_undone");
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
+    }
+    #[test]
+    fn fleet_update_fresh_approval_resumes_the_same_staged_release_only() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        let target = fixture_target();
+        let release = target.clone();
+        let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let observed = calls.clone();
+        crate::panic::EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |name, args| {
+                observed.borrow_mut().push((name.to_owned(), args.clone()));
+                match name {
+                    "verified-target" => Ok(json!(release)),
+                    "/usr/bin/bootc" if args[0] == "status" => Ok(json!(
+                        json!({"status":{"booted":{"image":{"imageDigest":format!("sha256:{}","c".repeat(64)),"timestamp":"2000-01-01T00:00:00Z"}}}})
+                            .to_string()
+                    )),
+                    "/usr/bin/bootc" => panic!("a resumed stage must not run bootc {args}"),
+                    "panic_status" => Ok(json!("clear")),
+                    "drop-status" => Ok(json!(false)),
+                    _ => Ok(json!("")),
+                }
+            }));
+        });
+        let operation = Operation {
+            kind: "os-update".into(),
+            node: "batch".into(),
+            target: "fleet".into(),
+            id: [0; 32],
+            expires: 0,
+            parameters: BTreeMap::from([
+                ("nodes".into(), "[]".into()),
+                ("version".into(), target.version.clone()),
+                ("manifest_digest".into(), target.manifest_digest.clone()),
+                ("image_digest".into(), target.image_digest.clone()),
+            ]),
+        };
+        let body = json!({"operation":operation,"assertion":null}).to_string();
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+        let staged = json!({"state":"staged","pending_health":true,"boot_id":boot,"previous_digest":format!("sha256:{}","c".repeat(64)),"target":target,"error":"update-apply failed"});
+        // A different staged release stays wedged behind its pending health check.
+        let mut other = staged.clone();
+        other["target"]["version"] = json!("v9.9.9");
+        save(&other).unwrap();
+        assert_eq!(
+            consume(&body).unwrap_err(),
+            "previous update health is still pending"
+        );
+        // A reboot since staging means the deployment is no longer waiting.
+        let mut rebooted = staged.clone();
+        rebooted["boot_id"] = json!("an earlier boot");
+        save(&rebooted).unwrap();
+        assert!(consume(&body).is_err());
+        // An apply refusal (frozen workspace) after staging is resumable too, and
+        // undoing that resumed approval restores the refusal: never a bare staged record.
+        let mut failed_apply = staged.clone();
+        failed_apply["state"] = json!("failed");
+        failed_apply["failed_step"] = json!("apply");
+        save(&failed_apply).unwrap();
+        assert_eq!(consume(&body).unwrap()["state"], "staged");
+        worker("undo").unwrap();
+        let restored = read().unwrap();
+        assert_eq!(restored["state"], "failed");
+        assert_eq!(restored["failed_step"], "apply");
+        assert_eq!(restored["error"], "update-apply failed");
+        assert!(restored.get("resumed").is_none() && restored.get("resumed_from").is_none());
+        assert_eq!(apply().unwrap_err(), "no approved staged update");
+        let mut undo_failed = staged.clone();
+        undo_failed["state"] = json!("undo_failed");
+        undo_failed["undo_from"] = json!("staged");
+        save(&undo_failed).unwrap();
+        assert_eq!(consume(&body).unwrap()["state"], "staged");
+        undo_failed["undo_from"] = json!("failed");
+        save(&undo_failed).unwrap();
+        assert!(consume(&body).is_err());
+        let mut failed_stage = staged.clone();
+        failed_stage["state"] = json!("failed");
+        failed_stage["failed_step"] = json!("stage");
+        save(&failed_stage).unwrap();
+        assert!(consume(&body).is_err());
+        save(&staged).unwrap();
+        let record = consume(&body).unwrap();
+        assert_eq!(record["state"], "staged");
+        assert_eq!(record["resumed"], true);
+        assert_eq!(record["pending_health"], true);
+        assert_eq!(record["previous_digest"], staged["previous_digest"]);
+        assert!(record.get("error").is_none());
+        worker("stage").unwrap();
+        assert_eq!(read().unwrap()["state"], "staged");
+        // Undo after a resume returns to the staged state instead of undo_failed.
+        worker("undo").unwrap();
+        let record = read().unwrap();
+        assert_eq!(record["state"], "staged");
+        assert!(record.get("resumed").is_none());
+        assert_eq!(
+            calls
+                .borrow()
+                .iter()
+                .filter(|(n, _)| n == "consume-update")
+                .count(),
+            3
+        );
+        // Undo restores the staged record exactly as this approval found it.
+        assert_eq!(record["error"], "update-apply failed");
+        assert_eq!(record["operation_digest"], staged["operation_digest"]);
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
         crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
     }

@@ -487,6 +487,151 @@
         },
         "required": ["status"],
         "type": "object"
+      },
+      "UpdateProgress": {
+        "properties": {
+          "now": {
+            "type": "integer"
+          },
+          "pending": {
+            "type": "boolean"
+          },
+          "rollout": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UpdateRollout"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["rollout", "pending", "now"],
+        "type": "object"
+      },
+      "UpdateRollout": {
+        "description": "Server-observed fleet update phases; IDs, digests, epoch seconds and fixed reasons only.",
+        "properties": {
+          "current": {
+            "type": ["string", "null"]
+          },
+          "error": {
+            "type": "string"
+          },
+          "failure": {
+            "properties": {
+              "node": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "step": {
+                "type": "string"
+              }
+            },
+            "required": ["node", "step", "reason"],
+            "type": ["object", "null"]
+          },
+          "finished_at": {
+            "type": ["integer", "null"]
+          },
+          "hub": {
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "properties": {
+                "node": {
+                  "type": "string"
+                },
+                "phase": {
+                  "enum": [
+                    "verifying",
+                    "waiting",
+                    "downloading",
+                    "downloaded",
+                    "restarting",
+                    "healthy",
+                    "failed",
+                    "undone",
+                    "undo_failed",
+                    "rolled_back"
+                  ]
+                },
+                "phases": {
+                  "additionalProperties": {
+                    "properties": {
+                      "finished_at": {
+                        "type": ["integer", "null"]
+                      },
+                      "started_at": {
+                        "type": "integer"
+                      }
+                    },
+                    "required": ["started_at"],
+                    "type": "object"
+                  },
+                  "type": "object"
+                },
+                "reason": {
+                  "type": ["string", "null"]
+                },
+                "since": {
+                  "type": "integer"
+                }
+              },
+              "required": ["node", "phase", "since"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "operation_digest": {
+            "type": "string"
+          },
+          "restored": {
+            "type": "boolean"
+          },
+          "started_at": {
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "consuming",
+              "staging",
+              "applying",
+              "restarting_hub",
+              "undoing",
+              "applied",
+              "failed",
+              "consume_refused",
+              "interrupted"
+            ]
+          },
+          "target": {
+            "properties": {
+              "image_digest": {
+                "type": ["string", "null"]
+              },
+              "version": {
+                "type": ["string", "null"]
+              }
+            },
+            "type": "object"
+          },
+          "undo_failures": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "updated_at": {
+            "type": "integer"
+          }
+        },
+        "required": ["state"],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -4420,6 +4565,33 @@
           }
         ],
         "summary": "POST /owner/updates/packages"
+      }
+    },
+    "/owner/updates/progress": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateProgress"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/updates/progress"
       }
     },
     "/owner/workspace-ssh-key": {
