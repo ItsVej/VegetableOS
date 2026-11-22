@@ -67,7 +67,7 @@ impl Request {
 pub(crate) fn create_direct(body: &str) -> Result<Value, String> {
     let request: Request = serde_json::from_str(body).map_err(|_| "invalid workspace request")?;
     if request.template.as_deref() == Some(crate::windows_workspace::TEMPLATE) {
-        return crate::windows_workspace::create(&request);
+        return crate::windows_workspace::create_locked(&request);
     }
     let mut create = request.into_create()?;
     create.compute()?;

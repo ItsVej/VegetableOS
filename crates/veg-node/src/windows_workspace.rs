@@ -85,7 +85,8 @@ pub(crate) fn image() -> Result<Option<String>, String> {
     Ok(Some(fingerprint.into()))
 }
 
-pub(crate) fn create(request: &crate::start_work::Request) -> Result<Value, String> {
+/// Owner creation is serialized by the control dispatcher.
+pub(crate) fn create_locked(request: &crate::start_work::Request) -> Result<Value, String> {
     let (Some(cpu @ 2..=64), Some(memory @ 4..=256), Some(size @ 1..=1024)) =
         (request.vcpu, request.memory_gib, request.size_gib)
     else {
@@ -100,7 +101,6 @@ pub(crate) fn create(request: &crate::start_work::Request) -> Result<Value, Stri
         return Err("Windows requires custom resources without T3 Connect".into());
     }
 
-    let _lock = workspace::operation_lock()?;
     crate::panic::allow_operations()?;
     crate::vsock::check()?;
     let rows = crate::start_work::instances()?;
