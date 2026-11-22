@@ -95,20 +95,21 @@ async fn reconcile_hub(s: &Shared) {
         record["checked_at"] = json!(now);
         record["hub"].as_str().unwrap_or_default().to_owned()
     };
-    let Ok(status) = node(s.clone(), hub.clone(), vec!["update-status".into()]).await else {
-        return;
-    };
+    // Sample before the read: with no task holding the guard now, nothing can send
+    // the hub's restart while we read (prepare refuses during a rollout).
+    let orphaned = ROLLOUT.try_lock().is_ok();
+    let status = node(s.clone(), hub.clone(), vec!["update-status".into()])
+        .await
+        .map_or(Value::Null, |v| v.0); // An unreadable status still meets the deadline.
     let since = s.lock().await.update_rollout["nodes"]
         .as_array()
         .and_then(|nodes| nodes.iter().find(|n| n["node"] == hub.as_str()))
         .and_then(|n| n["since"].as_i64())
         .unwrap_or(now);
-    // No rollout task means nothing will send the hub's restart any more.
-    let orphaned = ROLLOUT.try_lock().is_ok();
-    let outcome: std::result::Result<(), (&str, String)> = match status.0["state"].as_str() {
+    let outcome: std::result::Result<(), (&str, String)> = match status["state"].as_str() {
         Some("healthy") => Ok(()),
         Some("rolled_back") => Err(("rolled_back", ROLLED_BACK.into())),
-        Some("failed") => Err(("failed", stage_reason(last_error(&status.0)).into())),
+        Some("failed") => Err(("failed", stage_reason(last_error(&status)).into())),
         Some("staged") if orphaned => Err(("failed", NOT_STARTED.into())),
         _ if now - since > HUB_RESTART_LIMIT => Err((
             "failed",
@@ -386,16 +387,22 @@ pub(super) async fn prepare(
         vec!["update-prepare".into(), json!(selection.nodes).to_string()],
     )
     .await?;
-    let mut inbox = s.lock().await;
-    prune(&mut inbox);
-    // A newer request replaces an unsigned one: an abandoned passkey prompt must
-    // never block the next attempt, and its stale signature can no longer apply.
+    enqueue(&mut *s.lock().await, pending.0.clone())?;
+    Ok(pending)
+}
+/// A newer request replaces an unsigned one: an abandoned passkey prompt must
+/// never block the next attempt, and its stale signature can no longer apply.
+fn enqueue(
+    inbox: &mut crate::nodeapi::Inbox,
+    pending: Value,
+) -> std::result::Result<(), (StatusCode, String)> {
+    prune(inbox);
     inbox.requests.retain(|(_, v)| !is_batch(&v["operation"]));
     if inbox.requests.len() >= 128 {
         return Err(error("approval queue full"));
     }
-    inbox.requests.push(("batch".into(), pending.0.clone()));
-    Ok(pending)
+    inbox.requests.push(("batch".into(), pending));
+    Ok(())
 }
 /// Held by the one task that runs a rollout, for its whole life.
 static ROLLOUT: std::sync::LazyLock<std::sync::Arc<tokio::sync::Mutex<()>>> =
@@ -995,6 +1002,19 @@ mod tests {
         assert!(inbox.lock().await.requests.is_empty());
     }
     #[test]
+    fn fleet_update_new_request_replaces_an_unsigned_batch_only() {
+        let mut inbox = crate::nodeapi::Inbox::default();
+        let batch = |n: i64| json!({"operation":{"kind":"os-update","node":"batch","target":"fleet","expires":i64::MAX,"n":n}});
+        inbox.requests.push(("batch".into(), batch(1)));
+        inbox
+            .requests
+            .push(("a".into(), json!({"operation":{"kind":"thaw","node":"a"}})));
+        enqueue(&mut inbox, batch(2)).unwrap();
+        assert_eq!(inbox.requests.len(), 2);
+        assert_eq!(inbox.requests[0].1["operation"]["kind"], "thaw");
+        assert_eq!(inbox.requests[1].1["operation"]["n"], 2);
+    }
+    #[test]
     fn fleet_update_inbox_expiry_and_node_requests_are_not_batches() {
         let mut inbox = crate::nodeapi::Inbox::default();
         for (node, target, expires) in [
@@ -1180,6 +1200,17 @@ mod tests {
             reconcile_with(json!({"state":"restarting"}), now - HUB_RESTART_LIMIT - 1).await;
         assert_eq!(record["state"], "failed");
         assert_eq!(phase(&record, "hub"), "failed");
+        // An unreadable status (the reply is a refusal) still meets the deadline.
+        let late = now - HUB_RESTART_LIMIT - 1;
+        let record = reconcile_with(json!({"error":"no transport"}), late).await;
+        assert_eq!(record["state"], "failed");
+        let record = reconcile_with(json!({"error":"no transport"}), now).await;
+        assert_eq!(record["state"], "restarting_hub");
+        // A running rollout task may still send the restart: staged is not final.
+        let guard = ROLLOUT.clone().try_lock_owned().unwrap();
+        let record = reconcile_with(json!({"state":"staged"}), now).await;
+        assert_eq!(record["state"], "restarting_hub");
+        drop(guard);
     }
     #[test]
     fn fleet_update_restored_record_marks_interrupted_or_waits_for_hub() {

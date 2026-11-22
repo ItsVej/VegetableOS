@@ -580,6 +580,8 @@ fn reboot_preflight_accepts_missing_stopped_and_old_running_templates() {
     );
     assert!(running_for_reboot(allocations(), |_| Err("invalid instance".into())).is_err());
 }
+/// The unlocked write below is safe: every other writer holds the lock, the save
+/// is an atomic rename, and the hub never undoes the node it is restarting.
 fn worker_lock(action: &str) -> Result<ws::OperationLock, String> {
     let wait = std::time::Duration::from_secs(if action == "apply" { 120 } else { 20 });
     ws::operation_lock_within(wait).inspect_err(|e| {
@@ -642,7 +644,8 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
                 require_newer(&target)?;
             }
             // Undoing a resumed approval returns to the staged state it found.
-            "undo" if record["state"] == "staged" && record["resumed"] == true => {
+            // Includes a resumed approval whose re-check failed at stage.
+            "undo" if record["resumed"] == true && record["state"] != "restarting" => {
                 restore_resumed(&mut record);
             }
             "undo" if record["pending_health"] == true || record["state"] == "approved" => {
@@ -700,8 +703,9 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
         )
     })();
     if let Err(e) = &result {
-        if action == "undo" {
+        if action == "undo" && record["state"] != "undo_failed" {
             // An undo that could not discard a staged deployment leaves it waiting.
+            // A repeated undo keeps the state the first one found.
             record["undo_from"] = record["state"].clone();
         }
         record["error"] = json!(e);
@@ -1318,6 +1322,8 @@ mod tests {
         assert_eq!(record["state"], "undo_failed");
         assert_eq!(record["undo_from"], "staged");
         assert_eq!(record["pending_health"], true);
+        assert!(worker("undo").is_err());
+        assert_eq!(read().unwrap()["undo_from"], "staged");
         assert!(
             record["error"]
                 .as_str()

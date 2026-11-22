@@ -69,7 +69,9 @@ found a frozen workspace or the hub lost the orchestration) leaves that
 deployment waiting with `pending_health`. A fresh owner approval of the same
 release, on the same boot, resumes it without staging again; any other approval
 still refuses until health resolves. Apply waits up to 20 seconds for the node
-lifecycle lock instead of refusing on contention with a periodic job.
+lifecycle lock instead of refusing on contention with a periodic job. A machine
+left `restarting` because its apply unit never ran is cleared by its next boot's
+health check; the hub gives up on it after its health wait.
 Real bootc staging, health checks and rollback still require validation on hardware.
 
 In Canopy, open a workspace’s **Settings → Replace system disk** and confirm.
