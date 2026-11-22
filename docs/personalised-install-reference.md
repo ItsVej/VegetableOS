@@ -367,8 +367,8 @@ if copying is cancelled. Hidden Wi-Fi passphrases must be entered twice.
 Use a disk imager to write the **whole ISO** to the positively identified USB
 stick, then boot the target in UEFI mode. If you saved your answers, the wizard
 also prints a ready `veg iso personalize … --device /dev/sdX` command after it
-closes. For `dd`, use the owner procedure in
-[hub bootstrap](runbooks/hub-bootstrap.md); the output device is destroyed.
+closes. Follow the [USB writing instructions](personalised-install.md#put-the-installer-on-one-usb-stick)
+to identify the output device and prepare it for reuse.
 
 ## Non-interactive use
 
