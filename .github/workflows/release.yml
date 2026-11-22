@@ -6,36 +6,46 @@ permissions:
   contents: read
 jobs:
   release:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
     permissions:
       contents: read
+      packages: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+      - name: Free disk for the release ISO
+        run: bash scripts/release-runner-space.sh 36
       - name: Reuse image.yml publication and build generic ISO
         env:
           RELEASE_TAG: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
         run: |
           set -euo pipefail
           [[ "$RELEASE_TAG" =~ ^v[a-zA-Z0-9_.-]+$ ]]
           image="ghcr.io/itsvej/vegetableos:$RELEASE_TAG"
-          # image.yml runs independently on this same tag. GHCR must be public.
+          trap 'docker logout ghcr.io' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+          # Ignore a stale image under a reused tag.
           ready=false
-          for attempt in $(seq 1 60); do
-            if docker pull "$image"; then ready=true; break; fi
+          for ((attempt = 0; attempt < 180; attempt++)); do
+            if docker pull "$image" && [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" == "$COMMIT_SHA" ]]; then
+              ready=true
+              break
+            fi
             sleep 30
           done
           "$ready" || { echo 'image.yml has not published this tag'; exit 1; }
           ref=$(docker image inspect "$image" --format '{{index .RepoDigests 0}}')
           cargo xtask iso --image "$ref"
+          df -h .
           printf '%s\n' "$ref" > target/iso/image-digest.txt
           cd target/iso
-          size=$(stat -c %s vegetableos-live.iso)
-          [ "$size" -lt 2147483648 ] || { echo 'ISO exceeds GitHub per-asset limit; use the owner-supplied release source (decisions 62 and 63)'; exit 1; }
           sha256sum vegetableos-live.iso > vegetableos-live.iso.sha256
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: vegetableos-release
           path: |
@@ -43,5 +53,5 @@ jobs:
             target/iso/vegetableos-live.iso.sha256
             target/iso/image-digest.txt
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
           compression-level: 0

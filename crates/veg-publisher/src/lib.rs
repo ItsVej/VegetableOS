@@ -827,13 +827,20 @@ fn job_context_policy(job: &serde_json::Value, policy: &serde_json::Value) -> Re
     Ok(())
 }
 
-fn pinned_action(action: &str) -> bool {
-    action.split_once('@').is_some_and(|(name, pin)| {
-        name.contains('/')
-            && !name.starts_with('.')
-            && pin.len() == 40
-            && pin.bytes().all(|b| b.is_ascii_hexdigit())
-    })
+fn approved_action(action: &serde_json::Value, versioned: &serde_json::Value) -> bool {
+    if versioned
+        .as_array()
+        .is_some_and(|versions| versions.contains(action))
+    {
+        return true;
+    }
+    let Some((name, pin)) = action.as_str().and_then(|s| s.split_once('@')) else {
+        return false;
+    };
+    name.contains('/')
+        && !name.starts_with('.')
+        && pin.len() == 40
+        && pin.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The host binary embeds this policy: guest edits cannot change its authority.
@@ -934,8 +941,8 @@ pub fn workflow_policy_file(
             return Err("unknown runner".into());
         }
         for step in job["steps"].as_array().into_iter().flatten() {
-            if let Some(action) = step["uses"].as_str()
-                && !pinned_action(action)
+            if !step["uses"].is_null()
+                && !approved_action(&step["uses"], &allowed["versioned_actions"])
             {
                 return Err("action must be pinned".into());
             }

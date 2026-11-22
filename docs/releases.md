@@ -6,14 +6,27 @@ binds the ISO bytes and immutable GHCR digest to the release tag and commit;
 it does not prove the build is free of vulnerabilities. Restore covers local
 disks only, never pushes, messages or spend.
 
-## Execution decision — pending founder confirmation
+## Hosted build and owner signing
 
-Deviation from the Phase 7 plan: release builds use GitHub-hosted
-`ubuntu-24.04`, never fleet runners. Public Actions are free. Before making
-VegetableOS public, disable and drain its GARM pool and remove its fleet
-admission; public/fork work must never reach owner hardware. Offline signatures,
-not runner identity, authenticate published bytes. The repository visibility
-change itself is an owner action and has not been performed by this task.
+GitHub Actions builds the image and unsigned ISO on hosted Ubuntu 26.04 runners. The
+repository and GHCR package can remain private. Under **Manage Actions access**
+in the GHCR package settings, give `ItsVej/VegetableOS` the **Write** role.
+The image job uses its built-in `GITHUB_TOKEN` to publish. The ISO job uses its
+own read-only package grant to pull the digest. GitHub issues these job tokens
+automatically. The owner signs the release offline with the pinned key.
+
+Set the repository Actions variable `VEG_RELEASE_TEMPLATE_IMAGE` to the full
+`ghcr.io/itsvej/vegetableos@sha256:…` reference of an owner-signed release
+carrying the intended workspace template. Update the pin when shipping a new
+template. To bootstrap a package without a usable template image, build and verify
+a release on the bench and push that image to GHCR with the owner's package
+credentials. Pin the resulting immutable digest after owner signing. The image
+job logs the template version and checksums, and checks the payload before
+publishing.
+
+Both jobs reclaim runner disk space before starting. The free-space checks are
+minimums. Confirm peak usage on the first hosted run. The private repository needs
+an Actions storage budget large enough for its roughly 6–7 GiB ISO artifact.
 
 ## Keys and format
 
@@ -72,16 +85,17 @@ lives in `veg_common::release`; browser code uses the same pinned key file and
 ## Build and publish
 
 Owner prerequisite: apply and verify the protected v-tag ruleset in the
-[GitHub runbook](runbooks/github-org.md); make GHCR publicly readable. Tag an
-approved commit using the owner's normal process. No release creation runs on
-Actions. On **v* tag pushes only**:
+[GitHub runbook](runbooks/github-org.md) and confirm the repository's GHCR package
+access. Enable both release workflows in GitHub Actions before tagging an approved
+commit. The workflows produce unsigned build outputs. On **v* tag pushes only**:
 
 1. Existing `image.yml` publishes GHCR with its existing packages grant.
-2. `release.yml` (contents read only) waits for that image, resolves its immutable
-   digest and builds the generic ISO from it, without republishing the image.
+2. `release.yml` (contents and packages read) waits for the image labelled with
+   the exact tag commit and builds the generic ISO from its immutable digest.
 3. It uploads `vegetableos-release`, containing the ISO, SHA-256 sidecar and image
-   digest. Retention is seven days. Actions are SHA pinned and checkout credentials
-   are not persisted. No signing keys or release-write token enter the runner.
+   digest. Retention is one day. The action versions are listed in the workflow
+   policy, and checkout disables credential persistence. The runner receives
+   only the per-job token needed for its package operation.
 
 On the owner's computer with the corresponding local tag available:
 
@@ -107,6 +121,23 @@ cargo xtask release manifest --tag vX.Y.Z --commit COMMIT --iso vegetableos-live
 cargo xtask release sign --manifest manifest.json --key /secure/offline/vegetableos-release.pk8 --out manifest.json.sig
 cargo xtask release verify --manifest manifest.json --signature manifest.json.sig --iso vegetableos-live.iso
 ```
+
+For an ISO over the GitHub Release asset limit, download the Actions artifact
+before its retention expires and sign it outside GitHub. In a fresh directory on
+the owner's computer:
+
+```sh
+# Select a successful push run of release.yml for the exact release tag and commit.
+gh run download RUN_ID --repo ItsVej/VegetableOS --name vegetableos-release
+sha256sum -c vegetableos-live.iso.sha256
+```
+
+Peel the local and remote tag to the same commit and check that the run's
+`headSha` matches it. Compare `image-digest.txt` with the current digest of the
+GHCR release tag using `docker buildx imagetools inspect <release-image-tag>`
+after signing in to GHCR. Pass the commit and the `sha256:…` portion of that image
+reference to `release manifest`, then `sign` and `verify` as above. Distribute
+the ISO, manifest and signature through the owner-supplied release source.
 
 ## Browser verification and CORS evidence
 
@@ -141,10 +172,10 @@ on 2026-11-05 (hub36 build); the founder chose not to slim the host image for it
 Since decision 80 the image also ships the roughly 3.8 GiB workspace template, so
 install media need a USB stick of at least 8 GB.
 [GitHub's documented per-asset limit](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
-is still **under 2 GiB**, so `release.yml` keeps refusing larger ISOs and `publish`
-refuses them before signing: the GitHub path cannot ship today's ISO. While the repository is private (decision 62)
-the ISO and signed manifest come from an owner-supplied source instead: sign with
-`release manifest`/`sign`/`verify` and point nodes at the local source. Hosting
+is **under 2 GiB**. The ISO can be retrieved as a private Actions artifact, subject
+to the storage quota. `release publish` still refuses oversized GitHub Release
+assets. Use an owner-supplied source for today's ISO and signed manifest: sign
+with `release manifest`/`sign`/`verify` and point nodes at the local source. Hosting
 larger public media is decided at beta exit. Never truncate, split or publish
 unusable media. The [Phase 1 measurement](../reviews/p1/VOBP1T12.md) was
 2,031,865,856 bytes; T14 measured 2,068,981,760 bytes.
