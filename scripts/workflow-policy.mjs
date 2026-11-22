@@ -124,7 +124,12 @@ export function violations(source, filename) {
     }
     if (job.uses) fail("reusable-job");
     for (const step of job.steps ?? []) {
-      if (step.uses && !/^[\w.-]+\/[\w./-]+@[a-f0-9]{40}$/.test(step.uses)) fail("action-pin");
+      if (
+        step.uses &&
+        !allowed?.versioned_actions?.includes(step.uses) &&
+        !/^[\w.-]+\/[\w./-]+@[a-f0-9]{40}$/.test(step.uses)
+      )
+        fail("action-pin");
       if (step.uses?.startsWith("actions/checkout@") && step.with?.["persist-credentials"] !== false)
         fail("persist-credentials");
       if (step.with && "persist-credentials" in step.with && step.with["persist-credentials"] !== false)

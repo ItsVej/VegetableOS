@@ -15,3 +15,17 @@ dependency gate passes.
 The hosted runner's peak disk use, elapsed build and upload time, Actions
 artifact budget, and GHCR package access for the built-in job token still
 require a live run. No release tag was created for this configuration change.
+
+## Ubuntu 26.04 follow-up
+
+Both release workflows use GitHub's Ubuntu 26.04 runner and exact action
+version tags. The Rust and JavaScript validators read the same per-job list
+of allowed version tags. GitHub issues the only credential used by the jobs,
+the built-in job token. Both workflows were disabled in GitHub.
+
+The follow-up review found that GitHub removes the Docker APT source when
+building its runner image. The release preflight now restores the official
+signed source if the bundled Docker needs an upgrade. The reviewer confirmed
+that both pinned packages are available for Ubuntu 26.04. A disposable Ubuntu
+26.04 container upgraded the Docker client and engine from 29.4.2 to 29.9.3.
+Hosted execution and the package access grant still require confirmation.

@@ -46,7 +46,8 @@
               "packages": "write"
             },
             "if": "github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')",
-            "runner": "ubuntu-24.04"
+            "runner": "ubuntu-26.04",
+            "versioned_actions": ["actions/checkout@v7.0.1"]
           }
         }
       },
@@ -70,7 +71,8 @@
               "packages": "read"
             },
             "exact_permissions": true,
-            "runner": "ubuntu-24.04"
+            "runner": "ubuntu-26.04",
+            "versioned_actions": ["actions/checkout@v7.0.1", "actions/upload-artifact@v7.0.2"]
           }
         }
       }

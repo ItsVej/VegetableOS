@@ -8,12 +8,12 @@ disks only, never pushes, messages or spend.
 
 ## Hosted build and owner signing
 
-GitHub Actions builds the image and unsigned ISO on hosted Ubuntu runners. The
+GitHub Actions builds the image and unsigned ISO on hosted Ubuntu 26.04 runners. The
 repository and GHCR package can remain private. Under **Manage Actions access**
 in the GHCR package settings, give `ItsVej/VegetableOS` the **Write** role.
 The image job uses its built-in `GITHUB_TOKEN` to publish. The ISO job uses its
-own read-only package grant to pull the digest. The owner signs the release
-offline with the pinned key.
+own read-only package grant to pull the digest. GitHub issues these job tokens
+automatically. The owner signs the release offline with the pinned key.
 
 Set the repository Actions variable `VEG_RELEASE_TEMPLATE_IMAGE` to the full
 `ghcr.io/itsvej/vegetableos@sha256:…` reference of an owner-signed release
@@ -85,16 +85,17 @@ lives in `veg_common::release`; browser code uses the same pinned key file and
 ## Build and publish
 
 Owner prerequisite: apply and verify the protected v-tag ruleset in the
-[GitHub runbook](runbooks/github-org.md); grant the repository access to the GHCR package. Tag an
-approved commit using the owner's normal process. No release creation runs on
-Actions. On **v* tag pushes only**:
+[GitHub runbook](runbooks/github-org.md) and confirm the repository's GHCR package
+access. Enable both release workflows in GitHub Actions before tagging an approved
+commit. The workflows produce unsigned build outputs. On **v* tag pushes only**:
 
 1. Existing `image.yml` publishes GHCR with its existing packages grant.
 2. `release.yml` (contents and packages read) waits for the image labelled with
    the exact tag commit and builds the generic ISO from its immutable digest.
 3. It uploads `vegetableos-release`, containing the ISO, SHA-256 sidecar and image
-   digest. Retention is one day. Actions are SHA pinned and checkout credentials
-   are not persisted. No signing keys or release-write token enter the runner.
+   digest. Retention is one day. The action versions are listed in the workflow
+   policy, and checkout disables credential persistence. The runner receives
+   only the per-job token needed for its package operation.
 
 On the owner's computer with the corresponding local tag available:
 
