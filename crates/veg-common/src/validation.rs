@@ -333,9 +333,9 @@ pub fn workspace_prepare_message(message: &str) -> &str {
         "versioned template is not imported" | "template image missing" => {
             "The workspace template is not installed on this machine yet."
         }
-        "The workspace template is not installed on this machine yet." => message,
         "invalid workspace request" => "Choose a valid workspace name and resource sizes.",
-        "Choose a valid workspace name and resource sizes."
+        "The workspace template is not installed on this machine yet."
+        | "Choose a valid workspace name and resource sizes."
         | "This machine cannot provide the requested CPU or memory."
         | "A workspace with this name already exists. Choose another name."
         | "Workspace storage is unavailable. Check this machine's storage pool and try again."
@@ -343,13 +343,12 @@ pub fn workspace_prepare_message(message: &str) -> &str {
         | "Frost is active on this machine. Use your passkey to thaw it before creating a workspace."
         | "The model broker configuration is malformed or unreadable. Repair it before continuing."
         | "Move /etc/vegetableos/broker.json to /etc/vegetableos/broker/config.json before continuing."
-        | "The configured model broker is unreachable. Start veg-broker.service before continuing." => {
-            message
-        }
-        "Private Windows image is unavailable on this machine"
+        | "The configured model broker is unreachable. Start veg-broker.service before continuing."
+        | "Private Windows image is unavailable on this machine"
         | "Windows workspace or its data disk already exists"
         | "Insufficient workspace storage for the Windows system and data disks"
         | "Windows requires custom resources: at least 2 vCPU, 4 GiB RAM, and a data disk"
+        | "Windows image produced an invalid VM configuration"
         | "Windows requires custom resources without T3 Connect" => message,
         _ => "This machine could not prepare the workspace. Check the machine and try again.",
     }

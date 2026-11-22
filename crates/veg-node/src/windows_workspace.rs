@@ -85,7 +85,7 @@ pub(crate) fn image() -> Result<Option<String>, String> {
     Ok(Some(fingerprint.into()))
 }
 
-pub(crate) fn create(request: crate::start_work::Request) -> Result<Value, String> {
+pub(crate) fn create(request: &crate::start_work::Request) -> Result<Value, String> {
     let (Some(cpu @ 2..=64), Some(memory @ 4..=256), Some(size @ 1..=1024)) =
         (request.vcpu, request.memory_gib, request.size_gib)
     else {
@@ -107,7 +107,7 @@ pub(crate) fn create(request: crate::start_work::Request) -> Result<Value, Strin
     crate::start_work::check_exclusive(&rows, false, None)?;
     let (cpu_left, memory_left) = crate::start_work::whole_capacity(&rows)?;
     if cpu > cpu_left || memory > memory_left {
-        return Err("CPU or memory availability changed. Lower the limits, refresh availability and prepare approval again.".into());
+        return Err("This machine cannot provide the requested CPU or memory.".into());
     }
     let fingerprint = image()?.ok_or("Private Windows image is unavailable on this machine")?;
     let instance_path = format!("/instances/{name}");
@@ -149,7 +149,14 @@ pub(crate) fn create(request: crate::start_work::Request) -> Result<Value, Strin
     api("POST", "/instances", Some(&spec), false)?;
     let result = api("GET", &instance_path, None, false)?
         .ok_or("Windows workspace missing after creation")?;
-    validate(&result, &name)?;
+    if validate(&result, &name).is_err() {
+        // This POST created the marked, stopped VM while we hold the lifecycle lock.
+        // Keep the empty marked data volume so an owner can retry.
+        if is_pilot(&result) && result["status_code"] == 102 {
+            api("DELETE", &instance_path, None, false)?;
+        }
+        return Err("Windows image produced an invalid VM configuration".into());
+    }
     Ok(json!({"status":"created","workspace":name,"t3_connect":false}))
 }
 
@@ -164,8 +171,10 @@ pub(crate) fn lifecycle(start: bool, name: &str) -> Result<Value, String> {
         if !is_pilot(&instance) {
             return Ok("not_found");
         }
-        validate(&instance, name)?;
         if start {
+            if validate(&instance, name).is_err() {
+                return Ok("isolation_changed");
+            }
             crate::panic::allow_operations()?;
             crate::pool::run(&["admit".into()])?;
             crate::vsock::check()?;
@@ -203,7 +212,7 @@ pub(crate) fn running() -> Result<Vec<String>, String> {
         let name = instance["name"]
             .as_str()
             .ok_or("missing Windows workspace name")?;
-        validate(instance, name)?;
+        workspace::validate_name(name)?;
         names.push(name.to_owned());
     }
     Ok(names)
@@ -242,4 +251,31 @@ fn windows_start_refuses_host_mounts_and_network_devices() {
         instance["expanded_devices"]["extra"] = device;
         assert!(validate(&instance, name).is_err());
     }
+}
+
+#[test]
+fn running_pilot_with_drift_can_be_stopped() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    let instance = json!({
+        "name":"win11-pilot","type":"virtual-machine","status_code":103,
+        "config":{"user.vegetableos.windows-pilot":"true"},"expanded_config":{"image.os":"Windows"},
+        "expanded_devices":{"unexpected":{"type":"nic"}}
+    });
+    crate::incus::TEST_API.with(|slot| {
+        *slot.borrow_mut() = Some(Box::new(move |method, path| match (method, path) {
+            ("GET", "/instances?recursion=1") => Ok(Some(json!([instance]))),
+            ("GET", "/instances/win11-pilot") => Ok(Some(instance.clone())),
+            ("PUT", "/instances/win11-pilot/state") => Ok(Some(json!({}))),
+            _ => panic!("unexpected Incus request: {method} {path}"),
+        }));
+    });
+    assert_eq!(running().unwrap(), ["win11-pilot"]);
+    assert_eq!(
+        lifecycle(true, "win11-pilot").unwrap()["status"],
+        "isolation_changed"
+    );
+    assert_eq!(lifecycle(false, "win11-pilot").unwrap()["status"], "ok");
+    crate::incus::TEST_API.with(|slot| *slot.borrow_mut() = None);
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }

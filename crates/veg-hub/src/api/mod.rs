@@ -1935,6 +1935,10 @@ fn workspace_result(value: Json<Value>) -> Result<Value> {
             StatusCode::CONFLICT,
             "This workspace needs a configuration upgrade. On the machine, run sudo veg-node workspace upgrade with the workspace name, then start it again.",
         ),
+        Some("isolation_changed") => (
+            StatusCode::CONFLICT,
+            "This Windows VM's isolation configuration changed. On its machine, inspect the Incus VM's devices and security settings before starting it.",
+        ),
         _ => (
             StatusCode::CONFLICT,
             "Workspace operation refused. Check this machine and its approved workspace configuration.",

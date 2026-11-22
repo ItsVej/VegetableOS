@@ -227,8 +227,12 @@ async fn wait_healthy(s: &Shared, id: &str) -> std::result::Result<(), String> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        // A reboot can lose a status response after delivery. Give each read
+        // its own deadline so it cannot consume the entire rollout window.
+        let attempt =
+            deadline.min(tokio::time::Instant::now() + std::time::Duration::from_secs(15));
         if let Ok(Ok(v)) = tokio::time::timeout_at(
-            deadline,
+            attempt,
             node(s.clone(), id.into(), vec!["update-status".into()]),
         )
         .await
@@ -287,6 +291,44 @@ pub(super) async fn packages(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn lost_health_reply_during_reboot_does_not_hold_the_rollout() {
+        let inbox: Shared = std::sync::Arc::default();
+        inbox
+            .lock()
+            .await
+            .relay
+            .seen
+            .insert("a".into(), crate::rollup::now());
+        let state = inbox.clone();
+        let task = tokio::spawn(async move { wait_healthy(&state, "a").await });
+        let mut attempts = 0;
+        for _ in 0..40 {
+            tokio::time::advance(std::time::Duration::from_secs(1)).await;
+            let mut state = inbox.lock().await;
+            let cmd = crate::aggregate::exchange(&mut state, "a", &Value::Null);
+            if cmd.is_null() {
+                continue;
+            }
+            assert_eq!(cmd["args"], json!(["update-status"]));
+            attempts += 1;
+            if attempts == 2 {
+                crate::aggregate::exchange(
+                    &mut state,
+                    "a",
+                    &json!({
+                        "id":cmd["id"], "result":{"state":"healthy"}
+                    }),
+                );
+                break;
+            }
+            // The node reboots after receiving the first poll, before replying.
+        }
+        assert_eq!(attempts, 2);
+        assert!(task.await.unwrap().is_ok());
+    }
+
     async fn orchestration(
         failure: Option<(&str, &str)>,
         undo_fails: bool,

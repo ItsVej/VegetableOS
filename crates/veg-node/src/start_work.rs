@@ -67,7 +67,7 @@ impl Request {
 pub(crate) fn create_direct(body: &str) -> Result<Value, String> {
     let request: Request = serde_json::from_str(body).map_err(|_| "invalid workspace request")?;
     if request.template.as_deref() == Some(crate::windows_workspace::TEMPLATE) {
-        return crate::windows_workspace::create(request);
+        return crate::windows_workspace::create(&request);
     }
     let mut create = request.into_create()?;
     create.compute()?;
@@ -1312,6 +1312,11 @@ pub(crate) fn check_exclusive(
             .is_some_and(|project| project != "default")
         {
             continue;
+        }
+        if whole && crate::windows_workspace::is_pilot(row) {
+            return Err(
+                "Use the whole machine requires a machine with no other workspaces.".into(),
+            );
         }
         if let Some(name) = row["name"].as_str().and_then(|n| n.strip_prefix("ws-")) {
             if except == Some(name) {

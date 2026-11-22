@@ -485,6 +485,9 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
                     Ok(Some(instance))
                 })?;
                 let windows = crate::windows_workspace::running()?;
+                for name in windows {
+                    crate::windows_workspace::set_state(&name, false)?;
+                }
                 for (project, _) in allocations {
                     crate::panic::broker_request(
                         &json!({"command":"invalidate_workspace","workspace":project}),
@@ -492,9 +495,6 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
                 }
                 for (project, instance) in running {
                     ws::maintenance_stop(&project, &instance)?;
-                }
-                for name in windows {
-                    crate::windows_workspace::set_state(&name, false)?;
                 }
                 record["boot_id"] = json!(
                     fs::read_to_string("/proc/sys/kernel/random/boot_id")
