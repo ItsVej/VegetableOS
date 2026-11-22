@@ -99,7 +99,7 @@ export function violations(source, filename) {
       job.if === "github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')";
     permissions(
       job.permissions,
-      image || review || filename === "ci.yml" || allowed?.runner ? allowed?.permissions : {},
+      image || review || filename === "ci.yml" || filename === "release.yml" ? allowed?.permissions : {},
     );
     if (
       review &&
