@@ -524,6 +524,11 @@ pub(crate) fn apply() -> Result<Value, String> {
         return Err("no approved staged update".into());
     }
     record["state"] = json!("restarting");
+    // A requested restart spends a resumed approval: nothing is left to restore.
+    if let Some(fields) = record.as_object_mut() {
+        fields.remove("resumed");
+        fields.remove("resumed_from");
+    }
     save(&record)?;
     audit(
         "apply_requested",
@@ -644,8 +649,13 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
                 require_newer(&target)?;
             }
             // Undoing a resumed approval returns to the staged state it found.
-            // Includes a resumed approval whose re-check failed at stage.
-            "undo" if record["resumed"] == true && record["state"] != "restarting" => {
+            // Includes a resumed approval whose re-check failed at stage; never a
+            // record whose restart was already requested.
+            "undo"
+                if record["resumed"] == true
+                    && (record["state"] == "staged"
+                        || (record["state"] == "failed" && record["failed_step"] == "stage")) =>
+            {
                 restore_resumed(&mut record);
             }
             "undo" if record["pending_health"] == true || record["state"] == "approved" => {
@@ -1337,6 +1347,7 @@ mod tests {
         crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
     }
     #[test]
+    #[allow(clippy::too_many_lines)] // Keep the resume, undo and spend sequence together.
     fn fleet_update_fresh_approval_resumes_the_same_staged_release_only() {
         let dir = tempfile::tempdir().unwrap();
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
@@ -1425,6 +1436,18 @@ mod tests {
         assert!(record.get("error").is_none());
         worker("stage").unwrap();
         assert_eq!(read().unwrap()["state"], "staged");
+        // Once its restart is requested, a resumed approval is spent: a later undo
+        // must never turn the record back into an apply-able staged one.
+        let snapshot = read().unwrap();
+        apply().unwrap();
+        let mut done = read().unwrap();
+        assert!(done.get("resumed").is_none() && done.get("resumed_from").is_none());
+        done["state"] = json!("healthy");
+        done["pending_health"] = json!(false);
+        save(&done).unwrap();
+        let _ = worker("undo");
+        assert_ne!(read().unwrap()["state"], "staged");
+        save(&snapshot).unwrap();
         // Undo after a resume returns to the staged state instead of undo_failed.
         worker("undo").unwrap();
         let record = read().unwrap();

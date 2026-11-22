@@ -412,6 +412,10 @@ pub(super) async fn approve(s: Shared, a: Approval) -> Result<Value> {
         .clone()
         .try_lock_owned()
         .map_err(|_| conflict("an update is already running"))?;
+    // A request queued just before another rollout began must not overwrite it.
+    if running(&s.lock().await.update_rollout) {
+        return Err(conflict("an update is already running"));
+    }
     let hub = local()?;
     approve_batch(s, a, hub, guard).await
 }
