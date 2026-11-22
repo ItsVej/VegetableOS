@@ -31,7 +31,8 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
     // 401/403/429 may be Cloudflare Access pages, so only hub (400) and node (409) refusals qualify.
     const explained =
       [400, 409].includes(response.status) &&
-      (path === "/owner/updates/packages" ||
+      (path === "/owner/updates" ||
+        path === "/owner/updates/packages" ||
         /^\/owner\/nodes\/[^/]+\/(?:workspaces|t3-connect)$/.test(path) ||
         /^\/owner\/nodes\/[^/]+\/workspaces\/[^/]+\/(?:checkpoint|restore)$/.test(path));
     const message =

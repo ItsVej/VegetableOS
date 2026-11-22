@@ -33,6 +33,12 @@ pub async fn dispatch(
     let system_refresh = args
         .first()
         .is_some_and(|a| matches!(a.as_str(), "update-packages" | "update-packages-all"));
+    let os_update = args.first().is_some_and(|a| {
+        matches!(
+            a.as_str(),
+            "update-check" | "update-consume" | "update-stage" | "update-apply" | "update-undo"
+        )
+    });
     {
         let mut i = inbox.lock().await;
         let known = i
@@ -96,6 +102,8 @@ pub async fn dispatch(
                 veg_common::validation::approval_message(&kind, v["error"].as_str().unwrap_or(""))
             } else if system_refresh {
                 refresh_message(v["error"].as_str().unwrap_or("")).into()
+            } else if os_update {
+                update_reason(v["error"].as_str().unwrap_or("")).into()
             } else {
                 "node refused operation".into()
             },
@@ -122,6 +130,47 @@ fn refresh_message(message: &str) -> &str {
             "Workspace system replacement failed. Inspect the machine's update status before retrying."
         }
     }
+}
+/// Fixed OS-update refusals the owner can act on. Anything else, such as
+/// command stderr, collapses to one generic line.
+pub(crate) fn update_reason(message: &str) -> &str {
+    match message {
+        "no release key pinned yet"
+        | "release download failed"
+        | "release input too large"
+        | "already installed"
+        | "older than the installed release"
+        | "same version as the installed release"
+        | "cannot parse release version"
+        | "cannot read this machine's image time"
+        | "not newer than this machine's image"
+        | "previous update health is still pending"
+        | "approved release does not match verified manifest"
+        | "node panic active; passkey thaw required"
+        | "node panic containment active; passkey thaw required"
+        | "workspace operation already running: locked"
+        | "no approved staged update"
+        | "release changed after approval"
+        | "update worker state refused"
+        | "workspace is frozen; thaw it first"
+        | "workspace is neither stopped nor running; inspect it"
+        | "Windows workspace must exit its current operation before updating the machine"
+        | "cannot discard staged composefs deployment with bootc 1.17.1; pending health retained; operator inspection required" => {
+            message
+        }
+        _ => "Update stopped on this machine; check it before retrying.",
+    }
+}
+#[test]
+fn update_reasons_keep_fixed_messages_only() {
+    assert_eq!(
+        update_reason("workspace is frozen; thaw it first"),
+        "workspace is frozen; thaw it first"
+    );
+    assert_eq!(
+        update_reason("update command failed: /usr/bin/systemctl https://x"),
+        "Update stopped on this machine; check it before retrying."
+    );
 }
 pub fn exchange(i: &mut Inbox, node: &str, reply: &Value) -> Value {
     if let Some(id) = reply["id"].as_u64()

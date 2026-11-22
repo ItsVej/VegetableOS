@@ -17,7 +17,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 mod passkey;
-mod updates;
+pub(crate) mod updates;
 
 pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/models"),
@@ -54,6 +54,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/owner/nodes/{node}/workspaces/{name}/restore"),
     ("post", "/owner/passkey"),
     ("get", "/owner/updates"),
+    ("get", "/owner/updates/progress"),
     ("post", "/owner/updates"),
     ("post", "/owner/updates/packages"),
     ("get", "/owner/nodes"),
@@ -129,6 +130,7 @@ fn routes(inbox: Shared) -> Router {
             ("post", "/owner/nodes/{node}/workspaces/{name}/restore") => post(workspace_restore),
             ("post", "/owner/passkey") => post(passkey::action),
             ("get", "/owner/updates") => get(updates::plan),
+            ("get", "/owner/updates/progress") => get(updates::progress),
             ("post", "/owner/updates") => post(updates::prepare),
             ("post", "/owner/updates/packages") => post(updates::packages),
             ("get", "/owner/status") => get(|| async { Json(json!({"status":"ok"})) }),
@@ -306,6 +308,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/model-login"
             | "/owner/nodes/{node}/start-work"
             | "/owner/updates"
+            | "/owner/updates/progress"
             | "/owner/approvals"
             | "/owner/nodes"
             | "/owner/ledgers"

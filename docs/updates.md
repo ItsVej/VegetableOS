@@ -1,9 +1,12 @@
 # Fleet updates
 
-Decision 54 defines the update policy. In Settings → Updates, check each machine,
-select the ones to update, then choose **Update garden**. The approval screen
-shows the selected node identities, release version and complete image and
-manifest digests. One passkey assertion covers that exact batch. Each node checks
+Decision 54 defines the update policy. In Canopy's **Updates** card, review the
+release, the selected machines and the running workspaces the restarts will stop,
+then choose **Update**. Canopy prepares the approval and asks for your passkey in
+place. Before signing, the browser checks that the operation names exactly the
+selected machines and the release, image and manifest digests it showed. The
+Approvals page remains the fallback for another device. One passkey assertion
+covers that exact batch. Each node checks
 its own pinned owner, origin, RP ID hash, expiry and single-use operation before
 staging. An owner session or fleet MCP cannot authorize an OS update.
 
@@ -44,9 +47,31 @@ in the machine's Recovery panel.
 
 The hub stages all selected nodes, applies one at a time and waits for health;
 it updates itself last. Rollback, failure or timeout stops further nodes.
-Node update state is durable; the hub's running orchestration is in memory.
-After an unexpected hub restart, inspect every machine's progress before
-requesting another update. Never automatically replay an ambiguous operation.
+Node update state is durable. The hub saves its rollout record (IDs, digests,
+epoch-second phase times and fixed reasons, never an assertion) to
+`/var/lib/vegetableos-hub/update-rollout.json`. `GET /owner/updates/progress`
+returns it without contacting any machine, so Canopy can poll it every two
+seconds for its progress bar. While the hub restarts itself the record stays
+`restarting_hub`; afterwards the hub reads its own local outcome and records
+`applied` or `failed`. A record left mid-rollout by a hub service restart loads
+as `interrupted`: inspect every machine before requesting another update.
+Never automatically replay an ambiguous operation.
+
+Before the passkey, each machine's update check reports advisory `preflight`
+blockers (a frozen or transitioning workspace, the safety switch) and the running
+workspaces that will stop. Preparing refuses a blocked machine, a running rollout
+or a release disagreement with a short reason. A new request replaces an unsigned
+pending one. Fixed node refusals reach the owner through the relay; other node
+output collapses to a generic line.
+
+A rollout that stops after a machine staged the release (for example, the apply
+found a frozen workspace or the hub lost the orchestration) leaves that
+deployment waiting with `pending_health`. A fresh owner approval of the same
+release, on the same boot, resumes it without staging again; any other approval
+still refuses until health resolves. Apply waits up to 20 seconds for the node
+lifecycle lock instead of refusing on contention with a periodic job. A machine
+left `restarting` because its apply unit never ran is cleared by its next boot's
+health check; the hub gives up on it after its health wait.
 Real bootc staging, health checks and rollback still require validation on hardware.
 
 In Canopy, open a workspace’s **Settings → Replace system disk** and confirm.
@@ -105,8 +130,10 @@ continue after expiry because authorization was already consumed on every node.
 
 After all nodes consume, the approval POST returns with `state=staging`.
 A spawned task owns staging, undo and rolling apply, independently of the HTTP
-connection. The Updates plan exposes its in-memory `result.rollout` state and
-error beside each node's durable `progress` (read by `update-status`).
+connection. The progress route exposes the rollout record; the Updates plan
+still embeds it as `result.rollout` beside each node's durable `progress`.
+`update-status` reports a node's stored failure as `last_error`, because the
+relay treats a top-level `error` as a refused command.
 Stage failures undo every attempted node in reverse order, including the failing
 node whose reply might be lost. Apply failure, failed/rolled-back health and the
 600-second wait timeout undo every remaining staged node in reverse order.

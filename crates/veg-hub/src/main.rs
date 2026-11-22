@@ -129,6 +129,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         adoption,
         push: Some(push.clone()),
         monitoring: Some(Arc::new(std::sync::Mutex::new(store))),
+        update_rollout: tokio::task::spawn_blocking(api::updates::load).await?,
         ..Default::default()
     }));
     let maintenance = inbox.clone();

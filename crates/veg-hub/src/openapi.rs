@@ -36,7 +36,7 @@ pub fn spec() -> Value {
     let skill = json!({"type":"object","additionalProperties":false,"required":["name","repo","subpath","commit","enabled"],"properties":{"name":{"type":"string","maxLength":64},"repo":{"type":"string"},"subpath":{"type":"string"},"commit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"enabled":{"type":"boolean"},"excluded_workspaces":{"type":"array","maxItems":256,"items":{"type":"string"}},"workspaces":{"type":["array","null"],"maxItems":256,"items":{"type":"string"}}}});
     schemas["InstructionEdit"] = json!({"type":"object","additionalProperties":false,"required":["agents","skills"],"properties":{"workspace_agents":{"type":"object","maxProperties":256,"additionalProperties":{"type":"string","maxLength":65536}},"revision":{"type":"string"},"agents":{"type":"string","maxLength":65536},"skills":{"type":"array","maxItems":16,"items":skill}}});
     schemas["Instructions"] = json!({"type":"object","required":["agents","skills","machines","revision"],"properties":{"workspace_agents":{"type":"object","additionalProperties":{"type":"string"}},"agents":{"type":"string"},"skills":{"type":"array","items":{"type":"object","additionalProperties":true}},"machines":{"type":"object","additionalProperties":{"type":"object","additionalProperties":true}},"revision":{"type":"string"},"store_error":{"type":["string","null"]}}});
-    mcp_schemas(schemas);
+    helper_schemas(schemas);
 
     schemas["Assertion"] = json!({"type":"object","required":["id","rawId","type","response"],"properties":{"id":{"type":"string"},"rawId":{"type":"string"},"type":{"type":"string","const":"public-key"},"response":{"type":"object","required":["clientDataJSON","authenticatorData","signature"],"properties":{"clientDataJSON":{"type":"string"},"authenticatorData":{"type":"string"},"signature":{"type":"string"},"userHandle":{"type":["string","null"]}}},"extensions":{"type":"object","additionalProperties":true}}});
     schemas["Approval"]["properties"]["assertion"] =
@@ -192,6 +192,23 @@ fn extend_paths(spec: &mut Value) {
         ["properties"]["routing"] = json!({"$ref":"#/components/schemas/AccountRouting"});
     spec["paths"]["/owner/models/routing"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/AccountRouting"}}}});
 }
+/// Fleet update progress: server-observed phases only.
+fn update_schemas(schemas: &mut Value) {
+    let phase = json!({"enum":["verifying","waiting","downloading","downloaded","restarting","healthy","failed","undone","undo_failed","rolled_back"]});
+    let span = json!({"type":"object","required":["started_at"],"properties":{"started_at":{"type":"integer"},"finished_at":{"type":["integer","null"]}}});
+    schemas["UpdateRollout"] = json!({"type":"object","required":["state"],"description":"Server-observed fleet update phases; IDs, digests, epoch seconds and fixed reasons only.","properties":{
+        "state":{"enum":["consuming","staging","applying","restarting_hub","undoing","applied","failed","consume_refused","interrupted"]},
+        "target":{"type":"object","properties":{"version":{"type":["string","null"]},"image_digest":{"type":["string","null"]}}},
+        "operation_digest":{"type":"string"},"hub":{"type":"string"},
+        "started_at":{"type":"integer"},"updated_at":{"type":"integer"},"finished_at":{"type":["integer","null"]},
+        "current":{"type":["string","null"]},"restored":{"type":"boolean"},
+        "nodes":{"type":"array","items":{"type":"object","required":["node","phase","since"],"properties":{
+            "node":{"type":"string"},"phase":phase,"since":{"type":"integer"},"reason":{"type":["string","null"]},
+            "phases":{"type":"object","additionalProperties":span}}}},
+        "failure":{"type":["object","null"],"required":["node","step","reason"],"properties":{"node":{"type":"string"},"step":{"type":"string"},"reason":{"type":"string"}}},
+        "error":{"type":"string"},"undo_failures":{"type":"array","items":{"type":"string"}}}});
+    schemas["UpdateProgress"] = json!({"type":"object","required":["rollout","pending","now"],"properties":{"rollout":{"oneOf":[{"$ref":"#/components/schemas/UpdateRollout"},{"type":"null"}]},"pending":{"type":"boolean"},"now":{"type":"integer"}}});
+}
 fn response_schema(method: &str, path: &str) -> Value {
     match (method, path) {
         ("get", "/owner/models") => {
@@ -211,6 +228,9 @@ fn response_schema(method: &str, path: &str) -> Value {
             json!({"type":"array","items":{"type":"string"}})
         }
         ("get", "/owner/approvals") => json!({"$ref":"#/components/schemas/Queue"}),
+        ("get", "/owner/updates/progress") => {
+            json!({"$ref":"#/components/schemas/UpdateProgress"})
+        }
         ("post", "/owner/approvals/dismiss") => {
             json!({"type":"object","required":["status"],"properties":{"status":{"const":"dismissed","type":"string"}}})
         }
@@ -266,6 +286,10 @@ fn push_paths(spec: &mut Value) {
     }
 }
 
+fn helper_schemas(schemas: &mut Value) {
+    mcp_schemas(schemas);
+    update_schemas(schemas);
+}
 fn mcp_schemas(schemas: &mut Value) {
     let mcp_entry = json!({"oneOf":[
         {"type":"object","additionalProperties":false,"required":["type","url"],"properties":{"type":{"const":"remote"},"url":{"type":"string","maxLength":512},"sse":{"type":"boolean"},"env_names":{"type":"array","maxItems":1,"items":{"type":"string"}}}},

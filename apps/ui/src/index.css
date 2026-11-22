@@ -2643,13 +2643,6 @@ input[type="checkbox"] {
   color: var(--text-3);
 }
 
-.update-rollout {
-  margin-top: 1.5rem;
-  overflow-wrap: anywhere;
-}
-.update-rollout p {
-  margin: 0.35rem 0 0;
-}
 .update-machines {
   margin: 1.5rem 0;
   border-block: 1px solid var(--border);
@@ -2747,6 +2740,388 @@ input[type="checkbox"] {
   }
   .update-state p {
     text-align: left;
+  }
+}
+
+/* ---- Update flow: one card that carries the release, the approval and the rollout ---- */
+.update-flow {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+  padding: clamp(16px, 2.5vw, 24px);
+  overflow-wrap: anywhere;
+}
+.update-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.update-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.update-head h3 {
+  margin: 0;
+  font: 600 1.125rem / 1.35 var(--font-sans);
+  letter-spacing: -0.01em;
+  outline-offset: 4px;
+}
+.update-sentence {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  animation: rise-in var(--dur-panel) var(--ease-glide) backwards;
+}
+.update-done-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--ok-soft);
+  color: var(--ok);
+  animation: pop-in var(--dur-slow) var(--ease-glide) backwards;
+}
+.update-step-check {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.update-done-mark .update-step-check {
+  width: 18px;
+  height: 18px;
+}
+.update-step-check path {
+  stroke-dasharray: 1;
+  animation: draw-check var(--dur-slow) var(--ease-glide) backwards;
+}
+.update-done-mark .update-step-check path {
+  animation-delay: var(--dur-base);
+}
+@keyframes draw-check {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+.app-shell .state-pill.update-pill-busy {
+  background: var(--primary-soft);
+  border-color: color-mix(in srgb, var(--primary) 22%, transparent);
+  color: var(--primary-text);
+}
+.app-shell .state-pill.update-pill-busy::before {
+  background: var(--primary);
+  color: var(--primary);
+  animation: breathe 2.4s var(--ease-out) infinite;
+}
+.update-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.update-meter {
+  flex: 1;
+  height: 8px;
+}
+.update-meter .meter-fill {
+  position: relative;
+  overflow: hidden;
+  animation: none;
+  transition:
+    inline-size 600ms linear,
+    background-color var(--dur-base) var(--ease-out);
+}
+.update-meter[data-active="true"] .meter-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0 35%,
+    color-mix(in srgb, var(--on-primary) 30%, transparent) 50%,
+    transparent 65% 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 2.4s linear infinite;
+}
+.update-meter[data-indeterminate="true"] .meter-fill {
+  opacity: 0.45;
+}
+.update-meter[data-tone="stopped"] .meter-fill {
+  background: var(--amber);
+}
+.update-percent {
+  flex: none;
+  min-width: 3ch;
+  text-align: right;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+.update-flow .update-machines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.update-flow .update-machine {
+  padding: 0.875rem 0.5rem;
+  border-radius: var(--r-ctl);
+  transition: background-color var(--dur-base) var(--ease-out);
+}
+.update-flow .update-machine[data-active="true"] {
+  background: var(--primary-soft);
+}
+.update-flow .update-machine[data-active="true"] > .veg-icon {
+  border-radius: 50%;
+  color: var(--primary);
+  animation: breathe 2.4s var(--ease-out) infinite;
+}
+.update-identity strong {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.update-line {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  font-size: 14px;
+}
+.update-state p {
+  color: var(--text-2);
+  font-size: 14px;
+}
+.update-steps {
+  display: flex;
+  flex: none;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.update-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.update-step-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  transition:
+    background-color var(--dur-slow) var(--ease-glide),
+    border-color var(--dur-slow) var(--ease-glide);
+}
+.update-step[data-state="done"] .update-step-mark {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.update-step[data-state="active"] {
+  color: var(--text);
+  font-weight: 600;
+}
+.update-step[data-state="active"] .update-step-mark {
+  border-color: transparent;
+}
+.update-step[data-state="failed"] .update-step-mark {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.update-step-ring {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--primary);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 900ms linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.update-reconnect {
+  padding: 14px 16px;
+  border-radius: var(--r-ctl);
+  color: var(--panic-text);
+  background:
+    linear-gradient(
+      90deg,
+      transparent 0 35%,
+      color-mix(in srgb, var(--card) 55%, transparent) 50%,
+      transparent 65% 100%
+    )
+    0 0 / 200% 100%,
+    var(--panic-soft);
+  animation:
+    fade-in var(--dur-slow) var(--ease-out),
+    shimmer 2.4s linear infinite;
+}
+.update-reconnect p {
+  margin: 4px 0 0;
+}
+.update-reconnect [data-slot="button"] {
+  margin-top: 10px;
+}
+.update-consequences {
+  animation: rise-in var(--dur-panel) var(--ease-glide) backwards;
+}
+.update-consequences h4,
+.update-notice h4 {
+  margin: 0 0 6px;
+  font: 600 0.875rem / 1.4 var(--font-sans);
+}
+.update-consequences ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 1.1rem;
+}
+.update-consequences dl {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.update-consequences dt {
+  margin-top: 8px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.update-consequences dd {
+  margin: 0;
+}
+#updates .update-consequences details {
+  margin-top: 0.5rem;
+}
+.update-consequences > .update-digest {
+  margin-top: 8px;
+  color: var(--text-2);
+}
+.update-flow .update-notice {
+  margin: 0;
+  animation: rise-in var(--dur-panel) var(--ease-glide) backwards;
+}
+.update-notice p + p {
+  margin-top: 8px;
+}
+.update-flow .update-actions {
+  flex-wrap: wrap;
+}
+.update-flow .update-actions:empty {
+  display: none;
+}
+.update-actions .update-line {
+  flex-basis: 100%;
+  margin: 0;
+}
+.update-waiting {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+}
+.passkey-wait {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--amber);
+  color: var(--amber);
+  animation: breathe 2.4s var(--ease-out) infinite;
+}
+.update-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.update-flow[data-state="completed"] .update-machine > .veg-icon {
+  transform-origin: 50% 100%;
+  animation: sprout-up var(--dur-slow) var(--ease-glide) backwards;
+  animation-delay: calc(var(--i, 0) * 60ms + var(--dur-base));
+}
+@keyframes sprout-up {
+  0% {
+    transform: translateY(3px) scale(0.92);
+  }
+  60% {
+    transform: translateY(-2px) scale(1.04);
+  }
+}
+.update-badge[data-tone="busy"],
+.update-badge[data-tone="done"] {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+.update-badge[data-tone="stopped"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.update-badge[data-tone] {
+  animation: fade-in var(--dur-base) var(--ease-out);
+}
+@media (max-width: 600px) {
+  /* The status pill sits above the title so the sentence keeps the full width. */
+  .update-head {
+    flex-wrap: wrap;
+  }
+  .update-head > div {
+    flex-basis: 100%;
+    order: 2;
+  }
+  .update-head > .state-pill {
+    order: 1;
+  }
+  .update-flow .update-machine {
+    padding-inline: 0;
+  }
+  .update-flow .update-machine[data-active="true"] {
+    margin-inline: -8px;
+    padding-inline: 8px;
+  }
+  .update-steps {
+    flex-basis: 100%;
+    padding-left: calc(28px + 0.75rem);
+  }
+  .update-step:not([data-state="active"]) .update-step-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .update-flow .update-actions > [data-slot="button"] {
+    flex: 1 1 100%;
+  }
+}
+/* A spinner frozen on its first frame reads as broken; hold a calm static state instead. */
+@media (prefers-reduced-motion: reduce) {
+  .update-meter .meter-fill::after,
+  .update-step-ring,
+  .update-reconnect,
+  .passkey-wait,
+  .update-step-check path,
+  .app-shell .state-pill.update-pill-busy::before,
+  .update-flow .update-machine > .veg-icon {
+    animation: none !important;
+  }
+  .update-step-ring {
+    opacity: 0.7;
   }
 }
 
