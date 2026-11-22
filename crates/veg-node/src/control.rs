@@ -226,10 +226,10 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 .is_ok_and(|r| r.valid())
         }
         [verb, name]
-            if matches!(
-                verb.as_str(),
-                "workspace-start" | "workspace-stop" | "windows-start" | "windows-stop"
-            ) =>
+            if verb == "workspace-start"
+                || verb == "workspace-stop"
+                || verb == "windows-start"
+                || verb == "windows-stop" =>
         {
             crate::workspace::validate_name(name).is_ok()
         }
