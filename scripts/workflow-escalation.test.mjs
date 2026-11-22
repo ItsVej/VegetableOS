@@ -223,6 +223,15 @@ test("context objects cannot bypass job scope with toJSON", () => {
   assert.ok(violations(dump(workflow), "review.yml").includes("job-context"));
 });
 
+test("release workflows permit only approved action version tags", () => {
+  const workflow = load(readFileSync(".github/workflows/release.yml", "utf8"));
+  assert.deepEqual(violations(dump(workflow), "release.yml"), []);
+  for (const action of ["actions/upload-artifact@main", "third-party/upload-artifact@v7.0.2"]) {
+    workflow.jobs.release.steps.at(-1).uses = action;
+    assert.ok(violations(dump(workflow), "release.yml").includes("action-pin"));
+  }
+});
+
 test("release accepts only read-only hosted v-tag builds", () => {
   const release = load(readFileSync(".github/workflows/release.yml", "utf8"));
   assert.deepEqual(violations(dump(release), "release.yml"), []);

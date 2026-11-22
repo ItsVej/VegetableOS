@@ -1584,8 +1584,13 @@ fn release_workflow_contract_refuses_escalations() {
     workflow_policy_file(source, "release.yml", "ItsVej/VegetableOS", "master").unwrap();
     for (from, to) in [
         ("tags: [\"v*\"]", "branches: [master]"),
-        ("ubuntu-24.04", "ubuntu-latest"),
-        ("ubuntu-24.04", "vegetableos-ci"),
+        ("ubuntu-26.04", "ubuntu-latest"),
+        ("ubuntu-26.04", "vegetableos-ci"),
+        ("actions/checkout@v7.0.1", "actions/checkout@main"),
+        (
+            "actions/upload-artifact@v7.0.2",
+            "third-party/upload-artifact@v7.0.2",
+        ),
         ("contents: read", "contents: write"),
         ("contents: read", "contents: read\n  packages: write"),
         ("persist-credentials: false", "persist-credentials: true"),
