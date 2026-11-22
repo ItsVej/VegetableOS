@@ -45,6 +45,7 @@ export type Setup = {
         created_at?: string | null;
       }[]
     | null;
+  windows_pilots?: { name: string; state: string; cpus?: string | null; memory?: string | null }[] | null;
   workspace_listing?: "available" | "unavailable";
   workspace_status?: Step;
   chatgpt: Step & { managed_by_hub?: boolean };

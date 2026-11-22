@@ -370,6 +370,7 @@ export function Workspaces({
     refetchInterval: 30000,
   });
   const data = status.data;
+  const pilots = data?.windows_pilots ?? [];
   const wholeMachine = data?.whole_machine || null;
   const machineInfo = machines.data?.find((m) => m.node === node);
   const offline = machineInfo?.state === "Offline";
@@ -443,7 +444,7 @@ export function Workspaces({
         <p role="alert">Workspace listing unavailable. Try again when this machine returns.</p>
       )}
       {Array.isArray(data?.workspaces) &&
-        (data.workspaces.length ? (
+        (data.workspaces.length || pilots.length ? (
           <ul className="workspace-cards">
             {data.workspaces.map((workspace) => (
               <li key={workspace.name} className="workspace-card" data-state={workspace.state}>
@@ -471,6 +472,27 @@ export function Workspaces({
                     <Icon name="arrow-right" />
                   </span>
                 </div>
+              </li>
+            ))}
+            {pilots.map((pilot) => (
+              <li key={`windows-pilot-${pilot.name}`} className="workspace-card" data-state={pilot.state}>
+                <div className="workspace-card-head">
+                  <WorkspaceHeading>{pilot.name}</WorkspaceHeading>
+                  <StatusPill state={pilot.state} />
+                </div>
+                <p className="workspace-card-meta">
+                  <span className="tag">Windows pilot</span>
+                  {pilot.cpus && <span>{pilot.cpus} vCPU</span>}
+                  {pilot.memory && <span>{spaced(pilot.memory)} RAM</span>}
+                </p>
+                <details>
+                  <summary>Incus console</summary>
+                  <p>Use an Incus client connected to {machineName} with a SPICE viewer.</p>
+                  <pre>
+                    {pilot.state === "Stopped" && <code>{`sudo incus start ${pilot.name}\n`}</code>}
+                    <code>{`sudo incus console ${pilot.name} --type=vga`}</code>
+                  </pre>
+                </details>
               </li>
             ))}
           </ul>

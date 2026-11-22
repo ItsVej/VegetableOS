@@ -271,17 +271,20 @@ pub(crate) fn status() -> Result<Value, String> {
         .as_ref()
         .and_then(|v| v["memory_gib"].as_u64())
         .unwrap_or(0);
-    let workspaces = workspace_listing(
-        crate::incus::api("GET", "/instances?recursion=1", None, false),
-        &mut |name| {
-            crate::incus::api(
-                "GET",
-                &format!("/storage-pools/workspaces/volumes/custom/ws-{name}"),
-                None,
-                true,
-            )
-        },
-    );
+    let listing = crate::incus::api("GET", "/instances?recursion=1", None, false);
+    let windows_pilots = listing
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .map(list_windows_pilots);
+    let workspaces = workspace_listing(listing, &mut |name| {
+        crate::incus::api(
+            "GET",
+            &format!("/storage-pools/workspaces/volumes/custom/ws-{name}"),
+            None,
+            true,
+        )
+    });
     let whole_machine = crate::changes_vm::whole_machine_names().ok();
     let has_workspaces = workspaces.as_ref().is_some_and(|rows| !rows.is_empty());
     // Installs from before the dedicated broker directory keep a config the broker no longer reads.
@@ -319,7 +322,7 @@ pub(crate) fn status() -> Result<Value, String> {
     let installing = template_status.is_err() && crate::template::kick();
     // No keys, token files, device codes or publisher configuration cross this boundary.
     Ok(
-        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"resource_availability":sizing,"availability_error":availability_error,"defaults":{"size_gib":64.min(free),"vcpu":4.min(available_cpu),"memory_gib":8.min(available_memory)},"capacity":{"size_gib":free.min(1024),"vcpu":available_cpu.min(64),"memory_gib":available_memory.min(256)},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"whole_machine":whole_machine.as_ref().and_then(|names| names.first()),"whole_machine_available":sizing.as_ref().is_some_and(|v| v["single_workspace_available"] == true) && workspaces.as_ref().is_some_and(Vec::is_empty) && whole_machine.as_ref().is_some_and(Vec::is_empty),"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str), installing),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open workspace Set up to sign in with T3 Connect, or connect over SSH instead."}}),
+        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"resource_availability":sizing,"availability_error":availability_error,"defaults":{"size_gib":64.min(free),"vcpu":4.min(available_cpu),"memory_gib":8.min(available_memory)},"capacity":{"size_gib":free.min(1024),"vcpu":available_cpu.min(64),"memory_gib":available_memory.min(256)},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"whole_machine":whole_machine.as_ref().and_then(|names| names.first()),"whole_machine_available":sizing.as_ref().is_some_and(|v| v["single_workspace_available"] == true) && workspaces.as_ref().is_some_and(Vec::is_empty) && whole_machine.as_ref().is_some_and(Vec::is_empty),"workspaces":workspaces,"windows_pilots":windows_pilots,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str), installing),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open workspace Set up to sign in with T3 Connect, or connect over SSH instead."}}),
     )
 }
 fn orphan_repository_bindings(workspaces: Option<&[Value]>) -> Option<Vec<Value>> {
@@ -345,6 +348,33 @@ fn workspace_listing(
         .flatten()
         .and_then(|rows| list_workspaces(&rows, volume).ok())
 }
+
+// Owner inventory only. Pilot VMs keep their Incus identity and lifecycle.
+fn list_windows_pilots(instances: &Value) -> Vec<Value> {
+    instances
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|instance| {
+            let name = instance["name"].as_str()?;
+            let config = &instance["expanded_config"];
+            if instance["type"] != "virtual-machine"
+                || config["image.os"] != "Windows"
+                || instance["config"]["user.vegetableos.windows-pilot"] != "true"
+                || name.starts_with("ws-")
+                || crate::workspace::validate_name(name).is_err()
+            {
+                return None;
+            }
+            Some(json!({
+                "name": name,
+                "state": instance["status"].as_str()?,
+                "cpus": config["limits.cpu"].as_str(),
+                "memory": config["limits.memory"].as_str()
+            }))
+        })
+        .collect()
+}
 #[test]
 fn unavailable_incus_keeps_workspace_status_available() {
     let rows = workspace_listing(Err("private socket error".into()), &mut |_| {
@@ -360,6 +390,45 @@ fn unavailable_incus_keeps_workspace_status_available() {
             .contains("Provision or repair")
     );
 }
+#[test]
+fn windows_pilot_listing_requires_explicit_opt_in_and_a_windows_vm() {
+    let pilot = json!({
+        "name": "win11-pilot",
+        "type": "virtual-machine",
+        "status": "Stopped",
+        "config": {"user.vegetableos.windows-pilot": "true"},
+        "expanded_config": {
+            "image.os": "Windows",
+            "user.vegetableos.windows-pilot": "true",
+            "limits.cpu": "2",
+            "limits.memory": "6GiB",
+            "user.private-note": "never returned"
+        }
+    });
+    let mut unlisted = pilot.clone();
+    unlisted["config"] = json!({});
+    let mut linux = pilot.clone();
+    linux["expanded_config"]["image.os"] = json!("Ubuntu");
+    let mut managed_workspace = pilot.clone();
+    managed_workspace["name"] = json!("ws-windows");
+    let mut container = pilot.clone();
+    container["type"] = json!("container");
+    let mut invalid_name = pilot.clone();
+    invalid_name["name"] = json!("win11;other");
+
+    assert_eq!(
+        list_windows_pilots(&json!([
+            pilot,
+            unlisted,
+            linux,
+            managed_workspace,
+            container,
+            invalid_name
+        ])),
+        vec![json!({"name":"win11-pilot","state":"Stopped","cpus":"2","memory":"6GiB"})]
+    );
+}
+
 // Presentation only: incomplete instances remain visible without passing lifecycle validation.
 fn list_workspaces(
     instances: &Value,

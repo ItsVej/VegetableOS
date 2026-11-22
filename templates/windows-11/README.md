@@ -36,3 +36,11 @@ These scripts provision an existing Windows VM. The Windows template selector an
 Install a signed VegetableOS release that contains the updated Secure Boot firmware using [Settings → Updates](../../docs/updates.md). The node update installs the firmware. Windows media and images stay local to the owner.
 
 For a pilot, prepare a private Windows 11 Pro VM on a node from your own installation media. Select a node with enough spare CPU, RAM and disk alongside any existing workspaces. Use Secure Boot and a virtual TPM, finish Windows setup, then run the provisioning scripts above through the VM console or a trusted guest-management connection. This is a manually managed Incus VM. The managed workspace picker, fleet SSH registration and checkpoint orchestration still require the Windows workspace integration.
+
+To show an existing pilot under its machine in Canopy's **Workspaces** page, opt in from the node:
+
+```sh
+sudo incus config set win11-pilot user.vegetableos.windows-pilot=true
+```
+
+Use the VM's existing name and set `image.os=Windows` when creating it. The card shows the power state and Incus console commands. Power, console access and snapshots are managed through Incus.
