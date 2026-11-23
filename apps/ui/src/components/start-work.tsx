@@ -45,7 +45,15 @@ export type Setup = {
         created_at?: string | null;
       }[]
     | null;
-  windows_pilots?: { name: string; state: string; cpus?: string | null; memory?: string | null }[] | null;
+  windows_pilots?:
+    | {
+        name: string;
+        state: string;
+        cpus?: string | null;
+        memory?: string | null;
+        network_attached?: boolean | null;
+      }[]
+    | null;
   windows_template?: { id: string; system_disk_gib: number } | null;
   workspace_listing?: "available" | "unavailable";
   workspace_status?: Step;
@@ -243,7 +251,7 @@ export function StartWork({
   const [busy, setBusy] = useState(false);
   // null follows the default: the whole machine when it is free, otherwise a custom size.
   const [wholeChoice, setWholeChoice] = useState<boolean | null>(null);
-  const [created, setCreated] = useState("");
+  const [created, setCreated] = useState<{ name: string; kind: "windows" | undefined } | null>(null);
   const [preferWindows, setPreferWindows] = useState(false);
   const [allocation, setAllocation] = useState<Setup["defaults"] | null>(null);
   const machines = useMachines();
@@ -328,7 +336,7 @@ export function StartWork({
     setAllocation(null);
     setPreferWindows(false);
     setMessage("");
-    setCreated("");
+    setCreated(null);
   };
   async function submit(form: HTMLFormElement) {
     if (!data || !node || busy) return;
@@ -357,7 +365,7 @@ export function StartWork({
           setMessage("Ready for your approval. The workspace stays off until you start it.");
         } else {
           await client.invalidateQueries({ queryKey: ["start-work"] });
-          setCreated(result?.workspace ?? name);
+          setCreated({ name: result?.workspace ?? name, kind: windows ? "windows" : undefined });
           setMessage("Created");
         }
       } else {
@@ -409,17 +417,15 @@ export function StartWork({
         </div>
         {step === "New workspace" && created && node ? (
           <div role="status">
-            <p>Workspace {created} is ready. It stays off until you start it.</p>
-            {windows && <WorkspaceAction node={node} state="Stopped" name={created} kind="windows" />}
+            <p>Workspace {created.name} is ready. It stays off until you start it.</p>
+            {created.kind && (
+              <WorkspaceAction node={node} state="Stopped" name={created.name} kind={created.kind} />
+            )}
             <a
               className="setup-primary"
-              href={
-                windows
-                  ? "/workspaces"
-                  : `/workspaces/${encodeURIComponent(node)}/${encodeURIComponent(created)}/setup`
-              }
+              href={`/workspaces/${encodeURIComponent(node)}/${encodeURIComponent(created.name)}/setup${created.kind ? "?kind=windows" : ""}`}
             >
-              Open {created}
+              Open {created.name}
             </a>
           </div>
         ) : step === "New workspace" && message.startsWith("Ready") ? (

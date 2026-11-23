@@ -14,7 +14,51 @@ export function mcpDeliveryText(delivery: string | undefined) {
   }
 }
 
-export function WorkspaceSetupTab({ node, workspace: name }: { node: string; workspace: string }) {
+export function WorkspaceSetupTab({
+  node,
+  workspace: name,
+  kind,
+}: {
+  node: string;
+  workspace: string;
+  kind: "windows" | undefined;
+}) {
+  if (kind === "windows") return <WindowsSetup node={node} name={name} />;
+  return <UbuntuSetup node={node} name={name} />;
+}
+
+function WindowsSetup({ node, name }: { node: string; name: string }) {
+  const { windows } = useWorkspace(node, name);
+  const machine = useMachineNames()(node);
+  if (!windows) return null;
+  return (
+    <section className="panel" aria-labelledby="windows-setup-title">
+      <div className="panel-head">
+        <h2 id="windows-setup-title">Set up Windows 11</h2>
+        <p>Open the graphical Incus console to finish Windows setup and sign in.</p>
+      </div>
+      {windows.state === "Stopped" && <p className="notice">Click Start above to power on the workspace.</p>}
+      <h3>Open the Windows desktop</h3>
+      <p>From a graphical session on {machine} with a SPICE viewer, run this command.</p>
+      <pre>
+        <code>{`sudo incus console ${name} --type=vga`}</code>
+      </pre>
+      <p>
+        From a trusted Incus client, replace <code>REMOTE</code> with the configured remote for {machine}.
+      </p>
+      <pre>
+        <code>{`incus console REMOTE:${name} --type=vga`}</code>
+      </pre>
+      <h3>Finish first-run setup</h3>
+      <p>
+        Follow the Windows prompts if they appear. Sign in with your Windows account and activate your copy
+        using your own licence.
+      </p>
+    </section>
+  );
+}
+
+function UbuntuSetup({ node, name }: { node: string; name: string }) {
   const { workspace } = useWorkspace(node, name);
   if (!workspace) return null;
   const stopped = workspace.state === "Stopped";
@@ -58,3 +102,4 @@ export function WorkspaceSetupTab({ node, workspace: name }: { node: string; wor
     </>
   );
 }
+import { useMachineNames } from "./vegetables";

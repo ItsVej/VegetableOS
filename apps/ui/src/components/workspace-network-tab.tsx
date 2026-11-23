@@ -1,12 +1,31 @@
-import { WorkspaceNetwork } from "./workspace-network";
+import { NetworkAddresses, WorkspaceNetwork } from "./workspace-network";
+import { useWorkspace } from "./workspace-page";
 
-export function WorkspaceNetworkTab({ node, workspace }: { node: string; workspace: string }) {
+export function WorkspaceNetworkTab({
+  node,
+  workspace,
+  kind,
+}: {
+  node: string;
+  workspace: string;
+  kind: "windows" | undefined;
+}) {
+  const { windows } = useWorkspace(node, workspace);
+  const offline = windows?.network_attached === false;
+  const windowsAddress = offline ? "Not assigned" : "Unavailable";
   return (
     <section className="panel" aria-labelledby="network-title">
       <div className="panel-head">
-        <h2 id="network-title">Network access</h2>
+        <h2 id="network-title">Network</h2>
       </div>
-      <WorkspaceNetwork node={node} workspace={workspace} />
+      {kind === "windows" ? (
+        <>
+          <NetworkAddresses internal={windowsAddress} publicAddress={windowsAddress} />
+          {offline && <p>No network adapter attached.</p>}
+        </>
+      ) : (
+        <WorkspaceNetwork node={node} workspace={workspace} />
+      )}
     </section>
   );
 }

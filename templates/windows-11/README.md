@@ -100,12 +100,12 @@ reads the image from the selected node's local store.
    the private image. Set **Operating system** to **Windows 11 Pro**.
 2. Name the workspace and choose its CPU, memory and data disk size. Canopy
    creates the VM stopped, with its own system disk, data disk and virtual TPM.
-3. Choose **Start** on the Windows pilot card. Use its **Incus console**
-   instructions to finish Windows first-run setup. Activate Windows with
+3. Open the Windows workspace, choose **Start**, and follow its **Set up**
+   instructions to open the Incus console and finish Windows first-run setup. Activate Windows with
    your licence using a method supported for your edition and environment.
 
 Canopy-managed Windows workspaces run offline and use the Incus console
-for access. The current Windows pilot provides Start and Stop in Canopy.
+for access. Their **Network** tab shows that no addresses are assigned.
 Use Incus for snapshot management.
 
 ## Show an existing pilot VM
@@ -117,7 +117,7 @@ On its node, opt an existing offline VM into the Windows pilot listing. Replace
 sudo incus config set win11-pilot user.vegetableos.windows-pilot=true
 ```
 
-The card shows power state and console instructions. Canopy checks the VM's
+The card shows power state and links to its setup page. Canopy checks the VM's
 offline device and storage layout again before starting it. Opt-in leaves
 the VM's device configuration as it was.
 

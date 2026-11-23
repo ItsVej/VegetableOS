@@ -34,11 +34,11 @@ const workspace = {
 function stub(options: { state?: string; hub?: boolean; onStart?: () => Promise<Response> } = {}) {
   let state = options.state ?? "Stopped";
   const fetch = vi.fn(async (url: string, _options?: RequestInit) => {
-    if (url.endsWith("/start")) {
+    if (/\/start(?:\?|$)/.test(url)) {
       if (options.onStart) return options.onStart();
       state = "Running";
     }
-    if (url.endsWith("/stop")) state = "Stopped";
+    if (/\/stop(?:\?|$)/.test(url)) state = "Stopped";
     if (url === "/owner/nodes")
       return {
         ok: true,
@@ -49,7 +49,10 @@ function stub(options: { state?: string; hub?: boolean; onStart?: () => Promise<
     if (url.endsWith("/network"))
       return {
         ok: true,
-        json: async () => ({ policy: { other_workspaces: false, local_network: true, internet: false } }),
+        json: async () => ({
+          internal_ipv4: "10.231.20.30",
+          policy: { other_workspaces: false, local_network: true, internet: false },
+        }),
       };
     if (url.endsWith("/start-work"))
       return {
@@ -63,6 +66,7 @@ function stub(options: { state?: string; hub?: boolean; onStart?: () => Promise<
               delete_blocked_reason: "Incomplete workspace: clean up on the machine",
             },
           ],
+          windows_pilots: [{ name: "test", state, network_attached: false }],
           templates: {},
         }),
       };
@@ -194,6 +198,8 @@ it("keeps the Instructions and Network tabs deep-linkable", async () => {
   stub();
   mount("/workspaces/node-one/test/network");
   expect(await screen.findByLabelText("Allow internet")).toBeVisible();
+  expect(await screen.findByText("10.231.20.30")).toBeVisible();
+  expect(screen.getByText("No dedicated public IP")).toBeVisible();
   expect(screen.getByRole("link", { name: "Network" })).toHaveAttribute("aria-current", "page");
   cleanup();
   stub();
@@ -204,6 +210,27 @@ it("keeps the Instructions and Network tabs deep-linkable", async () => {
     "/settings/agent-defaults",
   );
   expect(screen.queryByRole("heading", { name: "MCP servers" })).toBeNull();
+});
+
+it("opens and starts the Windows workspace when Ubuntu has the same name", async () => {
+  const fetch = stub();
+  const router = mount("/workspaces/node-one/test/?kind=windows");
+  expect(await screen.findByText("sudo incus console test --type=vga")).toBeVisible();
+  expect(router.state.location.pathname).toBe("/workspaces/node-one/test/setup");
+  const tabs = within(screen.getByRole("navigation", { name: "Workspace sections" }));
+  expect(tabs.queryByRole("link", { name: "Instructions" })).toBeNull();
+  expect(tabs.queryByRole("link", { name: "Settings" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Start workspace test" }));
+  expect(await screen.findByText("Workspace test started.")).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith(
+    "/owner/nodes/node-one/workspaces/test/start?kind=windows",
+    expect.objectContaining({ method: "POST" }),
+  );
+  fireEvent.click(tabs.getByRole("link", { name: "Network" }));
+  expect(await screen.findByText("No network adapter attached.")).toBeVisible();
+  expect(screen.getAllByText("Not assigned")).toHaveLength(2);
+  expect(screen.queryByLabelText("Allow internet")).toBeNull();
+  expect(fetch.mock.calls.some(([url]) => url.endsWith("/network"))).toBe(false);
 });
 
 it("reports a missing workspace without inventing a page for it", async () => {

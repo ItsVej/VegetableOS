@@ -2156,6 +2156,11 @@ export interface paths {
           };
           content: {
             "application/json": {
+              /**
+               * Format: ipv4
+               * @description The IPv4 address reserved for the workspace on the internal network.
+               */
+              internal_ipv4?: string;
               policy: {
                 internet: boolean;
                 local_network: boolean;

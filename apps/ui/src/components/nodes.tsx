@@ -477,7 +477,13 @@ export function Workspaces({
             {pilots.map((pilot) => (
               <li key={`windows-pilot-${pilot.name}`} className="workspace-card" data-state={pilot.state}>
                 <div className="workspace-card-head">
-                  <WorkspaceHeading>{pilot.name}</WorkspaceHeading>
+                  <WorkspaceHeading>
+                    <a
+                      href={`/workspaces/${encodeURIComponent(node)}/${encodeURIComponent(pilot.name)}/setup?kind=windows`}
+                    >
+                      {visibleText(pilot.name, true)}
+                    </a>
+                  </WorkspaceHeading>
                   <StatusPill state={pilot.state} />
                 </div>
                 <p className="workspace-card-meta">
@@ -487,15 +493,10 @@ export function Workspaces({
                 </p>
                 <div className="workspace-card-foot">
                   <WorkspaceAction node={node} name={pilot.name} state={pilot.state} kind="windows" />
+                  <span className="workspace-card-open" aria-hidden="true">
+                    Set up <Icon name="arrow-right" />
+                  </span>
                 </div>
-                <details>
-                  <summary>Incus console</summary>
-                  <p>Use an Incus client connected to {machineName} with a SPICE viewer.</p>
-                  <pre>
-                    {pilot.state === "Stopped" && <code>{`sudo incus start ${pilot.name}\n`}</code>}
-                    <code>{`sudo incus console ${pilot.name} --type=vga`}</code>
-                  </pre>
-                </details>
               </li>
             ))}
           </ul>

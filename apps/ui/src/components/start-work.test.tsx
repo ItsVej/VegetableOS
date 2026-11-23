@@ -719,6 +719,10 @@ it("creates and starts Windows through its node's private template", async () =>
     fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "demo" } });
     fireEvent.submit(screen.getByLabelText("Workspace name").closest("form")!);
     const start = await screen.findByRole("button", { name: "Start workspace win-demo" });
+    expect(screen.getByRole("link", { name: "Open win-demo" })).toHaveAttribute(
+      "href",
+      "/workspaces/aubergine/win-demo/setup?kind=windows",
+    );
     const create = fetcher.mock.calls.find(([, opts]) => opts?.method === "POST");
     expect(create?.[0]).toBe("/owner/nodes/aubergine/workspaces");
     expect(JSON.parse(String(create?.[1]?.body))).toMatchObject({

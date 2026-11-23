@@ -371,7 +371,9 @@ fn list_windows_pilots(instances: &Value) -> Vec<Value> {
                 "name": name,
                 "state": instance["status"].as_str()?,
                 "cpus": config["limits.cpu"].as_str(),
-                "memory": config["limits.memory"].as_str()
+                "memory": config["limits.memory"].as_str(),
+                "network_attached": instance["expanded_devices"].as_object()
+                    .map(|devices| devices.values().any(|device| device["type"] == "nic"))
             }))
         })
         .collect()
@@ -398,6 +400,7 @@ fn windows_pilot_listing_requires_explicit_opt_in_and_a_windows_vm() {
         "type": "virtual-machine",
         "status": "Stopped",
         "config": {"user.vegetableos.windows-pilot": "true"},
+        "expanded_devices": {"root":{"type":"disk"},"vtpm":{"type":"tpm"}},
         "expanded_config": {
             "image.os": "Windows",
             "user.vegetableos.windows-pilot": "true",
@@ -406,6 +409,9 @@ fn windows_pilot_listing_requires_explicit_opt_in_and_a_windows_vm() {
             "user.private-note": "never returned"
         }
     });
+    let mut networked = pilot.clone();
+    networked["name"] = json!("windows-with-nic");
+    networked["expanded_devices"]["eth0"] = json!({"type":"nic"});
     let mut unlisted = pilot.clone();
     unlisted["config"] = json!({});
     let mut linux = pilot.clone();
@@ -420,13 +426,17 @@ fn windows_pilot_listing_requires_explicit_opt_in_and_a_windows_vm() {
     assert_eq!(
         list_windows_pilots(&json!([
             pilot,
+            networked,
             unlisted,
             linux,
             managed_workspace,
             container,
             invalid_name
         ])),
-        vec![json!({"name":"win11-pilot","state":"Stopped","cpus":"2","memory":"6GiB"})]
+        vec![
+            json!({"name":"win11-pilot","state":"Stopped","cpus":"2","memory":"6GiB","network_attached":false}),
+            json!({"name":"windows-with-nic","state":"Stopped","cpus":"2","memory":"6GiB","network_attached":true})
+        ]
     );
 }
 

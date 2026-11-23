@@ -210,7 +210,7 @@ pub(crate) fn show(name: &str) -> Result<Value, String> {
         .ok_or("workspace reservation missing")?
         .1;
     Ok(
-        json!({"workspace":name,"policy":policy,"rules":crate::net::network_policy(&address, policy, &grant.control_addresses)}),
+        json!({"workspace":name,"internal_ipv4":address,"policy":policy,"rules":crate::net::network_policy(&address, policy, &grant.control_addresses)}),
     )
 }
 pub(crate) fn apply(body: &str) -> Result<Value, String> {
