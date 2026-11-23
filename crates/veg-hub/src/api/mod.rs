@@ -2180,12 +2180,18 @@ pub(crate) async fn sync_network_controls(s: &Shared) -> Result<Value> {
 async fn workspace_network_show(
     State(s): State<Shared>,
     Path((n, name)): Path<(String, String)>,
+    Query(query): Query<WorkspaceQuery>,
 ) -> Result<Value> {
-    node(s, n, vec!["workspace-network-show".into(), name]).await
+    let verb = match query.kind {
+        Some(WorkspaceKind::Windows) => "windows-network-show",
+        None => "workspace-network-show",
+    };
+    node(s, n, vec![verb.into(), name]).await
 }
 async fn workspace_network_set(
     State(s): State<Shared>,
     Path((n, name)): Path<(String, String)>,
+    Query(query): Query<WorkspaceQuery>,
     Json(policy): Json<Value>,
 ) -> Result<Value> {
     #[derive(serde::Deserialize)]
@@ -2199,15 +2205,11 @@ async fn workspace_network_set(
         serde_json::from_value(policy.clone()).map_err(|_| error("invalid network policy"))?;
     let policy = json!({"other_workspaces":parsed.other_workspaces,"local_network":parsed.local_network,"internet":parsed.internet});
     let addresses = sync_network_controls(&s).await?.0;
-    node(
-        s,
-        n,
-        vec![
-            "workspace-network-set".into(),
-            json!({"workspace":name,"policy":policy,"control_addresses":addresses}).to_string(),
-        ],
-    )
-    .await
+    let mut body = json!({"workspace":name,"policy":policy,"control_addresses":addresses});
+    if matches!(query.kind, Some(WorkspaceKind::Windows)) {
+        body["windows"] = json!(true);
+    }
+    node(s, n, vec!["workspace-network-set".into(), body.to_string()]).await
 }
 
 async fn t3_connect(
@@ -2400,10 +2402,10 @@ mod workspace_network_tests {
                     stream.write_all(json!({"result":result}).to_string().as_bytes()).await.unwrap();
                 }
             };
-            let client = workspace_network_set(State(Arc::default()),Path(("hub".into(),"demo".into())),Json(json!({"other_workspaces":false,"local_network":true,"internet":true})));
+            let client = workspace_network_set(State(Arc::default()),Path(("hub".into(),"demo".into())),Query(WorkspaceQuery { kind: None }),Json(json!({"other_workspaces":false,"local_network":true,"internet":true})));
             let ((),result) = tokio::time::timeout(std::time::Duration::from_secs(3), async {tokio::join!(server,client)}).await.unwrap();
             assert!(result.is_ok(),"{result:?}");
-            assert!(workspace_network_set(State(Arc::default()),Path(("hub".into(),"demo".into())),Json(json!({"other_workspaces":false,"local_network":true,"internet":true,"control_addresses":[]}))).await.is_err());
+            assert!(workspace_network_set(State(Arc::default()),Path(("hub".into(),"demo".into())),Query(WorkspaceQuery { kind: None }),Json(json!({"other_workspaces":false,"local_network":true,"internet":true,"control_addresses":[]}))).await.is_err());
         }).await;
     }
 }

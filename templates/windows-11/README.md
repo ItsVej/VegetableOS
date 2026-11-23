@@ -104,13 +104,33 @@ reads the image from the selected node's local store.
    instructions to open the Incus console and finish Windows first-run setup. Activate Windows with
    your licence using a method supported for your edition and environment.
 
-Canopy-managed Windows workspaces run offline and use the Incus console
-for access. Their **Network** tab shows that no addresses are assigned.
+Canopy attaches a filtered adapter and reserves a private IPv4 address when
+the Windows workspace starts. **The first start after a host upgrade also
+enables outbound internet and other-workspace access on older Windows VMs.
+LAN access starts enabled when the node has its protected appliance address
+list.** An already running Windows workspace needs a stop and start to attach
+its adapter. Open **Network** and follow
+**Configure IPv4 inside Windows** in the Incus console to set the reserved
+address, gateway and DNS. Canopy uses the same outbound internet, LAN and
+workspace policy controls as Ubuntu. Allowing LAN traffic requires the
+protected appliance address list. The guest has no dedicated public IP.
+
+The template can have the signed VirtIO NetKVM driver preinstalled. On a
+node that also needs to serve older Windows images, import a trusted
+VirtIO driver ISO into the `workspaces` pool as `win11-netkvm`.
+Before retiring the driver disc, stop each VM using it and remove its
+`netkvm` device in Incus. Canopy attaches this ISO read-only at startup. Select
+`NetKVM\w11\amd64` from the driver disc when Windows asks for a driver.
+[VirtIO driver installation guide](https://virtio-win.github.io/Knowledge-Base/Driver-installation.html)
+
+```sh
+sudo incus storage volume import workspaces /path/to/virtio-driver.iso win11-netkvm --type=iso
+```
 Use Incus for snapshot management.
 
 ## Show an existing pilot VM
 
-On its node, opt an existing offline VM into the Windows pilot listing. Replace
+On its node, opt an existing Windows VM into the Windows pilot listing. Replace
 `win11-pilot` with that VM's name. Its `image.os` must be `Windows`.
 
 ```sh
@@ -118,8 +138,8 @@ sudo incus config set win11-pilot user.vegetableos.windows-pilot=true
 ```
 
 The card shows power state and links to its setup page. Canopy checks the VM's
-offline device and storage layout again before starting it. Opt-in leaves
-the VM's device configuration as it was.
+device and storage layout again before starting it. On a stopped pilot with
+the supported offline layout, Start attaches the managed network adapter.
 
 ## Guest provisioning and remote access
 

@@ -180,8 +180,13 @@ fn extend_paths(spec: &mut Value) {
     spec["paths"]["/owner/nodes/{node}/workspaces/{name}/network"]["post"]["requestBody"] =
         json!({"required":true,"content":{"application/json":{"schema":network.clone()}}});
     for method in ["get", "post"] {
-        spec["paths"]["/owner/nodes/{node}/workspaces/{name}/network"][method]["responses"]["200"]
-            ["content"] = json!({"application/json":{"schema":{"type":"object","required":["workspace","policy"],"properties":{"workspace":{"type":"string"},"policy":network,"rules":{"type":"array","items":{"type":"object","additionalProperties":true}},"restart_required":{"type":"boolean"}}}}});
+        let operation = &mut spec["paths"]["/owner/nodes/{node}/workspaces/{name}/network"][method];
+        operation["parameters"] = json!([
+            {"name":"node","in":"path","required":true,"schema":{"type":"string"}},
+            {"name":"name","in":"path","required":true,"schema":{"type":"string"}},
+            {"name":"kind","in":"query","schema":{"type":"string","enum":["windows"]},"description":"Selects a Windows workspace. Omit for Ubuntu."}
+        ]);
+        operation["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"object","required":["workspace","policy"],"properties":{"workspace":{"type":"string"},"policy":network,"rules":{"type":"array","items":{"type":"object","additionalProperties":true}},"restart_required":{"type":"boolean"}}}}});
     }
     spec["paths"]["/owner/nodes/{node}/workspaces/{name}/network"]["get"]["responses"]["200"]["content"]
         ["application/json"]["schema"]["properties"]["internal_ipv4"] = json!({"type":"string","format":"ipv4","description":"The IPv4 address reserved for the workspace on the internal network."});

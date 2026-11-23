@@ -1,15 +1,9 @@
 #!/usr/bin/bash
 # Fixed appliance routing helper. Other guest bridges retain forwarding=0.
 set -eu
-workspace_forward=0
-uplink_forward=0
-for grant in /etc/vegetableos/egress/workspaces/network/*.json; do
-    [ -f "$grant" ] || continue
-    requested=$(/usr/bin/jq -r '.policy | .other_workspaces or .local_network or .internet' "$grant")
-    case "$requested" in true) workspace_forward=1;; false) ;; *) exit 1;; esac
-    requested=$(/usr/bin/jq -r '.policy | .local_network or .internet' "$grant")
-    case "$requested" in true) uplink_forward=1;; false) ;; *) exit 1;; esac
-done
+settings=$(/usr/bin/veg-node workspace-forwarding)
+case "$settings" in '0 0'|'1 0'|'1 1') ;; *) exit 1;; esac
+read -r workspace_forward uplink_forward <<< "$settings"
 /usr/sbin/sysctl -w "net.ipv4.conf.vegbr-ws.forwarding=$workspace_forward"
 for network in /sys/class/net/*; do
     interface=${network##*/}

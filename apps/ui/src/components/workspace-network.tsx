@@ -7,7 +7,7 @@ const boxes = [
   [
     "other_workspaces",
     "Allow other workspaces",
-    "A compromised workspace could attack other workspace VMs on this machine. SSH (22) remains blocked.",
+    "A compromised workspace could attack other workspaces on this machine. Peer SSH is allowed. VegetableOS control ports stay blocked.",
   ],
   [
     "local_network",
@@ -20,14 +20,14 @@ const boxes = [
     "A compromised workspace could send data to the internet or attack public services. Public services and ports are allowed without per-domain approvals. VegetableOS appliance and control addresses remain blocked.",
   ],
 ] as const;
-const networkPath = (node: string, workspace: string) =>
-  `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(workspace)}/network`;
+const networkPath = (node: string, workspace: string, kind?: "windows") =>
+  `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(workspace)}/network${kind ? "?kind=windows" : ""}`;
 
-export function useWorkspaceNetwork(node: string, workspace: string) {
+export function useWorkspaceNetwork(node: string, workspace: string, kind?: "windows") {
   return useQuery({
-    queryKey: ["workspace-network", node, workspace],
+    queryKey: ["workspace-network", node, workspace, kind],
     queryFn: async () => {
-      const value = (await request("GET", networkPath(node, workspace))) as {
+      const value = (await request("GET", networkPath(node, workspace, kind))) as {
         policy?: NetworkPolicy;
         internal_ipv4?: string;
       };
@@ -63,23 +63,33 @@ export function NetworkAddresses({
   );
 }
 
-export function WorkspaceNetwork({ node, workspace }: { node: string; workspace: string }) {
+export function WorkspaceNetwork({
+  node,
+  workspace,
+  kind,
+}: {
+  node: string;
+  workspace: string;
+  kind?: "windows";
+}) {
   const id = useId();
   const client = useQueryClient();
-  const status = useWorkspaceNetwork(node, workspace);
+  const status = useWorkspaceNetwork(node, workspace, kind);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   async function change(box: keyof NetworkPolicy, enabled: boolean) {
     if (!status.data) return;
     if (
       !window.confirm(
-        "Changing network settings stops this workspace and ends active agent sessions. Continue?",
+        kind === "windows"
+          ? "Changing network settings stops this workspace. If Windows fails to shut down, it will be forced off. Save your work before continuing."
+          : "Changing network settings stops this workspace and ends active agent sessions. Continue?",
       )
     )
       return;
     setBusy(true);
     try {
-      await request("POST", networkPath(node, workspace), { ...status.data.policy, [box]: enabled });
+      await request("POST", networkPath(node, workspace, kind), { ...status.data.policy, [box]: enabled });
       setMessage("Network settings saved. Start the workspace again to continue.");
     } catch {
       setMessage("Network update could not be confirmed. Refresh before trying again.");
@@ -96,6 +106,31 @@ export function WorkspaceNetwork({ node, workspace }: { node: string; workspace:
         internal={internal ? <code>{internal}</code> : status.isPending ? "Checking…" : "Unavailable"}
         publicAddress="No dedicated public IP"
       />
+      {kind === "windows" && internal && (
+        <details>
+          <summary>Configure IPv4 inside Windows</summary>
+          <p>
+            If Windows asks for a driver, select the <code>NetKVM\w11\amd64</code> folder on the attached
+            driver disc.
+          </p>
+          <p>
+            Open the Incus console and run these commands in an elevated PowerShell window. Use the adapter
+            name from <code>Get-NetAdapter</code> if it differs from <code>Ethernet</code>.
+          </p>
+          <p>
+            If Windows first-run setup is waiting for a connection, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+
+            <kbd>F3</kbd> in the console to enter Audit Mode. Apply the settings there, then use the System
+            Preparation Tool to reboot into first-run setup.
+          </p>
+          <pre>
+            <code>{`$nic = "Ethernet"
+New-NetIPAddress -InterfaceAlias $nic -IPAddress ${internal} -PrefixLength 32
+New-NetRoute -InterfaceAlias $nic -DestinationPrefix 10.231.0.1/32 -NextHop 0.0.0.0
+New-NetRoute -InterfaceAlias $nic -DestinationPrefix 0.0.0.0/0 -NextHop 10.231.0.1
+Set-DnsClientServerAddress -InterfaceAlias $nic -ServerAddresses 1.1.1.1,9.9.9.9`}</code>
+          </pre>
+        </details>
+      )}
       {status.data?.policy.internet && <p>Internet traffic uses the host machine’s network connection.</p>}
       <fieldset className="workspace-network" disabled={busy || !status.data}>
         <legend>Network access rules</legend>
