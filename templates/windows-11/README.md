@@ -1,6 +1,130 @@
 # Windows workspace provisioning
 
-Run these scripts in elevated Windows PowerShell on an owner-supplied Windows 11 Pro x64 VM.
+VegetableOS runs Windows 11 Pro x64 as a guest on an existing VegetableOS
+node. Bring your own Windows installation media and licence. Keep the ISO
+and any resulting images in your own infrastructure.
+
+[Create a Windows workspace in Canopy](#create-a-windows-workspace-in-canopy) ·
+[Show an existing pilot VM](#show-an-existing-pilot-vm) ·
+[Install guest tools](#install-tools)
+
+## Create a Windows workspace in Canopy
+
+Use an x86-64 node running a VegetableOS build with the Windows guest
+firmware and Windows workspace pilot. For an already installed node that
+needs the firmware, see [Settings → Updates](../../docs/updates.md). The
+node needs space in its Incus `workspaces` pool for the image cache and each
+workspace's 72 GiB system disk and data disk. Leave space on the node's
+system filesystem for Incus to store and publish the image. A Windows
+workspace needs at least 2 vCPUs, 4 GiB of memory and a 1 GiB data disk.
+
+### 1. Prepare a private Windows image
+
+On the selected node, make a disposable builder VM. In the example commands,
+replace `/path/to/windows-11-x64.iso` with the path to your installer. Use fresh
+builder and media names. Keep its system disk at 72 GiB to match the size
+Canopy uses for clones.
+
+```sh
+sudo incus init win11-image-builder --empty --vm --no-profiles --storage workspaces \
+  -c image.os=Windows -c security.secureboot=true -c security.guestapi=false \
+  -c limits.cpu=2 -c limits.memory=4GiB -d root,size=72GiB &&
+sudo incus config device set win11-image-builder root io.bus=nvme &&
+sudo incus config device add win11-image-builder vtpm tpm &&
+sudo incus storage volume import workspaces /path/to/windows-11-x64.iso win11-setup --type=iso &&
+sudo incus config device add win11-image-builder setup disk \
+  pool=workspaces source=win11-setup io.bus=usb boot.priority=10 &&
+sudo incus start win11-image-builder
+```
+
+The installer uses the USB bus so Windows Setup can read it with its USB
+storage driver. Open the builder's graphical console using a trusted Incus client connected
+to the node and a SPICE viewer. With a local graphical session, run
+`sudo incus console win11-image-builder --type=vga`. Install **Windows 11 Pro**
+on the VM system disk. Prepare the image in Audit Mode and configure Windows
+first-run setup for an offline VM using the supported Unattend settings for
+your Windows media. Keep personal accounts, files and reusable credentials
+out of the image. [Incus ISO boot guide](https://linuxcontainers.org/incus/docs/main/howto/instances_create/#launch-a-vm-that-boots-from-an-iso) ·
+[Microsoft Audit Mode](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/boot-windows-to-audit-mode-or-oobe?view=windows-11) ·
+[Microsoft first-run setup settings](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/automate-oobe?view=windows-11)
+
+Save your offline first-run answer file as `C:\Windows\System32\Sysprep\unattend.xml`
+in the builder. In elevated PowerShell, check `manage-bde -status C:` before
+capture. The reference system disk needs to be fully decrypted so a clone
+can boot using its own TPM. Run Sysprep to generalise and shut down the VM.
+[Microsoft Sysprep options](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/sysprep-command-line-options?view=windows-11)
+
+```powershell
+$answerFile = "$env:WINDIR\System32\Sysprep\unattend.xml"
+& "$env:WINDIR\System32\Sysprep\Sysprep.exe" /generalize /oobe /shutdown "/unattend:$answerFile"
+```
+
+Once it stops, remove the installer and any separate data or driver disks
+you attached. Publish the stopped VM to the local Incus image store. Verify
+that the image is private and has the `windows-11-pro` alias, `os=Windows`,
+and `release=11-Pro`. Canopy looks for these exact values. The commands assume
+the alias is free. If it already exists, inspect the image before making changes.
+
+```sh
+sudo incus config device remove win11-image-builder setup &&
+sudo incus publish win11-image-builder --alias windows-11-pro os=Windows release=11-Pro &&
+sudo incus image info windows-11-pro
+```
+
+Once you've verified the published image, remove the disposable VM and ISO
+volume created above to free capacity. Substitute the names you chose.
+
+```sh
+sudo incus delete win11-image-builder &&
+sudo incus storage volume delete workspaces win11-setup
+```
+
+### 2. Prepare the node's image cache
+
+The first clone unpacks the image and can outlast the dashboard request.
+Initialise a temporary VM with a fresh name to warm the node's image cache.
+The second command removes that temporary VM only if its creation succeeded.
+
+```sh
+sudo incus init windows-11-pro win11-cache-check --vm --no-profiles \
+  --storage workspaces -c limits.cpu=2 -c limits.memory=4GiB -d root,size=72GiB &&
+sudo incus delete win11-cache-check
+```
+
+Repeat image preparation on each node where you want the option. Canopy
+reads the image from the selected node's local store.
+
+### 3. Create and start the workspace
+
+1. In Canopy, open **Workspaces → New workspace** and select the node with
+   the private image. Set **Operating system** to **Windows 11 Pro**.
+2. Name the workspace and choose its CPU, memory and data disk size. Canopy
+   creates the VM stopped, with its own system disk, data disk and virtual TPM.
+3. Choose **Start** on the Windows pilot card. Use its **Incus console**
+   instructions to finish Windows first-run setup. Activate Windows with
+   your licence using a method supported for your edition and environment.
+
+Canopy-managed Windows workspaces run offline and use the Incus console
+for access. The current Windows pilot provides Start and Stop in Canopy.
+Use Incus for snapshot management.
+
+## Show an existing pilot VM
+
+On its node, opt an existing offline VM into the Windows pilot listing. Replace
+`win11-pilot` with that VM's name. Its `image.os` must be `Windows`.
+
+```sh
+sudo incus config set win11-pilot user.vegetableos.windows-pilot=true
+```
+
+The card shows power state and console instructions. Canopy checks the VM's
+offline device and storage layout again before starting it. Opt-in leaves
+the VM's device configuration as it was.
+
+## Guest provisioning and remote access
+
+Run guest provisioning scripts from elevated PowerShell. The Canopy-managed
+Windows pilot uses the Incus console for access.
 
 Keep the scripts and manifest in an administrator-owned directory. Stage only the ZIP files in the optional assets directory.
 
@@ -12,7 +136,9 @@ Run `install-tools.ps1` to install Git for Windows (MinGit), Codex, OpenCode, Pi
 
 Wait for `VEGETABLEOS WINDOWS TOOLS INSTALLED` before checking tools. Run `check-tools.ps1` in a new PowerShell session as the workspace user. For this pilot the tools live in Program Files and updates require an administrator. Configure provider authentication for each workspace separately.
 
-## Give the owner remote access
+## Configure access on a manually networked VM
+
+Use this procedure on a separately managed VM with owner-approved guest networking.
 
 First create the Windows owner login and assign the guest's reserved IPv4 address. Run `configure-access.ps1` with that account, the reserved guest and node addresses, and an owner Ed25519 public-key file. Run the script from the VM console or node guest-management channel because it restarts OpenSSH. If the server capability is absent, Windows needs access to its Features on Demand source.
 
@@ -21,53 +147,10 @@ First create the Windows owner login and assign the guest's reserved IPv4 addres
     -OwnerUser $WindowsLogin -OwnerPublicKeys $OwnerKeyFile
 ```
 
-The guest accepts the owner's public-key SSH login from the node. A manually managed VM needs an owner-authorized route to the guest's SSH port before you can set up a client alias. Have the owner verify the SSH host key using the public key printed by the trusted setup path. For a shell, connect with `ssh <workspace-alias> powershell.exe`. For Remote Desktop, keep the following tunnel running and open `127.0.0.1:13389` in an RDP client. Authenticate with the Windows workspace account.
+The guest accepts the owner's public-key SSH login from the node. A manually managed VM needs an owner-authorized route to the guest's SSH port before you can set up a client alias. Have the owner verify the SSH host key using the public key printed by the trusted setup path. Replace `workspace-alias` with your configured SSH alias. For a shell, run `ssh workspace-alias powershell.exe`. For Remote Desktop, keep the following tunnel running and open `127.0.0.1:13389` in an RDP client. Authenticate with the Windows workspace account.
 
 ```sh
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:13389:127.0.0.1:3389 <workspace-alias>
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:13389:127.0.0.1:3389 workspace-alias
 ```
 
 The guest blocks inbound RDP on its VM network adapters and allows only local SSH forwarding to its loopback RDP listener. This pilot limits SSH to the owner and the node address. Peer SSH and forwarding to the T3 server are future integration work. Keep the node's jump policy on guest SSH and retain Network Level Authentication. Run `check-access.ps1 -GuestAddress <reserved-ip>` after provisioning and require `VEGETABLEOS WINDOWS ACCESS READY`. Verify the desktop sign-in through the owner tunnel and confirm that TCP 3389 is unreachable directly from the workspace network.
-
-Canopy can start and stop an opted-in offline Windows VM. For a new Windows workspace,
-Canopy clones a prepared, private Windows 11 Pro image stored in Incus on the selected node.
-Each VM has its own system disk, data disk and virtual TPM. Use the Incus console to finish
-Windows setup and activate your copy. Configure owner SSH and Remote Desktop separately
-when approved Windows guest networking is available.
-
-## Existing VegetableOS nodes
-
-Install a signed VegetableOS release that contains the updated Secure Boot firmware using [Settings → Updates](../../docs/updates.md). The node update installs the firmware. Windows media and images stay local to the owner.
-
-For a pilot, prepare a private Windows 11 Pro VM on a node from your own installation media. Select a node with enough spare CPU, RAM and disk alongside any existing workspaces. Use Secure Boot and a virtual TPM, finish Windows setup, then run the provisioning scripts above through the VM console or a trusted guest-management connection. This is a manually managed Incus VM. Fleet SSH registration and checkpoint orchestration require additional Windows integration.
-
-To show an existing pilot under its machine in Canopy's **Workspaces** page, opt in from the node:
-
-```sh
-sudo incus config set win11-pilot user.vegetableos.windows-pilot=true
-```
-
-Use the VM's existing name and set `image.os=Windows` when creating it. The card shows the
-power state, Start and Stop actions, and Incus console commands. Snapshot management uses Incus.
-
-To enable **Windows 11 Pro** in Canopy's new-workspace form, prepare and generalize a
-disposable guest using the owner-supplied ISO. Shut it down with Sysprep, detach installation
-media and any separate data disks, and publish it privately on that node:
-
-```sh
-sudo incus publish win11-image-builder --alias windows-11-pro os=Windows release=11-Pro
-```
-
-On each node, prepare the local image volume before using the form. The first
-clone unpacks the whole image and can take longer than the dashboard request
-allows. Initialize a temporary VM to populate the pool's image cache, then
-remove that temporary VM without starting it:
-
-```sh
-sudo incus init windows-11-pro win11-cache-check --vm --no-profiles --storage workspaces -d root,size=72GiB
-sudo incus delete win11-cache-check
-```
-
-Use **Workspaces → New workspace → Operating system → Windows 11 Pro** on that machine.
-The node checks space for the 72 GiB system disk and the selected data disk. Windows volumes
-and images stay on that machine.

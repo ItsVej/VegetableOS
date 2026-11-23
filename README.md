@@ -42,9 +42,9 @@ to a running workspace.
 3. [Boot your hub and sign in to Canopy](docs/personalised-install.md#4-boot-the-hub-and-open-canopy),
    then [create a workspace and connect T3 Code](docs/start-work.md).
 
-Read the [workspace guide](docs/workspaces.md) for storage, networking and
-checkpoints. The [Windows provisioning pilot](templates/windows-11/README.md)
-covers private Windows images, offline workspaces and owner remote access.
+[Add a Windows 11 Pro workspace](docs/personalised-install.md#add-a-windows-11-pro-workspace)
+using your own Windows media and a private Incus image. Read the
+[workspace guide](docs/workspaces.md) for storage, networking and checkpoints.
 
 ## Licence
 

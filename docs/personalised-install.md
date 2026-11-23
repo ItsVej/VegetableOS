@@ -194,3 +194,12 @@ veg iso scrub "$HOME/vegetableos-media/vegetableos-fleet.iso"
 Use the [media recovery guidance](personalised-install-reference.md#one-stick-for-the-fleet-version-2)
 for older or lost media. For an expired setup code or inaccessible dashboard,
 see [owner recovery](owner-authorisation.md) and the [Access runbook](runbooks/access.md).
+
+## Add a Windows 11 Pro workspace
+
+Install VegetableOS on the physical machine first. For Windows workloads,
+use the [Windows workspace guide](../templates/windows-11/README.md#create-a-windows-workspace-in-canopy)
+to install Windows from your own ISO into an Incus builder VM, publish a
+private image on the node, and select **Windows 11 Pro** when creating a
+workspace in Canopy. The Windows pilot uses the Incus console for its
+offline setup.
