@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type * as React from "react";
 import { request } from "@/lib/api";
@@ -11,6 +11,7 @@ import type { Setup } from "./start-work";
 import { Button } from "./ui/button";
 import { useMachineNames } from "./vegetables";
 import { ActionMessages, useWorkspaceAction } from "./workspace-action";
+import { type NetworkPolicy, useWorkspaceNetwork } from "./workspace-network";
 import { StatusPill } from "./workspace-status";
 
 export type Tab = "setup" | "agent-context" | "network" | "settings";
@@ -34,51 +35,41 @@ export function useWorkspaceListing(node: string) {
 export function useWorkspace(node: string, name: string) {
   const listing = useWorkspaceListing(node);
   const workspaces = Array.isArray(listing.data?.workspaces) ? listing.data.workspaces : undefined;
-  return { listing, workspace: workspaces?.find((w) => w.name === name), workspaces };
+  return {
+    listing,
+    workspace: workspaces?.find((w) => w.name === name),
+    windows: listing.data?.windows_pilots?.find((w) => w.name === name),
+    workspaces,
+  };
 }
 export function useIsHub(node: string) {
   const machines = useMachines();
   return machines.data?.some((m) => m.node === node && m.role === "hub") === true;
 }
-type NetworkPolicy = { other_workspaces: boolean; local_network: boolean; internet: boolean };
-export function useNetworkPolicy(node: string, workspace: string) {
-  const path = `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(workspace)}/network`;
-  return useQuery({
-    queryKey: ["workspace-network", node, workspace],
-    queryFn: async () => {
-      const value = (await request("GET", path)) as { policy?: NetworkPolicy };
-      if (
-        !value?.policy ||
-        (["other_workspaces", "local_network", "internet"] as const).some(
-          (box) => typeof value.policy?.[box] !== "boolean",
-        )
-      )
-        throw new Error("Invalid network settings");
-      return { policy: value.policy };
-    },
-    retry: false,
-  });
-}
-
 export function WorkspacePage({
   node,
   workspace: name,
+  kind,
   children,
 }: {
   node: string;
   workspace: string;
+  kind: "windows" | undefined;
   children: ReactNode;
 }) {
   const routeId = useRouterState({ select: (s) => s.matches.at(-1)?.routeId ?? "" });
   const tab: Tab = tabs.find(([id]) => routeId.endsWith(`/${id}`))?.[0] ?? "setup";
-  const { listing, workspace } = useWorkspace(node, name);
+  const { listing, workspace, windows } = useWorkspace(node, name);
+  const selected = kind === "windows" ? windows : workspace;
   const machineName = useMachineNames()(node);
-  const shownName = workspace || listing.isPending ? visibleText(name, true) : "Workspace";
-  const action = useWorkspaceAction(node, name, workspace?.state);
+  const shownName = selected || listing.isPending ? visibleText(name, true) : "Workspace";
+  const action = useWorkspaceAction(node, name, selected?.state, kind);
   const navigate = useNavigate();
-  const found = Boolean(workspace);
-  const stopped = workspace?.state === "Stopped";
-  const running = workspace?.state === "Running";
+  const running = selected?.state === "Running";
+  const connectsToT3 = !kind && running;
+  const sections = kind === "windows" ? tabs.filter(([id]) => id === "setup" || id === "network") : tabs;
+  if (windows && kind === "windows" && !sections.some(([id]) => id === tab))
+    return <Navigate to={tabPath("setup")} params={{ node, workspace: name }} search={{ kind }} replace />;
   return (
     <main className="workspace-page">
       <nav className="crumbs" aria-label="Breadcrumb">
@@ -90,7 +81,7 @@ export function WorkspacePage({
         <div className="workspace-title">
           <h1>{shownName}</h1>
           <StatusPill
-            state={workspace?.state ?? (listing.isPending ? "Checking…" : "Unknown")}
+            state={selected?.state ?? (listing.isPending ? "Checking…" : "Unknown")}
             busy={action.busy}
             busyLabel={action.action === "start" ? "Starting…" : "Stopping…"}
           />
@@ -99,9 +90,9 @@ export function WorkspacePage({
             {machineName}
           </p>
         </div>
-        {found && (
+        {selected && (
           <div className="workspace-actions">
-            {running && tab === "setup" ? null : running ? (
+            {connectsToT3 && tab === "setup" ? null : connectsToT3 ? (
               <Link
                 // On Set up the steps hold this action; elsewhere the header offers a quiet way back to it.
                 className="button-primary button-quiet"
@@ -122,31 +113,33 @@ export function WorkspacePage({
                 {action.label}
               </Button>
             )}
-            <Menu
-              label="More actions"
-              items={[
-                ...(running
-                  ? [
-                      {
-                        label: action.busy ? "Stopping…" : "Stop workspace",
-                        ariaLabel: action.accessibleLabel,
-                        disabled: action.busy,
-                        onSelect: () => void action.run(),
-                      },
-                    ]
-                  : []),
-                {
-                  label: "Delete workspace…",
-                  danger: true,
-                  onSelect: () =>
-                    void navigate({
-                      to: tabPath("settings"),
-                      params: { node, workspace: name },
-                      hash: "danger-zone",
-                    }),
-                },
-              ]}
-            />
+            {!kind && (
+              <Menu
+                label="More actions"
+                items={[
+                  ...(running
+                    ? [
+                        {
+                          label: action.busy ? "Stopping…" : "Stop workspace",
+                          ariaLabel: action.accessibleLabel,
+                          disabled: action.busy,
+                          onSelect: () => void action.run(),
+                        },
+                      ]
+                    : []),
+                  {
+                    label: "Delete workspace…",
+                    danger: true,
+                    onSelect: () =>
+                      void navigate({
+                        to: tabPath("settings"),
+                        params: { node, workspace: name },
+                        hash: "danger-zone",
+                      }),
+                  },
+                ]}
+              />
+            )}
           </div>
         )}
         <div className="workspace-feedback">
@@ -163,17 +156,18 @@ export function WorkspacePage({
       {(listing.error || (listing.data && !Array.isArray(listing.data.workspaces))) && (
         <p role="alert">Workspace listing unavailable. Try again when this machine returns.</p>
       )}
-      {listing.isSuccess && Array.isArray(listing.data?.workspaces) && !found && (
+      {listing.isSuccess && Array.isArray(listing.data?.workspaces) && !selected && (
         <p role="status">Workspace not found on this machine. Return to Workspaces to check its name.</p>
       )}
-      {found && workspace && (
+      {selected && (
         <>
           <nav className="tabs" aria-label="Workspace sections">
-            {tabs.map(([id, label]) => (
+            {sections.map(([id, label]) => (
               <Link
                 key={id}
                 to={tabPath(id)}
                 params={{ node, workspace: name }}
+                search={kind ? { kind } : {}}
                 activeProps={{ "aria-current": "page" }}
               >
                 {label}
@@ -182,7 +176,7 @@ export function WorkspacePage({
           </nav>
           <div className="workspace-body" data-tab={tab}>
             <div className="workspace-main">{children}</div>
-            {tab === "setup" && <Rail node={node} workspace={workspace} stopped={stopped} />}
+            {tab === "setup" && <Rail node={node} workspace={selected} kind={kind} />}
           </div>
         </>
       )}
@@ -190,14 +184,15 @@ export function WorkspacePage({
   );
 }
 
-function Rail({ node, workspace, stopped }: { node: string; workspace: Workspace; stopped: boolean }) {
-  const network = useNetworkPolicy(node, workspace.name);
-  const policy = network.data?.policy;
-  const boxes: [keyof NetworkPolicy, string][] = [
-    ["other_workspaces", "Other workspaces"],
-    ["local_network", "Local network"],
-    ["internet", "Internet"],
-  ];
+function Rail({
+  node,
+  workspace,
+  kind,
+}: {
+  node: string;
+  workspace: Workspace;
+  kind: "windows" | undefined;
+}) {
   return (
     <aside className="workspace-rail" aria-label="Workspace summary">
       <section>
@@ -216,28 +211,43 @@ function Rail({ node, workspace, stopped }: { node: string; workspace: Workspace
             <dd>{workspace.memory ? spaced(workspace.memory) : "Unavailable"}</dd>
           </div>
         </dl>
-        {stopped && <p className="rail-note">Stopped workspaces use no CPU or memory.</p>}
-      </section>
-      <section>
-        <h2 className="rail-title">Network</h2>
-        {network.isError ? (
-          <p className="rail-note">Network settings unavailable.</p>
-        ) : (
-          <ul className="net-badges" aria-label="Network access">
-            {boxes.map(([box, label]) => (
-              <li key={box} data-on={policy ? policy[box] : undefined}>
-                <span className="status-pill-dot" aria-hidden="true" />
-                {label}: {policy ? (policy[box] ? "allowed" : "off") : "…"}
-              </li>
-            ))}
-          </ul>
+        {workspace.state === "Stopped" && (
+          <p className="rail-note">Stopped workspaces use no CPU or memory.</p>
         )}
-        <Link className="rail-link" to={tabPath("network")} params={{ node, workspace: workspace.name }}>
-          Change network access
-          <Icon name="arrow-right" />
-        </Link>
       </section>
+      {!kind && <NetworkSummary node={node} workspace={workspace.name} />}
     </aside>
+  );
+}
+
+function NetworkSummary({ node, workspace }: { node: string; workspace: string }) {
+  const network = useWorkspaceNetwork(node, workspace);
+  const policy = network.data?.policy;
+  const boxes: [keyof NetworkPolicy, string][] = [
+    ["other_workspaces", "Other workspaces"],
+    ["local_network", "Local network"],
+    ["internet", "Internet"],
+  ];
+  return (
+    <section>
+      <h2 className="rail-title">Network</h2>
+      {network.isError ? (
+        <p className="rail-note">Network settings unavailable.</p>
+      ) : (
+        <ul className="net-badges" aria-label="Network access">
+          {boxes.map(([box, label]) => (
+            <li key={box} data-on={policy ? policy[box] : undefined}>
+              <span className="status-pill-dot" aria-hidden="true" />
+              {label}: {policy ? (policy[box] ? "allowed" : "off") : "…"}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Link className="rail-link" to={tabPath("network")} params={{ node, workspace }}>
+        Change network access
+        <Icon name="arrow-right" />
+      </Link>
+    </section>
   );
 }
 

@@ -2949,6 +2949,11 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "internal_ipv4": {
+                      "description": "The IPv4 address reserved for the workspace on the internal network.",
+                      "format": "ipv4",
+                      "type": "string"
+                    },
                     "policy": {
                       "additionalProperties": false,
                       "properties": {

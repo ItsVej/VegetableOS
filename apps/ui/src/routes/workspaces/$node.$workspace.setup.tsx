@@ -3,6 +3,7 @@ import { WorkspaceSetupTab } from "@/components/workspace-setup";
 export const Route = createFileRoute("/workspaces/$node/$workspace/setup")({
   component: () => {
     const { node, workspace } = Route.useParams();
-    return <WorkspaceSetupTab node={node} workspace={workspace} />;
+    const { kind } = Route.useSearch();
+    return <WorkspaceSetupTab node={node} workspace={workspace} kind={kind} />;
   },
 });
