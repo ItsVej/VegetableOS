@@ -31,7 +31,14 @@ const workspace = {
   created_at: "2026-11-03T10:00:00Z",
   mcp_delivery: "ready",
 };
-function stub(options: { state?: string; hub?: boolean; onStart?: () => Promise<Response> } = {}) {
+function stub(
+  options: {
+    state?: string;
+    hub?: boolean;
+    onStart?: () => Promise<Response>;
+    networkedWindows?: boolean;
+  } = {},
+) {
   let state = options.state ?? "Stopped";
   const fetch = vi.fn(async (url: string, _options?: RequestInit) => {
     if (/\/start(?:\?|$)/.test(url)) {
@@ -46,7 +53,7 @@ function stub(options: { state?: string; hub?: boolean; onStart?: () => Promise<
           { node: "node-one", name: "Carrot", state: "Ready", role: options.hub ? "hub" : "" },
         ],
       };
-    if (url.endsWith("/network"))
+    if (/\/network(?:\?|$)/.test(url))
       return {
         ok: true,
         json: async () => ({
@@ -66,7 +73,7 @@ function stub(options: { state?: string; hub?: boolean; onStart?: () => Promise<
               delete_blocked_reason: "Incomplete workspace: clean up on the machine",
             },
           ],
-          windows_pilots: [{ name: "test", state, network_attached: false }],
+          windows_pilots: [{ name: "test", state, network_attached: options.networkedWindows ?? false }],
           templates: {},
         }),
       };
@@ -231,6 +238,29 @@ it("opens and starts the Windows workspace when Ubuntu has the same name", async
   expect(screen.getAllByText("Not assigned")).toHaveLength(2);
   expect(screen.queryByLabelText("Allow internet")).toBeNull();
   expect(fetch.mock.calls.some(([url]) => url.endsWith("/network"))).toBe(false);
+});
+
+it("shows the reserved address and owner access switches for a networked Windows workspace", async () => {
+  const fetch = stub({ networkedWindows: true });
+  mount("/workspaces/node-one/test/network?kind=windows");
+  expect(await screen.findByText("10.231.20.30")).toBeVisible();
+  expect(screen.getByLabelText("Allow internet")).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith(
+    "/owner/nodes/node-one/workspaces/test/network?kind=windows",
+    expect.objectContaining({ method: "GET" }),
+  );
+  vi.stubGlobal("confirm", () => true);
+  fireEvent.click(screen.getByLabelText("Allow internet"));
+  expect(
+    await screen.findByText("Network settings saved. Start the workspace again to continue."),
+  ).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith(
+    "/owner/nodes/node-one/workspaces/test/network?kind=windows",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ other_workspaces: false, local_network: true, internet: true }),
+    }),
+  );
 });
 
 it("reports a missing workspace without inventing a page for it", async () => {

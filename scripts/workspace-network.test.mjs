@@ -19,18 +19,22 @@ test("routing follows grants, supports VLAN/bond uplinks and leaves other guests
       "docker0",
     ])
       mkdirSync(join(root, "net", name), { recursive: true });
-    mkdirSync(join(root, "grants"));
     const helper = readFileSync("image/rootfs/usr/libexec/vegetableos-workspace-routing", "utf8");
     const fake = join(root, "sysctl");
+    const settings = join(root, "settings");
+    const node = join(root, "veg-node");
     const log = join(root, "writes");
     writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\n`, { mode: 0o700 });
+    writeFileSync(node, `#!/bin/sh\ntest "$1" = workspace-forwarding && cat '${settings}'\n`, {
+      mode: 0o700,
+    });
     const script = join(root, "run");
     writeFileSync(
       script,
       helper
         .replaceAll("/sys/class/net", join(root, "net"))
         .replaceAll("/usr/sbin/sysctl", fake)
-        .replaceAll("/etc/vegetableos/egress/workspaces/network", join(root, "grants")),
+        .replaceAll("/usr/bin/veg-node", node),
     );
     for (const [peers, lan, internet] of [
       [false, false, false],
@@ -39,10 +43,7 @@ test("routing follows grants, supports VLAN/bond uplinks and leaves other guests
       [false, false, true],
       [false, false, false],
     ]) {
-      writeFileSync(
-        join(root, "grants/demo.json"),
-        JSON.stringify({ policy: { other_workspaces: peers, local_network: lan, internet } }),
-      );
+      writeFileSync(settings, `${Number(peers || lan || internet)} ${Number(lan || internet)}\n`);
       writeFileSync(log, "");
       execFileSync("/usr/bin/bash", [script]);
       assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), [

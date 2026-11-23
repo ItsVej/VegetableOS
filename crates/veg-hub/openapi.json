@@ -2941,6 +2941,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Selects a Windows workspace. Omit for Ubuntu.",
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "enum": ["windows"],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3048,6 +3057,15 @@
             "name": "name",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Selects a Windows workspace. Omit for Ubuntu.",
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "enum": ["windows"],
               "type": "string"
             }
           }

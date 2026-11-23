@@ -836,9 +836,7 @@ pub fn check() -> Result<(), String> {
 fn check_workspace_forwarding() -> Result<(), String> {
     let value = std::fs::read_to_string("/proc/sys/net/ipv4/conf/vegbr-ws/forwarding")
         .map_err(|_| BRIDGE_NOT_READY.to_owned())?;
-    let enabled = crate::workspace_network::policies()?
-        .iter()
-        .any(|(_, grant)| grant.policy != crate::workspace_network::Policy::default());
+    let (enabled, _) = crate::workspace_network::forwarding()?;
     if value.trim() != if enabled { "1" } else { "0" } {
         return Err(BRIDGE_NOT_READY.into());
     }

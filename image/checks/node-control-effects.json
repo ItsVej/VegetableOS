@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "a1fb3fc22c9a99824bfeadc53e97cc81d1b5a21cfffb3abb41673b0392e342c1",
+  "grammar_sha256": "18d9c1ae017d13c1672c6a3fbe827ed709ed790591d63ceaaff5f2f12350a928",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -631,7 +631,7 @@
     },
     "workspace-network-set": {
       "writes": [
-        "/run/vegetableos/operation.lock",
+        "/run/vegetableos/workspace.lock",
         "/etc/vegetableos/egress/workspaces/network",
         "/var/lib/vegetableos/ledger.sqlite"
       ],
@@ -795,13 +795,24 @@
       "sysctl_writes": []
     },
     "windows-start": {
-      "writes": ["/run/vegetableos/workspace.lock", "/run/vegetableos/pool.lock"],
-      "services": [],
+      "writes": [
+        "/run/vegetableos/workspace.lock",
+        "/run/vegetableos/pool.lock",
+        "/var/lib/vegetableos/windows-addresses",
+        "/etc/vegetableos/egress/workspaces/network"
+      ],
+      "services": ["restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "windows-stop": {
       "writes": ["/run/vegetableos/workspace.lock"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "windows-network-show": {
+      "writes": [],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []

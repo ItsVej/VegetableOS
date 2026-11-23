@@ -50,9 +50,14 @@ pub(crate) fn stop_bounded(
     workspace: &str,
     run: &mut impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
 ) -> Result<(), String> {
-    let instance = format!("ws-{workspace}");
-    if run("/usr/bin/incus", &["stop", &instance, "--timeout=10"], None).is_err() {
-        run("/usr/bin/incus", &["stop", &instance, "--force"], None)?;
+    stop_bounded_instance(&format!("ws-{workspace}"), run)
+}
+pub(crate) fn stop_bounded_instance(
+    instance: &str,
+    run: &mut impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+) -> Result<(), String> {
+    if run("/usr/bin/incus", &["stop", instance, "--timeout=10"], None).is_err() {
+        run("/usr/bin/incus", &["stop", instance, "--force"], None)?;
     }
     Ok(())
 }
@@ -157,11 +162,14 @@ fn tap_name(project: &str) -> String {
         &veg_common::identity::digest_hex(project.as_bytes())[..12]
     )
 }
+pub(crate) fn network_device(identity: &str, address: &str) -> Value {
+    json!({"type":"nic", "network":"vegbr-ws", "name":"eth0", "host_name":tap_name(identity), "security.mac_filtering":"true", "security.ipv4_filtering":"true", "security.ipv6_filtering":"true", "security.port_isolation":"true", "ipv4.address":address, "ipv6.address":"none"})
+}
 fn devices(project: &str, address: &str) -> Value {
     json!({
         "root": {"type":"disk", "path":"/", "pool":"workspaces", "size":"15GiB"},
         "workspace": {"type":"disk", "pool":"workspaces", "source":format!("ws-{project}"), "io.bus":"virtio-blk"},
-        "eth0": {"type":"nic", "network":"vegbr-ws", "name":"eth0", "host_name":tap_name(project), "security.mac_filtering":"true", "security.ipv4_filtering":"true", "security.ipv6_filtering":"true", "security.port_isolation":"true", "ipv4.address":address, "ipv6.address":"none"}
+        "eth0": network_device(project, address)
     })
 }
 fn config(project: &str) -> Value {
@@ -410,9 +418,21 @@ pub(crate) fn state(project: &str, action: &str) -> Result<(), String> {
     Ok(())
 }
 pub(crate) fn network_address(project: &str) -> Result<String, String> {
-    network_address_in(project, Path::new("/var/lib/vegetableos-egress"))
+    network_address_with(
+        project,
+        Path::new("/var/lib/vegetableos-egress"),
+        &windows_allocations()?,
+    )
 }
+#[cfg(test)]
 fn network_address_in(project: &str, directory: &Path) -> Result<String, String> {
+    network_address_with(project, directory, &[])
+}
+fn network_address_with(
+    project: &str,
+    directory: &Path,
+    windows: &[(String, String)],
+) -> Result<String, String> {
     for probe in 0..254 * 254 {
         let address = veg_common::egress::address_candidate(project, probe);
         let path = directory.join(format!("{address}.json"));
@@ -420,14 +440,88 @@ fn network_address_in(project: &str, directory: &Path) -> Result<String, String>
             Ok(text) => {
                 let identity: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
                 if identity["workspace"] == project {
+                    if windows.iter().any(|(_, reserved)| reserved == &address) {
+                        return Err("workspace IPv4 reservation conflicts with Windows".into());
+                    }
                     return Ok(address);
                 }
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(address),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if !windows.iter().any(|(_, reserved)| reserved == &address) {
+                    return Ok(address);
+                }
+            }
             Err(e) => return Err(e.to_string()),
         }
     }
     Err("workspace IPv4 pool exhausted".into())
+}
+
+#[test]
+fn ubuntu_probes_past_an_address_reserved_for_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = veg_common::egress::address_candidate("demo", 0);
+    let next = veg_common::egress::address_candidate("demo", 1);
+    let windows = [("demo".to_owned(), first)];
+    assert_eq!(
+        network_address_with("demo", dir.path(), &windows).unwrap(),
+        next
+    );
+}
+
+fn windows_allocation_directory() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Some(root) = crate::panic::test_root() {
+        return root.join("windows-addresses");
+    }
+    "/var/lib/vegetableos/windows-addresses".into()
+}
+pub(crate) fn windows_allocations() -> Result<Vec<(String, String)>, String> {
+    allocations_in(&windows_allocation_directory())
+}
+
+/// Called under the workspace operation lock. Keep Windows addresses reserved
+/// even while stopped, independently of similarly named Ubuntu workspaces.
+pub(crate) fn reserve_windows_address(name: &str) -> Result<String, String> {
+    validate_name(name)?;
+    let windows = windows_allocations()?;
+    let ubuntu = allocations()?;
+    if let Some((_, address)) = windows.iter().find(|(workspace, _)| workspace == name) {
+        if ubuntu.iter().any(|(_, reserved)| reserved == address) {
+            return Err("Windows IPv4 reservation conflicts with Ubuntu".into());
+        }
+        return Ok(address.to_owned());
+    }
+    let identity = format!("windows:{name}");
+    let address = (0..254 * 254)
+        .map(|probe| veg_common::egress::address_candidate(&identity, probe))
+        .find(|candidate| {
+            ubuntu
+                .iter()
+                .chain(&windows)
+                .all(|(_, reserved)| reserved != candidate)
+        })
+        .ok_or("workspace IPv4 pool exhausted")?;
+    let dir = windows_allocation_directory();
+    crate::init::safe_path(&dir)?;
+    fs::DirBuilder::new()
+        .mode(0o755)
+        .create(&dir)
+        .or_else(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    crate::init::write_changed(
+        &dir.join(format!("{address}.json")),
+        &json!({"workspace":name}).to_string(),
+        0o644,
+        false,
+    )?;
+    Ok(address)
 }
 
 /// Read actual reservations, including collision probes. Never recompute an SSH target.
@@ -487,7 +581,10 @@ pub(crate) fn reserved_template(project: &str) -> Result<Option<String>, String>
     let dir = Path::new("/var/lib/vegetableos-egress");
     #[cfg(test)]
     let dir = &crate::panic::test_root().map_or(dir.to_path_buf(), |r| r.join("egress"));
-    let path = dir.join(format!("{}.json", network_address_in(project, dir)?));
+    let path = dir.join(format!(
+        "{}.json",
+        network_address_with(project, dir, &windows_allocations()?)?
+    ));
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),

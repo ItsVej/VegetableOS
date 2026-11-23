@@ -1,9 +1,31 @@
-//! Owner-controlled Windows VMs with private, node-local images and no guest network.
+//! Owner-controlled Windows VMs with private, node-local images.
 use crate::{incus::api, workspace};
 use serde_json::{Value, json};
 
 pub(crate) const TEMPLATE: &str = "windows-11-pro";
 pub(crate) const ROOT_GIB: u64 = 72;
+const DRIVER_VOLUME: &str = "win11-netkvm";
+const DRIVER_DEVICE: &str = "netkvm";
+
+fn driver_media() -> Result<bool, String> {
+    let Some(volume) = api(
+        "GET",
+        &format!("/storage-pools/workspaces/volumes/custom/{DRIVER_VOLUME}"),
+        None,
+        true,
+    )?
+    else {
+        return Ok(false);
+    };
+    if volume["content_type"] != "iso" {
+        return Err("Windows network driver volume must be an ISO".into());
+    }
+    Ok(true)
+}
+
+fn driver_disk() -> Value {
+    json!({"type":"disk","pool":"workspaces","source":DRIVER_VOLUME,"io.bus":"usb","readonly":"true"})
+}
 
 pub(crate) fn is_pilot(instance: &Value) -> bool {
     instance["type"] == "virtual-machine"
@@ -19,7 +41,46 @@ fn devices(name: &str, root: &str) -> Value {
     })
 }
 
-fn validate(instance: &Value, name: &str) -> Result<(), String> {
+fn network_devices(name: &str, root: &str, address: &str) -> Value {
+    let mut expected = devices(name, root);
+    expected["eth0"] = workspace::network_device(&format!("windows:{name}"), address);
+    expected
+}
+
+fn valid_devices(
+    actual: &Value,
+    name: &str,
+    root: &str,
+    address: Option<&str>,
+) -> Result<bool, String> {
+    if actual == &devices(name, root) {
+        return Ok(true);
+    }
+    let Some(address) = address else {
+        return Ok(false);
+    };
+    let mut expected = network_devices(name, root, address);
+    if actual[DRIVER_DEVICE] == driver_disk() {
+        expected[DRIVER_DEVICE] = driver_disk();
+    }
+    Ok(actual == &expected && (actual[DRIVER_DEVICE].is_null() || driver_media()?))
+}
+
+pub(crate) fn reserved_address(name: &str) -> Result<Option<String>, String> {
+    let address = workspace::windows_allocations()?
+        .into_iter()
+        .find_map(|(workspace, ip)| (workspace == name).then_some(ip));
+    if let Some(ip) = &address
+        && workspace::allocations()?
+            .iter()
+            .any(|(_, ubuntu)| ubuntu == ip)
+    {
+        return Err("Windows IPv4 reservation conflicts with Ubuntu".into());
+    }
+    Ok(address)
+}
+
+pub(crate) fn validate(instance: &Value, name: &str, address: Option<&str>) -> Result<(), String> {
     workspace::validate_name(name)?;
     let config = &instance["expanded_config"];
     let root = instance["expanded_devices"]["root"]["size"]
@@ -42,7 +103,7 @@ fn validate(instance: &Value, name: &str) -> Result<(), String> {
             .and_then(|v| workspace::size_gib(v).ok())
             .is_some_and(|v| (4..=256).contains(&v))
         || workspace::size_gib(root)? < 64
-        || instance["expanded_devices"] != devices(name, root)
+        || !valid_devices(&instance["expanded_devices"], name, root, address)?
         || config.as_object().is_none_or(|c| {
             c.keys().any(|key| {
                 !key.starts_with("image.")
@@ -149,7 +210,7 @@ pub(crate) fn create_locked(request: &crate::start_work::Request) -> Result<Valu
     api("POST", "/instances", Some(&spec), false)?;
     let result = api("GET", &instance_path, None, false)?
         .ok_or("Windows workspace missing after creation")?;
-    if validate(&result, &name).is_err() {
+    if validate(&result, &name, None).is_err() {
         // This POST created the marked, stopped VM while we hold the lifecycle lock.
         // Keep the empty marked data volume so an owner can retry.
         if is_pilot(&result) && result["status_code"] == 102 {
@@ -172,7 +233,8 @@ pub(crate) fn lifecycle(start: bool, name: &str) -> Result<Value, String> {
             return Ok("not_found");
         }
         if start {
-            if validate(&instance, name).is_err() {
+            let address = reserved_address(name)?;
+            if validate(&instance, name, address.as_deref()).is_err() {
                 return Ok("isolation_changed");
             }
             crate::panic::allow_operations()?;
@@ -185,13 +247,31 @@ pub(crate) fn lifecycle(start: bool, name: &str) -> Result<Value, String> {
             (true, Some(102)) | (false, Some(103)) => (),
             _ => return Ok("busy"),
         }
+        if start {
+            let address = workspace::reserve_windows_address(name)?;
+            crate::workspace_network::ensure_windows_grant(name)?;
+            crate::net::ensure()?;
+            let root = instance["expanded_devices"]["root"]["size"]
+                .as_str()
+                .ok_or("Windows system disk size is missing")?;
+            let mut expected = network_devices(name, root, &address);
+            if driver_media()? {
+                expected[DRIVER_DEVICE] = driver_disk();
+            }
+            if instance["expanded_devices"] != expected {
+                api("PATCH", &path, Some(&json!({"devices":expected})), false)?;
+            }
+        }
         set_state(name, start)?;
         Ok("ok")
     })();
     let status = match result {
         Ok(status) => status,
         Err(error) if error == workspace::BUSY => "busy",
-        Err(_) => "refused",
+        Err(error) => {
+            eprintln!("Windows workspace {name} power action refused: {error}");
+            "refused"
+        }
     };
     Ok(json!({"status":status,"workspace":name}))
 }
@@ -243,14 +323,20 @@ fn windows_start_refuses_host_mounts_and_network_devices() {
         "expanded_config":{"image.os":"Windows","security.secureboot":"true","security.guestapi":"false","limits.cpu":"2","limits.memory":"6GiB"},
         "expanded_devices":devices(name,"72GiB")
     });
-    validate(&instance, name).unwrap();
+    validate(&instance, name, None).unwrap();
     for device in [
         json!({"type":"disk","source":"/","path":"C:\\"}),
         json!({"type":"nic","nictype":"bridged","parent":"vegbr-ws"}),
     ] {
         instance["expanded_devices"]["extra"] = device;
-        assert!(validate(&instance, name).is_err());
+        assert!(validate(&instance, name, None).is_err());
     }
+    instance["expanded_devices"] = network_devices(name, "72GiB", "10.231.91.5");
+    assert!(validate(&instance, name, None).is_err());
+    assert!(validate(&instance, name, Some("10.231.91.6")).is_err());
+    validate(&instance, name, Some("10.231.91.5")).unwrap();
+    instance["expanded_devices"]["eth0"]["security.ipv4_filtering"] = json!("false");
+    assert!(validate(&instance, name, Some("10.231.91.5")).is_err());
 }
 
 #[test]

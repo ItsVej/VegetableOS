@@ -102,6 +102,14 @@ fn main() -> std::process::ExitCode {
         veg_node::recipe::stage(&args[1..])
     } else if args == ["runner-network"] {
         net::ensure_runner()
+    } else if args == ["workspace-forwarding"] {
+        if init::effective_uid().is_ok_and(|uid| uid.trim() == "0") {
+            workspace_network::forwarding().map(|(workspace, uplink)| {
+                println!("{} {}", u8::from(workspace), u8::from(uplink));
+            })
+        } else {
+            Err("workspace forwarding requires effective uid 0".into())
+        }
     } else if args == ["incus-boot"] {
         net::incus_boot()
     } else if args == ["incus-fence"] {

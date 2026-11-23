@@ -15,6 +15,8 @@ pub(crate) struct Request {
     pub workspace: String,
     pub policy: Policy,
     pub control_addresses: Vec<std::net::Ipv4Addr>,
+    #[serde(default)]
+    pub windows: bool,
 }
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -148,8 +150,17 @@ pub(crate) fn read(name: &str) -> Result<Policy, String> {
     Ok(read_grant(name)?.policy)
 }
 fn read_grant(name: &str) -> Result<Grant, String> {
+    read_grant_for(name, false)
+}
+fn policy_path(name: &str, windows: bool) -> PathBuf {
+    if windows {
+        return path(name).with_file_name(format!("windows.{name}.json"));
+    }
+    path(name)
+}
+fn read_grant_for(name: &str, windows: bool) -> Result<Grant, String> {
     crate::workspace::validate_name(name)?;
-    let file = path(name);
+    let file = policy_path(name, windows);
     safe(&file)?;
     match fs::read(file) {
         Ok(bytes) => {
@@ -162,9 +173,33 @@ fn read_grant(name: &str) -> Result<Grant, String> {
             }
             Ok(grant)
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && windows => Ok(Grant::default()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(open(protected()?)),
         Err(e) => Err(e.to_string()),
     }
+}
+fn save_grant(file: &std::path::Path, grant: &Grant) -> Result<(), String> {
+    safe(file)?;
+    // The unprivileged proxy reads these non-secret, root-owned settings.
+    let parent = file.parent().ok_or("network directory missing")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    crate::init::write_changed(
+        file,
+        &serde_json::to_string(grant).map_err(|e| e.to_string())?,
+        0o644,
+        false,
+    )?;
+    Ok(())
+}
+pub(crate) fn ensure_windows_grant(name: &str) -> Result<(), String> {
+    crate::workspace::validate_name(name)?;
+    let file = policy_path(name, true);
+    safe(&file)?;
+    if !file.try_exists().map_err(|e| e.to_string())? {
+        save_grant(&file, &open(protected()?))?;
+    }
+    Ok(())
 }
 /// Decision 79: a workspace without saved settings is open. LAN waits for the
 /// hub's protected control list, so host/control addresses always stay fenced.
@@ -186,10 +221,32 @@ fn safe(file: &std::path::Path) -> Result<(), String> {
     crate::init::safe_path(file)
 }
 pub(crate) fn policies() -> Result<Vec<(String, Grant)>, String> {
-    crate::workspace::allocations()?
+    let ubuntu = crate::workspace::allocations()?;
+    let windows = crate::workspace::windows_allocations()?;
+    if windows
+        .iter()
+        .any(|(_, address)| ubuntu.iter().any(|(_, other)| other == address))
+    {
+        return Err("Windows IPv4 reservation conflicts with Ubuntu".into());
+    }
+    ubuntu
         .into_iter()
         .map(|(name, ip)| Ok((ip, read_grant(&name)?)))
+        .chain(
+            windows
+                .into_iter()
+                .map(|(name, ip)| Ok((ip, read_grant_for(&name, true)?))),
+        )
         .collect()
+}
+pub(crate) fn forwarding() -> Result<(bool, bool), String> {
+    let mut workspace = false;
+    let mut uplink = false;
+    for (_, grant) in policies()? {
+        uplink |= grant.policy.local_network || grant.policy.internet;
+        workspace |= grant.policy.other_workspaces || uplink;
+    }
+    Ok((workspace, uplink))
 }
 pub(crate) fn forget(name: &str) -> Result<(), String> {
     crate::workspace::validate_name(name)?;
@@ -203,68 +260,76 @@ pub(crate) fn forget(name: &str) -> Result<(), String> {
 }
 pub(crate) fn show(name: &str) -> Result<Value, String> {
     let grant = read_grant(name)?;
-    let policy = grant.policy;
     let address = crate::workspace::allocations()?
         .into_iter()
         .find(|(n, _)| n == name)
         .ok_or("workspace reservation missing")?
         .1;
-    Ok(
-        json!({"workspace":name,"internal_ipv4":address,"policy":policy,"rules":crate::net::network_policy(&address, policy, &grant.control_addresses)}),
-    )
+    Ok(network_status(name, &address, &grant))
+}
+fn network_status(name: &str, address: &str, grant: &Grant) -> Value {
+    json!({"workspace":name,"internal_ipv4":address,"policy":grant.policy,"rules":crate::net::network_policy(address, grant.policy, &grant.control_addresses)})
+}
+fn checked_windows_network(name: &str) -> Result<(Value, String), String> {
+    crate::workspace::validate_name(name)?;
+    let instance = crate::incus::api("GET", &format!("/instances/{name}"), None, true)?
+        .ok_or("Windows workspace missing")?;
+    let address = crate::windows_workspace::reserved_address(name)?
+        .ok_or("Windows workspace reservation missing")?;
+    crate::windows_workspace::validate(&instance, name, Some(&address))?;
+    if instance["expanded_devices"]["eth0"]["ipv4.address"] != address {
+        return Err("Windows network adapter is not attached".into());
+    }
+    Ok((instance, address))
+}
+pub(crate) fn show_windows(name: &str) -> Result<Value, String> {
+    let (_, address) = checked_windows_network(name)?;
+    Ok(network_status(name, &address, &read_grant_for(name, true)?))
 }
 pub(crate) fn apply(body: &str) -> Result<Value, String> {
     let request: Request = serde_json::from_str(body).map_err(|e| e.to_string())?;
     crate::workspace::validate_name(&request.workspace)?;
     crate::panic::allow_operations()?;
-    let instance =
-        crate::workspace::get_instance(&request.workspace)?.ok_or("workspace missing")?;
-    crate::workspace::validate_instance(&instance, &request.workspace)?;
     if !valid_controls(&request.control_addresses) {
         return Err("hub control addresses required".into());
     }
-    let previous = read_grant(&request.workspace)?;
-    let address = crate::workspace::allocations()?
-        .into_iter()
-        .find(|(n, _)| n == &request.workspace)
-        .ok_or("workspace reservation missing")?
-        .1;
+    let (instance, address) = if request.windows {
+        checked_windows_network(&request.workspace)?
+    } else {
+        let instance =
+            crate::workspace::get_instance(&request.workspace)?.ok_or("workspace missing")?;
+        crate::workspace::validate_instance(&instance, &request.workspace)?;
+        let address = crate::workspace::allocations()?
+            .into_iter()
+            .find(|(n, _)| n == &request.workspace)
+            .ok_or("workspace reservation missing")?
+            .1;
+        (instance, address)
+    };
+    let previous = read_grant_for(&request.workspace, request.windows)?;
     crate::net::check_network_candidate(&address, request.policy, &request.control_addresses)?;
     // Stop before persistence: an interrupted update cannot leave a running guest
     // with a policy broader than the durable setting. Start reapplies the fence.
     if instance["status_code"] != 102 {
-        crate::workspace::stop_bounded(&request.workspace, &mut crate::workspace::command)?;
+        if request.windows {
+            crate::workspace::stop_bounded_instance(
+                &request.workspace,
+                &mut crate::workspace::command,
+            )?;
+        } else {
+            crate::workspace::stop_bounded(&request.workspace, &mut crate::workspace::command)?;
+        }
     }
-    audit(&request.workspace, previous.policy, request.policy)?;
-    // The unprivileged proxy reads these non-secret, root-owned settings.
-    let file = path(&request.workspace);
-    safe(&file)?;
-    fs::create_dir_all(file.parent().ok_or("network directory missing")?)
-        .map_err(|e| e.to_string())?;
-    fs::set_permissions(
-        file.parent().ok_or("network directory missing")?,
-        fs::Permissions::from_mode(0o755),
-    )
-    .map_err(|e| e.to_string())?;
-    crate::init::write_changed(
+    audit(&request, previous.policy)?;
+    let file = policy_path(&request.workspace, request.windows);
+    save_grant(
         &file,
-        &serde_json::to_string(&Grant {
+        &Grant {
             policy: request.policy,
             control_addresses: request.control_addresses,
-        })
-        .map_err(|e| e.to_string())?,
-        0o644,
-        false,
+        },
     )?;
-    install_or_restore(crate::net::ensure, || {
-        crate::init::write_changed(
-            &file,
-            &serde_json::to_string(&previous).map_err(|e| e.to_string())?,
-            0o644,
-            false,
-        )
-        .map(|_| ())
-    })?;
+    install_or_restore(crate::net::ensure, || save_grant(&file, &previous))?;
     Ok(json!({"workspace":request.workspace,"policy":request.policy,"restart_required":true}))
 }
 fn install_or_restore(
@@ -280,7 +345,7 @@ fn install_or_restore(
     }
     Ok(())
 }
-fn audit(name: &str, previous: Policy, next: Policy) -> Result<(), String> {
+fn audit(request: &Request, previous: Policy) -> Result<(), String> {
     use veg_common::ledger::Ledger;
 
     let node =
@@ -288,9 +353,10 @@ fn audit(name: &str, previous: Policy, next: Policy) -> Result<(), String> {
     audit_to(
         &mut Ledger::open(std::path::Path::new(veg_common::ledger::DEFAULT_PATH))?,
         &node,
-        name,
+        &request.workspace,
         previous,
-        next,
+        request.policy,
+        request.windows,
     )
 }
 fn audit_to(
@@ -299,6 +365,7 @@ fn audit_to(
     name: &str,
     previous: Policy,
     next: Policy,
+    windows: bool,
 ) -> Result<(), String> {
     use veg_common::ledger::{DecisionOutcome, Payload, RuleCode, Trust};
     let bits = |p: Policy| {
@@ -309,7 +376,8 @@ fn audit_to(
             u8::from(p.internet)
         )
     };
-    let detail = format!("network-{}-to-{}", bits(previous), bits(next));
+    let kind = if windows { "windows-" } else { "" };
+    let detail = format!("{kind}network-{}-to-{}", bits(previous), bits(next));
     ledger.append(
         node,
         "owner-session",
@@ -384,8 +452,8 @@ fn network_audit_retains_both_settings() {
         local_network: false,
         internet: true,
     };
-    audit_to(&mut ledger, "node", "demo", Policy::default(), on).unwrap();
-    audit_to(&mut ledger, "node", "demo", on, Policy::default()).unwrap();
+    audit_to(&mut ledger, "node", "demo", Policy::default(), on, false).unwrap();
+    audit_to(&mut ledger, "node", "demo", on, Policy::default(), true).unwrap();
     let rows = ledger
         .records_for_day(
             std::time::SystemTime::now()
@@ -398,7 +466,7 @@ fn network_audit_retains_both_settings() {
     assert_eq!(rows.len(), 2);
     for (row, expected) in rows
         .into_iter()
-        .zip(["network-000-to-001", "network-001-to-000"])
+        .zip(["network-000-to-001", "windows-network-001-to-000"])
     {
         let Payload::Decision {
             detail: Some(detail),
@@ -445,6 +513,28 @@ fn show_does_not_wait_for_a_workspace_operation() {
     let result = crate::panic::dispatch(&["workspace-network-show".into(), "demo".into()]);
     assert_eq!(result.unwrap_err(), "workspace reservation missing");
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+}
+
+#[test]
+fn windows_does_not_inherit_network_settings_from_same_named_ubuntu_workspace() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    fs::create_dir(root.path().join("network")).unwrap();
+    fs::write(
+        path("demo"),
+        serde_json::to_string(&Grant::default()).unwrap(),
+    )
+    .unwrap();
+    assert!(!read_grant_for("demo", true).unwrap().policy.internet);
+    let file = policy_path("demo", true);
+    assert_eq!(file, root.path().join("network/windows.demo.json"));
+    fs::write(&file, serde_json::to_string(&open(Vec::new())).unwrap()).unwrap();
+    ensure_windows_grant("demo").unwrap();
+    let ubuntu = read_grant("demo").unwrap();
+    let windows = read_grant_for("demo", true).unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    assert!(!ubuntu.policy.internet);
+    assert!(windows.policy.internet);
 }
 
 #[test]

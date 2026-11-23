@@ -2139,7 +2139,10 @@ export interface paths {
     /** GET /owner/nodes/{node}/workspaces/{name}/network */
     get: {
       parameters: {
-        query?: never;
+        query?: {
+          /** @description Selects a Windows workspace. Omit for Ubuntu. */
+          kind?: "windows";
+        };
         header?: never;
         path: {
           node: string;
@@ -2214,7 +2217,10 @@ export interface paths {
     /** POST /owner/nodes/{node}/workspaces/{name}/network */
     post: {
       parameters: {
-        query?: never;
+        query?: {
+          /** @description Selects a Windows workspace. Omit for Ubuntu. */
+          kind?: "windows";
+        };
         header?: never;
         path: {
           node: string;

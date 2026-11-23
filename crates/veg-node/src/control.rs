@@ -274,7 +274,11 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
         [verb, name, snapshot] if verb == "prepare-restore" => {
             crate::workspace::validate_name(name).is_ok() && snapshot.len() <= 64
         }
-        [verb, name] if verb == "workspace-network-show" || verb == "workspace-skills-list" => {
+        [verb, name]
+            if verb == "workspace-network-show"
+                || verb == "windows-network-show"
+                || verb == "workspace-skills-list" =>
+        {
             crate::workspace::validate_name(name).is_ok()
         }
         [verb, body] if verb == "workspace-peers-sync" => {
@@ -427,6 +431,7 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         "workspace-stop" => crate::workspace::owner_lifecycle("stop", &args[1]),
         "windows-start" => crate::windows_workspace::lifecycle(true, &args[1]),
         "windows-stop" => crate::windows_workspace::lifecycle(false, &args[1]),
+        "windows-network-show" => crate::workspace_network::show_windows(&args[1]),
         "bootstrap" => bootstrap_relay(&args[1]),
         "workspace-snapshots" => crate::snapshot::owner_list(&args[1]),
         "prepare-restore" => crate::snapshot::owner_prepare_restore(&args[1], &args[2]),

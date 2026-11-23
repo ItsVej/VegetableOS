@@ -18,13 +18,21 @@ export function WorkspaceNetworkTab({
       <div className="panel-head">
         <h2 id="network-title">Network</h2>
       </div>
-      {kind === "windows" ? (
+      {kind === "windows" && !windows?.network_attached ? (
         <>
           <NetworkAddresses internal={windowsAddress} publicAddress={windowsAddress} />
-          {offline && <p>No network adapter attached.</p>}
+          {offline && (
+            <>
+              <p>No network adapter attached.</p>
+              <p>
+                Canopy assigns a private address when this workspace starts. If it is already running, stop it
+                and start it again.
+              </p>
+            </>
+          )}
         </>
       ) : (
-        <WorkspaceNetwork node={node} workspace={workspace} />
+        <WorkspaceNetwork node={node} workspace={workspace} {...(kind ? { kind } : {})} />
       )}
     </section>
   );

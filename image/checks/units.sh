@@ -150,6 +150,9 @@ for action in create start stop delete verify snapshot snapshots; do
     echo "workspace $action must require root"; fail=1;
   }
 done
+[ "$(unprivileged_node workspace-forwarding)" = 'veg-node: workspace forwarding requires effective uid 0' ] || {
+  echo "workspace forwarding must require root"; fail=1;
+}
 [ "$fail" != 0 ] || echo 'WORKSPACE-UNPRIVILEGED-DISPATCH-PASS: all node-local operations require root'
 
 [ "$(unprivileged_node workspace snapshot-tick)" = 'veg-node: workspace requires effective uid 0 on the node' ] &&
