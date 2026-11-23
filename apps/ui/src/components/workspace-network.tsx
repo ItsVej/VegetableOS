@@ -98,7 +98,7 @@ export function WorkspaceNetwork({ node, workspace }: { node: string; workspace:
       />
       {status.data?.policy.internet && <p>Internet traffic uses the host machine’s network connection.</p>}
       <fieldset className="workspace-network" disabled={busy || !status.data}>
-        <legend>Network</legend>
+        <legend>Network access rules</legend>
         <p>
           Each change applies as soon as you confirm it and stops this workspace. VegetableOS control services
           stay blocked.

@@ -1,4 +1,5 @@
 import { DesktopConnectionGuide } from "./desktop-connection-guide";
+import { useMachineNames } from "./vegetables";
 import { useWorkspace } from "./workspace-page";
 
 export function mcpDeliveryText(delivery: string | undefined) {
@@ -102,4 +103,3 @@ function UbuntuSetup({ node, name }: { node: string; name: string }) {
     </>
   );
 }
-import { useMachineNames } from "./vegetables";
