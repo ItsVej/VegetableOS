@@ -13,29 +13,32 @@ and any resulting images in your own infrastructure.
 Use an x86-64 node running a VegetableOS build with the Windows guest
 firmware and Windows workspace pilot. For an already installed node that
 needs the firmware, see [Settings → Updates](../../docs/updates.md). The
-node needs a working Incus `workspaces` pool with room for the image cache,
-a 72 GiB system disk per workspace, and the data disk you choose. A Windows
-workspace needs at least 2 vCPUs and 4 GiB of memory.
+node needs space in its Incus `workspaces` pool for the image cache and each
+workspace's 72 GiB system disk and data disk. Leave space on the node's
+system filesystem for Incus to store and publish the image. A Windows
+workspace needs at least 2 vCPUs, 4 GiB of memory and a 1 GiB data disk.
 
 ### 1. Prepare a private Windows image
 
 On the selected node, make a disposable builder VM. In the example commands,
 replace `/path/to/windows-11-x64.iso` with the path to your installer. Use fresh
-builder and media names. Stop if any command fails.
+builder and media names. Keep its system disk at 72 GiB to match the size
+Canopy uses for clones.
 
 ```sh
 sudo incus init win11-image-builder --empty --vm --no-profiles --storage workspaces \
   -c image.os=Windows -c security.secureboot=true -c security.guestapi=false \
-  -c limits.cpu=2 -c limits.memory=4GiB -d root,size=72GiB
-sudo incus config device set win11-image-builder root io.bus=nvme
-sudo incus config device add win11-image-builder vtpm tpm
-sudo incus storage volume import workspaces /path/to/windows-11-x64.iso win11-setup --type=iso
+  -c limits.cpu=2 -c limits.memory=4GiB -d root,size=72GiB &&
+sudo incus config device set win11-image-builder root io.bus=nvme &&
+sudo incus config device add win11-image-builder vtpm tpm &&
+sudo incus storage volume import workspaces /path/to/windows-11-x64.iso win11-setup --type=iso &&
 sudo incus config device add win11-image-builder setup disk \
-  pool=workspaces source=win11-setup boot.priority=10
+  pool=workspaces source=win11-setup io.bus=usb boot.priority=10 &&
 sudo incus start win11-image-builder
 ```
 
-Open the builder's graphical console using a trusted Incus client connected
+The installer uses the USB bus so Windows Setup can read it with its USB
+storage driver. Open the builder's graphical console using a trusted Incus client connected
 to the node and a SPICE viewer. With a local graphical session, run
 `sudo incus console win11-image-builder --type=vga`. Install **Windows 11 Pro**
 on the VM system disk. Prepare the image in Audit Mode and configure Windows
@@ -45,23 +48,35 @@ out of the image. [Incus ISO boot guide](https://linuxcontainers.org/incus/docs/
 [Microsoft Audit Mode](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/boot-windows-to-audit-mode-or-oobe?view=windows-11) ·
 [Microsoft first-run setup settings](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/automate-oobe?view=windows-11)
 
-When the image is ready to capture, run this from elevated PowerShell in
-the builder. This generalises the Windows installation and shuts it down.
+Save your offline first-run answer file as `C:\Windows\System32\Sysprep\unattend.xml`
+in the builder. In elevated PowerShell, check `manage-bde -status C:` before
+capture. The reference system disk needs to be fully decrypted so a clone
+can boot using its own TPM. Run Sysprep to generalise and shut down the VM.
 [Microsoft Sysprep options](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/sysprep-command-line-options?view=windows-11)
 
 ```powershell
-& "$env:WINDIR\System32\Sysprep\Sysprep.exe" /generalize /oobe /shutdown
+$answerFile = "$env:WINDIR\System32\Sysprep\unattend.xml"
+& "$env:WINDIR\System32\Sysprep\Sysprep.exe" /generalize /oobe /shutdown "/unattend:$answerFile"
 ```
 
 Once it stops, remove the installer and any separate data or driver disks
 you attached. Publish the stopped VM to the local Incus image store. Verify
 that the image is private and has the `windows-11-pro` alias, `os=Windows`,
-and `release=11-Pro`. Canopy looks for these exact values.
+and `release=11-Pro`. Canopy looks for these exact values. The commands assume
+the alias is free. If it already exists, inspect the image before making changes.
 
 ```sh
-sudo incus config device remove win11-image-builder setup
-sudo incus publish win11-image-builder --alias windows-11-pro os=Windows release=11-Pro
+sudo incus config device remove win11-image-builder setup &&
+sudo incus publish win11-image-builder --alias windows-11-pro os=Windows release=11-Pro &&
 sudo incus image info windows-11-pro
+```
+
+Once you've verified the published image, remove the disposable VM and ISO
+volume created above to free capacity. Substitute the names you chose.
+
+```sh
+sudo incus delete win11-image-builder &&
+sudo incus storage volume delete workspaces win11-setup
 ```
 
 ### 2. Prepare the node's image cache
@@ -72,7 +87,7 @@ The second command removes that temporary VM only if its creation succeeded.
 
 ```sh
 sudo incus init windows-11-pro win11-cache-check --vm --no-profiles \
-  --storage workspaces -d root,size=72GiB &&
+  --storage workspaces -c limits.cpu=2 -c limits.memory=4GiB -d root,size=72GiB &&
 sudo incus delete win11-cache-check
 ```
 
@@ -110,7 +125,6 @@ the VM's device configuration as it was.
 
 Run guest provisioning scripts from elevated PowerShell. The Canopy-managed
 Windows pilot uses the Incus console for access.
-
 
 Keep the scripts and manifest in an administrator-owned directory. Stage only the ZIP files in the optional assets directory.
 
