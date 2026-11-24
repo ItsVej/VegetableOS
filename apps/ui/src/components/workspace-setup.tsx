@@ -74,7 +74,45 @@ function WindowsSetup({ node, name }: { node: string; name: string }) {
             </p>
           </>
         )}
+        {windows.context_supported && <WindowsWorkspaceAccess node={node} name={name} />}
       </section>
+    </>
+  );
+}
+
+function WindowsWorkspaceAccess({ node, name }: { node: string; name: string }) {
+  const alias = `veg-windows-${node}-${name}`;
+  return (
+    <>
+      <details className="disclosure">
+        <summary>Enable instructions and skills on an existing workspace</summary>
+        <p>After starting the workspace, sign in to Windows and open PowerShell in the VEGINSTR drive.</p>
+        <pre>
+          <code>{String.raw`powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\enable-context.ps1`}</code>
+        </pre>
+      </details>
+      <details className="disclosure">
+        <summary>Connect over SSH</summary>
+        <p>
+          New workspaces set up OpenSSH with the machine owner’s SSH keys at first sign-in. For an existing
+          workspace or to refresh the keys, open administrator PowerShell in the VEGINSTR drive.
+        </p>
+        <pre>
+          <code>{String.raw`powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\enable-ssh.ps1`}</code>
+        </pre>
+        <p>
+          In Windows, read <code>C:\ProgramData\ssh\ssh_host_ed25519_key.pub</code>. Copy the public key into
+          your computer’s <code>~/.ssh/known_hosts</code>, with <code>{alias}</code> as the hostname.
+        </p>
+        <p>
+          Replace <code>NODE_SSH_ALIAS</code> with your SSH connection to this node. The node account needs
+          passwordless sudo for the proxy command. Use your Windows username if it differs from{" "}
+          <code>veg</code>.
+        </p>
+        <pre>
+          <code>{`ssh -t -o 'ProxyCommand=ssh -T NODE_SSH_ALIAS sudo -n /usr/bin/veg-node windows-ssh ${name}' -o StrictHostKeyChecking=yes -o HostKeyAlias=${alias} veg@${alias} powershell.exe`}</code>
+        </pre>
+      </details>
     </>
   );
 }

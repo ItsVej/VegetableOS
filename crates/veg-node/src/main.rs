@@ -35,6 +35,7 @@ mod telemetry;
 mod template;
 mod updates;
 mod vsock;
+mod windows_context;
 mod windows_delete;
 mod windows_setup;
 mod windows_workspace;
@@ -57,6 +58,10 @@ fn main() -> std::process::ExitCode {
         workspace_access::print_audit()
     } else if args == ["peer-ssh-relay"] {
         peer_ssh::serve()
+    } else if let [command, name] = args.as_slice()
+        && command == "windows-ssh"
+    {
+        windows_context::ssh_proxy(name)
     } else if args == ["t3-login-server"] {
         t3_login::serve()
     } else if args == ["model-hub-addresses"] {

@@ -71,6 +71,9 @@ fn valid_devices(
     if windows_setup::enabled(instance) && !actual[windows_setup::DEVICE].is_null() {
         expected[windows_setup::DEVICE] = windows_setup::device(instance)?;
     }
+    if !actual[crate::windows_context::DEVICE].is_null() {
+        expected[crate::windows_context::DEVICE] = crate::windows_context::device(instance)?;
+    }
     Ok(actual == &expected && (actual[DRIVER_DEVICE].is_null() || driver_media()?))
 }
 
@@ -280,13 +283,16 @@ pub(crate) fn lifecycle(start: bool, name: &str) -> Result<Value, String> {
         if start {
             let address = workspace::reserve_windows_address(name)?;
             crate::workspace_network::ensure_windows_grant(name)?;
-            crate::net::ensure()?;
             let root = instance["expanded_devices"]["root"]["size"]
                 .as_str()
                 .ok_or("Windows system disk size is missing")?;
             let mut expected = network_devices(name, root, &address);
             if driver_media()? {
                 expected[DRIVER_DEVICE] = driver_disk();
+            }
+            if !instance["expanded_devices"][crate::windows_context::DEVICE].is_null() {
+                expected[crate::windows_context::DEVICE] =
+                    crate::windows_context::device(&instance)?;
             }
             if windows_setup::enabled(&instance)
                 && !windows_setup::discard_finished_media(name, &instance)?
@@ -298,6 +304,10 @@ pub(crate) fn lifecycle(start: bool, name: &str) -> Result<Value, String> {
             if instance["expanded_devices"] != expected {
                 api("PATCH", &path, Some(&json!({"devices":expected})), false)?;
             }
+            if let Err(error) = crate::windows_context::deliver(name, &instance) {
+                eprintln!("Windows instructions delivery for {name}: {error}");
+            }
+            crate::net::ensure()?;
         }
         set_state(name, start)?;
         if pending_setup {

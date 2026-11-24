@@ -38,6 +38,7 @@ function stub(
     onStart?: () => Promise<Response>;
     networkedWindows?: boolean;
     unattendedWindows?: boolean;
+    windowsContext?: boolean;
   } = {},
 ) {
   let state = options.state ?? "Stopped";
@@ -82,6 +83,7 @@ function stub(
               state,
               network_attached: options.networkedWindows ?? false,
               unattended: options.unattendedWindows,
+              context_supported: options.windowsContext,
               delete_supported: true,
             },
           ],
@@ -228,6 +230,19 @@ it("keeps the Instructions and Network tabs deep-linkable", async () => {
     "/settings/agent-defaults",
   );
   expect(screen.queryByRole("heading", { name: "MCP servers" })).toBeNull();
+});
+
+it("opens Windows instructions and skills on nodes that support delivery", async () => {
+  const fetch = stub({ windowsContext: true });
+  mount("/workspaces/node-one/test/setup?kind=windows");
+  expect(await screen.findByText("Connect over SSH")).toBeVisible();
+  expect(screen.getByText(/windows-ssh test.*HostKeyAlias=veg-windows-node-one-test/)).toBeInTheDocument();
+  const link = screen.getByRole("link", { name: "Instructions" });
+  expect(link).toHaveAttribute("href", "/workspaces/node-one/test/agent-context?kind=windows");
+  fireEvent.click(link);
+  expect(await screen.findByRole("heading", { name: "Skills" })).toBeVisible();
+  expect(screen.getByText(/Managed skills update while you are signed into Windows/)).toBeVisible();
+  expect(fetch.mock.calls.some(([url]) => url.endsWith("/skills"))).toBe(false);
 });
 
 it("opens and starts the Windows workspace when Ubuntu has the same name", async () => {

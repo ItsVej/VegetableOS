@@ -54,6 +54,11 @@ machine starts nothing. A rollback to an image that predates this service leaves
 its workspaces stopped. Existing task pauses still require passkey approval in
 the machine's Recovery panel.
 
+If rolling back to a version that predates Windows instruction delivery, stop
+the Windows workspace and detach its context disc on the node with
+`sudo incus config device remove VM context` before starting it again. Keep the
+context volume so the node can reuse it after upgrading.
+
 The hub stages all selected nodes, applies one at a time and waits for health;
 it updates itself last. Rollback, failure or timeout stops further nodes.
 Node update state is durable. The hub saves its rollout record (IDs, digests,

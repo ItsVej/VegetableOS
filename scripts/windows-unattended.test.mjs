@@ -24,3 +24,10 @@ test("Windows setup applies networking before first sign-in and clears autologon
   assert.match(launcher, /up --connect --no-lan --yes --headless/);
   assert.doesNotMatch(answer, /AcceptEula|SkipMachineOOBE|SkipUserOOBE|ProductKey/);
 });
+
+test("Windows context sync starts without an interactive terminal window", () => {
+  const enable = readFileSync("templates/windows-11/enable-context.ps1", "utf8");
+  assert.match(enable, /conhost\.exe/);
+  assert.match(enable, /--headless.*-NonInteractive/);
+  assert.match(enable, /New-ScheduledTaskAction -Execute \$consoleHost/);
+});

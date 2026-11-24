@@ -485,7 +485,8 @@
     },
     "instructions-sync": {
       "writes": [
-        "/run/vegetableos/operation.lock",
+        "/run/vegetableos/workspace.lock",
+        "/run/vegetableos/.tmp<random>",
         "/var/lib/vegetableos/instructions.json",
         "/var/lib/vegetableos/.tmp<random>",
         "/var/lib/vegetableos/instructions.audit.jsonl"
@@ -801,6 +802,7 @@
         "/run/vegetableos/workspace.lock",
         "/run/vegetableos/pool.lock",
         "/run/vegetableos/windows-setup-<random>",
+        "/run/vegetableos/.tmp<random>",
         "/var/lib/vegetableos/windows-credentials",
         "/var/lib/vegetableos/windows-addresses",
         "/etc/vegetableos/egress/workspaces/network"

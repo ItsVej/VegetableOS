@@ -49,6 +49,30 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn windows_context(name: &str) -> Result<Value, String> {
+    crate::workspace::validate_name(name)?;
+    let config = load()?.unwrap_or_default();
+    let node =
+        crate::approve::node_identity(std::path::Path::new("/var/lib/vegetableos/tls/local.json"))?;
+    let target = veg_common::instructions::windows_target(&node, name);
+    let config = config.for_workspace(&target);
+    let mut agents = config.agents;
+    if let Some(local) = config
+        .workspace_agents
+        .get(&target)
+        .filter(|text| !text.is_empty())
+    {
+        agents.push_str("\n\n## Owner workspace instructions\n\n");
+        agents.push_str(local);
+    }
+    Ok(json!({
+        "agents": agents,
+        "skills": config.skills.into_iter().filter(|s| s.enabled).map(|s| {
+            json!({"name": s.name, "files": s.files})
+        }).collect::<Vec<_>>()
+    }))
+}
+
 fn deliver(project: &str, configured: Option<&Config>) -> Result<String, String> {
     let config = configured.cloned().unwrap_or_default();
     config.validate()?;
@@ -169,6 +193,19 @@ pub(crate) fn sync(body: &str) -> Result<Value, String> {
                 Ok(warning) => warnings |= !warning.is_empty(),
                 Err(_) => errors.push(format!("{project}: guest instructions delivery failed")),
             }
+        }
+    }
+    for (name, address) in crate::workspace::windows_allocations()? {
+        let Some(instance) = crate::incus::api("GET", &format!("/instances/{name}"), None, true)?
+        else {
+            continue;
+        };
+        if crate::windows_workspace::is_pilot(&instance)
+            && instance["status_code"] == 103
+            && (crate::windows_workspace::validate(&instance, &name, Some(&address)).is_err()
+                || crate::windows_context::deliver(&name, &instance).is_err())
+        {
+            errors.push(format!("{name}: Windows instructions delivery failed"));
         }
     }
     if errors.is_empty() {

@@ -159,6 +159,7 @@ pub(crate) fn apply(
         api("DELETE", &disk_path(name), None, false)?;
     }
     windows_setup::forget(name, &detached.vm)?;
+    crate::windows_context::forget(name, &detached.vm)?;
     crate::workspace_network::forget_for(name, true)?;
     reconcile_network()?;
     api("DELETE", &path, None, false)?;

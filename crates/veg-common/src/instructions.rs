@@ -80,6 +80,14 @@ pub fn workspace_target(target: &str) -> bool {
             && !workspace.contains('.')
     })
 }
+/// Keep Windows targets readable by older nodes without matching an enrolled Linux identity.
+#[must_use]
+pub fn windows_target(node: &str, workspace: &str) -> String {
+    format!(
+        "winn-{}/{workspace}",
+        node.strip_prefix("node-").unwrap_or(node)
+    )
+}
 impl Config {
     #[must_use]
     pub fn for_workspace(&self, target: &str) -> Self {
@@ -185,6 +193,22 @@ impl Config {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[test]
+    fn windows_instructions_are_distinct_from_same_named_ubuntu_workspace() {
+        let node = format!("node-{}", "a".repeat(58));
+        let target = windows_target(&node, "win-demo");
+        let config = Config {
+            workspace_agents: BTreeMap::from([
+                (format!("{node}/win-demo"), "Ubuntu".into()),
+                (target.clone(), "Windows".into()),
+            ]),
+            ..Config::default()
+        };
+        config.validate().unwrap();
+        let windows = config.for_workspace(&target);
+        assert_eq!(windows.workspace_agents.len(), 1);
+        assert_eq!(windows.workspace_agents[&target], "Windows");
+    }
     #[test]
     fn mcp_is_scoped_bounded_and_reserved() {
         let mut config = Config::default();
