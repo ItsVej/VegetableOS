@@ -272,9 +272,9 @@ impl Shells {
                     Some("busy") => {
                         Some("Another workspace operation is running. Try again shortly.")
                     }
-                    Some("windows_ssh_setup") => Some(
-                        "Windows SSH has not reported a host key. Give first sign-in time to finish, or use Windows SSH recovery below.",
-                    ),
+                    Some("windows_ssh_setup") => {
+                        Some("Verify the Windows host key once in Windows SSH recovery below.")
+                    }
                     Some("windows_ssh") => {
                         Some("Windows SSH unavailable. Check setup and the host key.")
                     }
@@ -313,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn opens_windows_terminal_using_the_nodes_host_key_discovery() {
+    fn opens_windows_terminal_using_a_saved_host_key() {
         let mut shells = Shells::default();
         let open = shells
             .browser(

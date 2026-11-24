@@ -252,11 +252,8 @@ impl Active {
             .ok_or("unavailable")?
             .to_owned();
         let (command, hosts) = if let Some(address) = address {
-            let key = match &request.host_key {
-                Some(key) => key.clone(),
-                None => crate::windows_context::shell_host_key(&request.name, &vm)
-                    .map_err(|_| "windows_ssh_setup")?,
-            };
+            let key = crate::windows_context::shell_host_key(&vm, request.host_key.as_deref())
+                .map_err(|_| "windows_ssh_setup")?;
             let (command, hosts) = windows(&vm, &address, &key).map_err(|_| "windows_ssh")?;
             (command, Some(hosts))
         } else {

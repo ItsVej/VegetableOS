@@ -67,27 +67,26 @@ if (Test-Path -LiteralPath $browser -PathType Leaf) {
 } elseif (-not (Get-Content -LiteralPath $keys -Raw)) {
     throw 'Configure an Ed25519 owner public key on this node to use Windows SSH.'
 }
-$stamp = Join-Path $PSScriptRoot 'configured'
-if (-not $ScheduledOwner -or -not (Test-Path -LiteralPath $stamp -PathType Leaf)) {
+if (-not $ScheduledOwner) {
     & (Join-Path $PSScriptRoot 'configure-access.ps1') @access
-    if ($ScheduledOwner) { Set-Content -LiteralPath $stamp -Value 'configured' -Encoding ASCII }
+    return
 }
+$stamp = Join-Path $PSScriptRoot 'configured'
+if (Test-Path -LiteralPath $stamp -PathType Leaf) { return }
 
-if ($config.id -cmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$') {
-    $public = Get-Content -LiteralPath (Join-Path $env:ProgramData 'ssh\ssh_host_ed25519_key.pub') -TotalCount 1
-    $match = [regex]::Match([string]$public, '^(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})(?: [ -~]*)?$')
-    if (-not $match.Success) {
-        throw 'Invalid Windows SSH host public key'
+Start-Transcript -LiteralPath (Join-Path $PSScriptRoot 'setup.log') -Force | Out-Null
+try {
+    for ($attempt = 1; $attempt -le 4; $attempt++) {
+        try {
+            & (Join-Path $PSScriptRoot 'configure-access.ps1') @access
+            Set-Content -LiteralPath $stamp -Value 'configured' -Encoding ASCII
+            return
+        } catch {
+            if ($attempt -eq 4) { throw }
+            Write-Warning $_
+            Start-Sleep -Seconds 20
+        }
     }
-    $key = $match.Groups[1].Value
-    # Send only the public key over this VM's console, outside the guest network.
-    $port = [System.IO.Ports.SerialPort]::new('COM1', 115200)
-    $port.WriteTimeout = 2000
-    try {
-        $port.Open()
-        $port.WriteLine('')
-        $port.WriteLine("VEGETABLEOS_SSH_HOST_KEY:$($config.id):$key")
-    } finally {
-        $port.Dispose()
-    }
+} finally {
+    Stop-Transcript | Out-Null
 }

@@ -146,8 +146,8 @@ New managed workspaces schedule Windows OpenSSH setup at first sign-in and
 retry after temporary failures. OpenSSH installation needs access to Windows
 Features on Demand if the capability is absent. Installing OpenSSH Server in
 the private reference image before generalising makes first sign-in independent
-of that download. Windows generates and reports the workspace's public host
-key for Canopy through its Incus console.
+of that download. Verify and paste the workspace's public host key once in
+Canopy. The node remembers the key for subsequent connections.
 
 For existing workspaces, restart to attach the latest VEGINSTR drive and run
 `enable-ssh.ps1 -Background` once in administrator PowerShell from that drive.

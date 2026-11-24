@@ -78,8 +78,7 @@ pub(crate) fn deliver(name: &str, instance: &Value) -> Result<(), String> {
     let owner_keys = crate::t3_access::windows_owner_keys().unwrap_or_default();
     let address = crate::windows_workspace::reserved_address(name)?
         .ok_or("Windows workspace address unavailable")?;
-    let id = windows_setup::identity(instance)?;
-    let ssh = json!({"id":id,"address":address,"gateway":veg_common::egress::HOST}).to_string();
+    let ssh = json!({"address":address,"gateway":veg_common::egress::HOST}).to_string();
     let browser_key = ensure_shell_key(instance).unwrap_or_else(|error| {
         eprintln!("warning: Windows terminal key unavailable for {name}: {error}");
         String::new()
@@ -269,42 +268,24 @@ fn shell_directory(root: &Path, id: &str) -> PathBuf {
     root.join(format!("{id}.ssh"))
 }
 
-/// Pin the public key from the validated VM's local Incus console.
-/// The caller holds the workspace lock.
-pub(crate) fn shell_host_key(name: &str, instance: &Value) -> Result<String, String> {
+/// Load or save a host key verified by the signed-in owner in Canopy.
+/// The caller holds the workspace lock and has validated the VM.
+pub(crate) fn shell_host_key(instance: &Value, verified: Option<&str>) -> Result<String, String> {
     let id = windows_setup::identity(instance)?;
     let root = Path::new(CREDENTIALS);
     crate::init::safe_path(&host_key_path(root, id))?;
-    pinned_host_key(root, id, || {
-        let log = workspace::command_status(
-            "/usr/bin/incus",
-            &[
-                "console",
-                name,
-                "--force-local",
-                "--project",
-                "default",
-                "--show-log",
-            ],
-            None,
-        )?;
-        reported_host_key(&log, id).ok_or_else(|| "Windows SSH host key unavailable".into())
-    })
+    pinned_host_key(root, id, verified)
 }
 
 fn host_key_path(root: &Path, id: &str) -> PathBuf {
     root.join(format!("{id}.host.pub"))
 }
 
-fn pinned_host_key(
-    root: &Path,
-    id: &str,
-    discover: impl FnOnce() -> Result<String, String>,
-) -> Result<String, String> {
+fn pinned_host_key(root: &Path, id: &str, verified: Option<&str>) -> Result<String, String> {
     use std::io::Write;
     verified_root(root)?;
     let path = host_key_path(root, id);
-    match fs::symlink_metadata(&path) {
+    let current = match fs::symlink_metadata(&path) {
         Ok(file)
             if file.is_file()
                 && file.uid() == rustix::process::geteuid().as_raw()
@@ -312,38 +293,27 @@ fn pinned_host_key(
                 && file.mode() & 0o777 == 0o600
                 && file.len() <= 512 =>
         {
-            return public_line(&fs::read_to_string(&path).map_err(|err| err.to_string())?);
+            fs::read_to_string(&path).map_err(|err| err.to_string())?
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
         _ => return Err("unsafe Windows SSH host key path".into()),
+    };
+    let key = veg_common::validation::public_key(verified.unwrap_or(&current))?;
+    if !key.starts_with("ssh-ed25519 ") {
+        return Err("expected an Ed25519 host key".into());
     }
-    let key = discover()?;
+    if key == current {
+        return Ok(key);
+    }
     let mut file = tempfile::NamedTempFile::new_in(root).map_err(|err| err.to_string())?;
     file.write_all(key.as_bytes())
         .and_then(|()| file.as_file().sync_all())
         .map_err(|err| err.to_string())?;
-    file.persist_noclobber(path)
-        .map_err(|err| err.to_string())?;
+    file.persist(path).map_err(|err| err.to_string())?;
     fs::File::open(root)
         .and_then(|dir| dir.sync_all())
         .map_err(|err| err.to_string())?;
     Ok(key)
-}
-
-fn reported_host_key(log: &str, id: &str) -> Option<String> {
-    let prefix = format!("VEGETABLEOS_SSH_HOST_KEY:{id}:");
-    let mut keys = log.lines().filter_map(|line| {
-        let text = line.strip_prefix(&prefix)?;
-        if text.len() > 512 {
-            return None;
-        }
-        veg_common::validation::public_key(text)
-            .ok()
-            .filter(|key| key.starts_with("ssh-ed25519 "))
-    });
-    let key = keys.next()?;
-    // A key change requires explicit verification in the graphical console.
-    keys.all(|other| other == key).then_some(key)
 }
 
 /// Returns the verified private key the node uses for the owner's browser shell
@@ -526,21 +496,6 @@ mod shell_key_tests {
 
     const ID: &str = "ae994ccb-9a08-474f-a4fd-61549391c1b5";
 
-    #[test]
-    fn console_host_key_requires_the_workspace_id_and_rejects_conflicting_keys() {
-        let report = |id: &str, suffix: &str| {
-            format!("VEGETABLEOS_SSH_HOST_KEY:{id}:{ED25519_PREFIX}{suffix}\r\n")
-        };
-        let first = report(ID, &"B".repeat(43));
-        let second = report(ID, &"C".repeat(43));
-        let invalid = report(ID, "bad");
-        let other = report("00000000-0000-0000-0000-000000000000", &"C".repeat(43));
-        assert!(reported_host_key(&other, ID).is_none());
-        assert!(reported_host_key(&invalid, ID).is_none());
-        assert!(reported_host_key(&format!("{other}{invalid}{first}{first}"), ID).is_some());
-        assert!(reported_host_key(&format!("{first}{second}"), ID).is_none());
-    }
-
     fn root() -> tempfile::TempDir {
         let root = tempfile::tempdir().unwrap();
         fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
@@ -548,25 +503,25 @@ mod shell_key_tests {
     }
 
     #[test]
-    fn windows_ssh_host_pin_survives_a_console_reset_and_rejects_symlinks() {
+    fn windows_ssh_remembers_the_owners_verified_key_and_accepts_explicit_replacement() {
         let root = root();
         let key = format!("{ED25519_PREFIX}{}\n", "B".repeat(43));
-        assert!(pinned_host_key(root.path(), ID, || Err("not yet".into())).is_err());
+        let replacement = format!("{ED25519_PREFIX}{}\n", "C".repeat(43));
+        assert!(pinned_host_key(root.path(), ID, None).is_err());
+        assert_eq!(pinned_host_key(root.path(), ID, Some(&key)).unwrap(), key);
+        assert_eq!(pinned_host_key(root.path(), ID, None).unwrap(), key);
+        assert!(pinned_host_key(root.path(), ID, Some("wrong")).is_err());
+        assert_eq!(pinned_host_key(root.path(), ID, None).unwrap(), key);
         assert_eq!(
-            pinned_host_key(root.path(), ID, || Ok(key.clone())).unwrap(),
-            key
+            pinned_host_key(root.path(), ID, Some(&replacement)).unwrap(),
+            replacement
         );
-        assert_eq!(
-            pinned_host_key(root.path(), ID, || panic!(
-                "pinned key must not be rediscovered"
-            ))
-            .unwrap(),
-            key
-        );
+        assert_eq!(pinned_host_key(root.path(), ID, None).unwrap(), replacement);
+
         let path = host_key_path(root.path(), ID);
         fs::remove_file(&path).unwrap();
         symlink("missing.pub", &path).unwrap();
-        assert!(pinned_host_key(root.path(), ID, || Ok(key)).is_err());
+        assert!(pinned_host_key(root.path(), ID, Some(&key)).is_err());
     }
 
     #[test]

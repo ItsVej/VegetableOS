@@ -620,16 +620,16 @@ In Canopy, open a running workspace, choose **Terminal** and select **Connect**.
 Ubuntu opens Bash as `ubuntu` in `/workspace`. Windows opens PowerShell as `veg`
 through the workspace's OpenSSH service.
 
-New managed Windows workspaces set up SSH at first sign-in. Canopy verifies
-the public host key reported through that VM's local Incus console. Each
-Windows VM has a separate browser SSH key whose private half stays on its node.
+New managed Windows workspaces set up SSH at first sign-in. Open **Terminal →
+Windows SSH recovery** to verify the Windows host key in the graphical
+console and paste it once. The node remembers the verified key for this VM.
+If Windows generates a new key, repeat that step to replace the saved key.
+Each VM has a separate browser SSH key whose private half stays on its node.
 
 For a Windows workspace that completed setup on an older release, restart
-the workspace to attach updated VEGINSTR media. Follow **Terminal →
-Windows SSH recovery** once. Run the SSH setup script from the drive in
-administrator PowerShell and then select **Connect terminal**. If the guest's
-host key changes, the recovery panel also accepts a key you verify in the
-graphical console.
+the workspace to attach updated VEGINSTR media. Run the recovery script from
+that drive in administrator PowerShell once, then connect from the Terminal
+tab.
 
 Each terminal is bound to the owner session, machine and workspace. Canopy
 allows one open terminal per machine. A terminal expires after one hour or

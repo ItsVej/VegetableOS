@@ -153,7 +153,9 @@ function WindowsSshSetup({
 }) {
   return (
     <div>
-      <p>Canopy verifies the Windows host key automatically. Use these steps to recover SSH access.</p>
+      <p>
+        Windows sets up SSH at first sign-in. Verify its host key once to connect without pasting it again.
+      </p>
       <ol>
         {contextSupported && (
           <li>
@@ -180,7 +182,8 @@ function WindowsSshSetup({
           </pre>
         </li>
         <li>
-          To verify the key manually, paste the single <code>ssh-ed25519</code> line below.
+          Paste the single <code>ssh-ed25519</code> line below and connect. Canopy remembers the key for this
+          workspace.
         </li>
       </ol>
       <label htmlFor="windows-host-key">Windows host public key (Ed25519)</label>
