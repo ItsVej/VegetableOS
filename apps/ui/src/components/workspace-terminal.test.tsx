@@ -291,12 +291,12 @@ describe("Windows", () => {
     expect(setup).toHaveAttribute("href", "/workspaces/node-one/test/setup?kind=windows#windows-desktop");
     const field = screen.getByLabelText("Windows host public key (Ed25519)");
     fireEvent.click(screen.getByRole("button", { name: "Connect terminal" }));
-    expect(await screen.findByText(/not an Ed25519 host key/)).toBeVisible();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Paste the Ed25519 host public key/);
     expect(field).toHaveAttribute("aria-invalid", "true");
     fireEvent.change(field, { target: { value: "ssh-rsa AAAAB3NzaC1yc2E" } });
-    expect(screen.queryByText(/not an Ed25519 host key/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Connect terminal" }));
-    expect(await screen.findByText(/not an Ed25519 host key/)).toBeVisible();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Paste the Ed25519 host public key/);
     expect(shellCalls).toHaveLength(0);
     expect(xterm.FakeTerminal.instances).toHaveLength(0);
   });
