@@ -539,6 +539,40 @@ it("offers to start a stopped workspace before connecting T3 Code", async () => 
   expect(screen.getByRole("button", { name: "Start workspace demo" })).toBeEnabled();
   vi.unstubAllGlobals();
 });
+
+it("links and starts Windows from the T3 setup step on a Windows-only machine", async () => {
+  const fetcher = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () =>
+      url === "/owner/nodes"
+        ? [{ node: "one", name: "Carrot", state: "Ready" }]
+        : url.endsWith("/start-work")
+          ? { ...setup, windows_pilots: [{ name: "win-demo", state: "Stopped" }] }
+          : {},
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <StartWork />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Open in T3 Code" }));
+    expect(await screen.findByRole("link", { name: "Set up T3 Code on win-demo" })).toHaveAttribute(
+      "href",
+      "/workspaces/one/win-demo/setup?kind=windows#connect",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Start workspace win-demo" }));
+    await waitFor(() =>
+      expect(fetcher).toHaveBeenCalledWith(
+        "/owner/nodes/one/workspaces/win-demo/start?kind=windows",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 it("lists every workspace in the T3 step, not only the first", async () => {
   vi.stubGlobal(
     "fetch",
@@ -713,7 +747,12 @@ it("creates and starts Windows through its node's private template", async () =>
     return new Response(
       JSON.stringify({
         ...setup,
-        windows_template: { id: "windows-11-pro", system_disk_gib: 72 },
+        windows_template: {
+          id: "windows-11-pro",
+          system_disk_gib: 72,
+          unattended: true,
+          license_review: true,
+        },
         windows_pilots: [{ name: "win-demo", state: started ? "Running" : "Stopped" }],
       }),
     );
@@ -729,6 +768,9 @@ it("creates and starts Windows through its node's private template", async () =>
     expect(screen.queryByText("Allow T3 Connect (recommended)")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "demo" } });
     fireEvent.submit(screen.getByLabelText("Workspace name").closest("form")!);
+    expect(fetcher.mock.calls.some(([, opts]) => opts?.method === "POST")).toBe(false);
+    fireEvent.click(screen.getByRole("checkbox", { name: /I accept the Windows/ }));
+    fireEvent.submit(screen.getByLabelText("Workspace name").closest("form")!);
     const start = await screen.findByRole("button", { name: "Start workspace win-demo" });
     expect(screen.getByRole("link", { name: "Open win-demo" })).toHaveAttribute(
       "href",
@@ -741,6 +783,7 @@ it("creates and starts Windows through its node's private template", async () =>
       name: "demo",
       size_gib: 28,
       t3_connect: false,
+      windows_license_reviewed: true,
       whole_machine: false,
     });
     fireEvent.click(start);

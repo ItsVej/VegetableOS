@@ -349,6 +349,7 @@ pub fn workspace_prepare_message(message: &str) -> &str {
         | "Insufficient workspace storage for the Windows system and data disks"
         | "Windows requires custom resources: at least 2 vCPU, 4 GiB RAM, and a data disk"
         | "Windows image produced an invalid VM configuration"
+        | "Review and accept the Windows license terms before creating this workspace."
         | "Windows requires custom resources without T3 Connect" => message,
         _ => "This machine could not prepare the workspace. Check the machine and try again.",
     }

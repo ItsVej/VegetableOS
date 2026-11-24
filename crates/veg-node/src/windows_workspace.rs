@@ -127,6 +127,7 @@ pub(crate) fn validate(instance: &Value, name: &str, address: Option<&str>) -> R
                             | "user.vegetableos.windows-pilot"
                             | windows_setup::CONFIG
                             | windows_setup::COMPLETE
+                            | windows_setup::LICENSE_REVIEWED
                     )
             })
         })
@@ -190,6 +191,11 @@ pub(crate) fn create_locked(request: &crate::start_work::Request) -> Result<Valu
         return Err("This machine cannot provide the requested CPU or memory.".into());
     }
     let image = image()?.ok_or("Private Windows image is unavailable on this machine")?;
+    if image.unattended && !request.windows_license_reviewed {
+        return Err(
+            "Review and accept the Windows license terms before creating this workspace.".into(),
+        );
+    }
     let instance_path = format!("/instances/{name}");
     let data = format!("{name}-data");
     let data_path = format!("/storage-pools/workspaces/volumes/custom/{data}");
@@ -228,6 +234,7 @@ pub(crate) fn create_locked(request: &crate::start_work::Request) -> Result<Valu
     });
     if image.unattended {
         spec["config"][windows_setup::CONFIG] = json!(windows_setup::VERSION);
+        spec["config"][windows_setup::LICENSE_REVIEWED] = json!("true");
     }
     api("POST", "/instances", Some(&spec), false)?;
     let result = api("GET", &instance_path, None, false)?

@@ -298,6 +298,9 @@ it("fetches the Windows initial password only when the owner reveals it", async 
   const fetch = stub({ state: "Running", unattendedWindows: true });
   mount("/workspaces/node-one/test/setup?kind=windows");
   const reveal = await screen.findByRole("button", { name: "Show initial password" });
+  expect(screen.getByRole("heading", { name: "Open this workspace in T3 Code" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Sign in to T3" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Windows installation guide" })).toBeVisible();
   expect(fetch.mock.calls.some(([url]) => url.endsWith("/windows-initial-password"))).toBe(false);
   fireEvent.click(reveal);
   expect(await screen.findByText("test-only-password")).toBeVisible();
