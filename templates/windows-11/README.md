@@ -145,9 +145,9 @@ Some skills require tools or scripts specific to Linux.
 New workspaces set up Windows OpenSSH at first sign-in when the node has owner
 public keys. The OpenSSH optional feature may need internet access to install.
 For existing workspaces or after rotating keys, open administrator PowerShell
-in VEGINSTR and run `enable-ssh.ps1`. It configures Windows OpenSSH with the node
-owner's public keys and prints the workspace host key. The Windows recipe
-requires Ed25519 owner keys.
+in VEGINSTR and run `enable-ssh.ps1`. It selects the node owner's Ed25519 public
+keys and prints the workspace host key. Configure at least one Ed25519 owner
+key to use Windows SSH.
 Follow **Connect over SSH** in Canopy to pin that host key and connect through
 your existing node SSH account with passwordless sudo for the proxy command.
 The SSH proxy connects only to the named Windows workspace's port 22.
