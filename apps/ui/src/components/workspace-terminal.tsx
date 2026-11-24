@@ -154,13 +154,14 @@ function WindowsSshSetup({
   return (
     <div>
       <p>
-        Windows sets up SSH at first sign-in. Verify its host key once to connect without pasting it again.
+        Canopy saved this workspace’s host key when it created the workspace, so the terminal connects without
+        setup once Windows has finished its first sign-in. Use these steps only if SSH setup failed or the
+        host key changed.
       </p>
       <ol>
         {contextSupported && (
           <li>
-            New workspaces set up OpenSSH at first sign-in. For an existing workspace, restart it to load the
-            updated VEGINSTR drive. Open the console from{" "}
+            To run SSH setup again, open the console from{" "}
             <Link
               to="/workspaces/$node/$workspace/setup"
               params={{ node, workspace: name }}
@@ -182,8 +183,8 @@ function WindowsSshSetup({
           </pre>
         </li>
         <li>
-          Paste the single <code>ssh-ed25519</code> line below and connect. Canopy remembers the key for this
-          workspace.
+          If the key changed, paste the single <code>ssh-ed25519</code> line below and connect. Canopy
+          remembers it for this workspace.
         </li>
       </ol>
       <label htmlFor="windows-host-key">Windows host public key (Ed25519)</label>

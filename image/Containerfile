@@ -39,7 +39,7 @@ COPY templates/ubuntu-26.04/t3-provider-settings.py templates/ubuntu-26.04/t3-pr
 COPY templates/ubuntu-26.04/t3-connect.sh templates/ubuntu-26.04/t3-connect.sh
 COPY templates/ubuntu-26.04/t3-login.sh templates/ubuntu-26.04/t3-login.sh
 COPY templates/ubuntu-26.04/t3-service.env templates/ubuntu-26.04/t3-service.env
-COPY templates/windows-11/desktop-unattend.xml templates/windows-11/configure-network.ps1 templates/windows-11/finish-setup.ps1 templates/windows-11/install-tools.ps1 templates/windows-11/start-t3.ps1 templates/windows-11/tools.json templates/windows-11/
+COPY templates/windows-11/desktop-unattend.xml templates/windows-11/configure-network.ps1 templates/windows-11/finish-setup.ps1 templates/windows-11/connect-t3.ps1 templates/windows-11/tools.json templates/windows-11/
 COPY templates/windows-11/enable-context.ps1 templates/windows-11/install-context.ps1 templates/windows-11/sync-context.ps1 templates/windows-11/
 COPY templates/windows-11/enable-ssh.ps1 templates/windows-11/configure-access.ps1 templates/windows-11/check-access.ps1 templates/windows-11/ssh-directory.ps1 templates/windows-11/
 COPY deploy/workspace-clis/ deploy/workspace-clis/

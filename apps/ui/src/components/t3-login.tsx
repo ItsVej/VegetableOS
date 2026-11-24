@@ -5,11 +5,24 @@ import { Button } from "./ui/button";
 type Status = { state: string; url?: string | null; code?: string | null; reason?: string | null };
 type Explanation = { title: string; body: string };
 
-const SELF_SERVE = "If it keeps failing, connect over SSH instead (below) while this is fixed.";
+const UBUNTU_SELF_SERVE = "If it keeps failing, connect over SSH instead (below) while this is fixed.";
+const WINDOWS_SELF_SERVE =
+  "If it keeps failing, open the Windows desktop below and check that Windows is signed in.";
 
 /** Turn the node's fixed failure reasons into plain owner guidance. Unknown reasons stay generic. */
-export function explainT3Failure(state: string, reason?: string | null): Explanation {
+export function explainT3Failure(state: string, reason?: string | null, windows = false): Explanation {
   const r = reason ?? "";
+  const SELF_SERVE = windows ? WINDOWS_SELF_SERVE : UBUNTU_SELF_SERVE;
+  if (r === "Windows SSH is not ready")
+    return {
+      title: "Windows is still setting up SSH",
+      body: "Windows sets up SSH at first sign-in, which can take a few minutes. Try again shortly. If it keeps failing, see Windows SSH recovery in the Terminal tab.",
+    };
+  if (windows && r.startsWith("T3 up exited"))
+    return {
+      title: "Signed in, but T3 Connect didn’t start",
+      body: "T3 runs in the signed-in Windows session. Open the Windows desktop below, sign in as veg, then try again.",
+    };
   if (r.includes("T3 Connect machines"))
     return {
       title: "Your T3 account has no free machines",
@@ -82,7 +95,15 @@ export function explainT3Failure(state: string, reason?: string | null): Explana
   return { title: "T3 Connect couldn’t be set up", body: `Try again. ${SELF_SERVE}` };
 }
 
-export function T3Login({ node, workspace }: { node: string; workspace: string }) {
+export function T3Login({
+  node,
+  workspace,
+  windows = false,
+}: {
+  node: string;
+  workspace: string;
+  windows?: boolean;
+}) {
   const [status, setStatus] = useState<Status>({ state: "idle" });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -133,7 +154,7 @@ export function T3Login({ node, workspace }: { node: string; workspace: string }
     }
   }
   const failed = status.state === "failed" || status.state === "expired";
-  const problem = failed ? explainT3Failure(status.state, status.reason) : null;
+  const problem = failed ? explainT3Failure(status.state, status.reason, windows) : null;
   return (
     <div>
       {problem && (

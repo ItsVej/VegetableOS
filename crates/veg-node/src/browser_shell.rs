@@ -145,7 +145,7 @@ struct Session {
     last_checked: Instant,
 }
 
-fn instance(name: &str, windows: bool) -> Result<(Value, Option<String>), String> {
+pub(crate) fn instance(name: &str, windows: bool) -> Result<(Value, Option<String>), String> {
     crate::workspace::validate_name(name)?;
     crate::panic::allow_operations().map_err(|_| "frozen")?;
     let (vm, address) = if windows {
@@ -190,10 +190,13 @@ fn ubuntu(name: &str) -> Command {
     cmd
 }
 
+/// OpenSSH as `veg` with the node's browser key, ending at the destination so the
+/// caller appends the remote command. `tty` requests the interactive terminal.
 fn windows(
     vm: &Value,
     address: &str,
     key: &str,
+    tty: bool,
 ) -> Result<(Command, tempfile::NamedTempFile), String> {
     let key = validation::public_key(key)
         .ok()
@@ -210,7 +213,7 @@ fn windows(
         .args([
             "-F",
             "/dev/null",
-            "-tt",
+            if tty { "-tt" } else { "-T" },
             "-e",
             "none",
             "-a",
@@ -231,9 +234,23 @@ fn windows(
         .arg(format!("-oUserKnownHostsFile={}", hosts.path().display()))
         .arg("-i")
         .arg(identity)
-        .arg(format!("veg@{ip}"))
-        .args(["powershell.exe", "-NoLogo"]);
+        .arg(format!("veg@{ip}"));
     Ok((cmd, hosts))
+}
+
+/// A non-interactive SSH session to a running Windows workspace, verified against
+/// the host key the node pinned. The caller holds the workspace lock and keeps the
+/// returned known-hosts file until OpenSSH exits.
+pub(crate) fn windows_command(name: &str) -> Result<(Command, tempfile::NamedTempFile), String> {
+    let (vm, address) = instance(name, true).map_err(|error| match reason(&error) {
+        "stopped" => "workspace must be Running".to_owned(),
+        "frozen" => "node panic active; passkey thaw required".to_owned(),
+        _ => error,
+    })?;
+    let address = address.ok_or("no workspace address")?;
+    let key = crate::windows_context::shell_host_key(&vm, None)
+        .map_err(|_| "Windows SSH is not ready")?;
+    windows(&vm, &address, &key, false)
 }
 
 // Keep the known-hosts file open until OpenSSH exits. It holds only the verified public key.
@@ -254,7 +271,9 @@ impl Active {
         let (command, hosts) = if let Some(address) = address {
             let key = crate::windows_context::shell_host_key(&vm, request.host_key.as_deref())
                 .map_err(|_| "windows_ssh_setup")?;
-            let (command, hosts) = windows(&vm, &address, &key).map_err(|_| "windows_ssh")?;
+            let (mut command, hosts) =
+                windows(&vm, &address, &key, true).map_err(|_| "windows_ssh")?;
+            command.args(["powershell.exe", "-NoLogo"]);
             (command, Some(hosts))
         } else {
             (ubuntu(&request.name), None)

@@ -116,14 +116,14 @@ reads the image from the selected node's local store.
    initial password** for later sign-ins. Activate Windows with your own
    licence.
 
-4. Double-click **Set up T3 Code** on the Windows desktop to install T3 Code
-   and Git from pinned upstream releases in the current user's profile. Turn on
-   internet access in Canopy and follow the sign-in link it displays. Open the
-   workspace from the T3 app using the same account. Windows must stay signed in
-   for its T3 Connect service to run. Locked sessions keep the service running.
-   After reboot, sign in to Windows again. For older workspaces, the **Set up**
-   page links to the upstream Windows installer. Canopy's hub-backed model
-   accounts are available in Ubuntu workspaces.
+4. Open **Set up → Open this workspace in T3 Code** and choose **Sign in to
+   T3 Connect** once Windows has finished its first sign-in. Canopy installs
+   Git and T3 Code from pinned upstream releases in the `veg` profile over the
+   workspace's SSH connection, shows the T3 sign-in link and code, and starts
+   T3's service. Keep internet access on in Canopy. Open the workspace from the
+   T3 app using the same account. T3's service runs in the signed-in Windows
+   session; locked sessions keep it running. After a reboot, sign in to Windows
+   again. Canopy's hub-backed model accounts are available in Ubuntu workspaces.
 
 Canopy generates a separate password for each workspace on its node.
 Windows signals its first sign-in over the private VM console. The node then
@@ -142,18 +142,24 @@ Managed instructions extend the user-level files for Codex, Claude Code,
 OpenCode and Pi. Repository instructions and local skills stay in place.
 Some skills require tools or scripts specific to Linux.
 
-New managed workspaces schedule Windows OpenSSH setup at first sign-in and
-retry after temporary failures. OpenSSH installation needs access to Windows
-Features on Demand if the capability is absent. Installing OpenSSH Server in
-the private reference image before generalising makes first sign-in independent
-of that download. Verify and paste the workspace's public host key once in
-Canopy. The node remembers the key for subsequent connections.
+Workspaces schedule Windows OpenSSH setup at first sign-in and retry after
+temporary failures. OpenSSH installation needs access to Windows Features on
+Demand if the capability is absent. Installing OpenSSH Server in the private
+reference image before generalising makes first sign-in independent of that
+download. The node generates the workspace's Ed25519 SSH host key before the
+first start, pins its public half in
+`/var/lib/vegetableos/windows-credentials/<uuid>.host.pub` and ships the pair
+on the setup disc only. First sign-in hands the pair to the elevated SSH
+setup task before reporting completion, and the task deletes its copy once
+OpenSSH uses the key. The Canopy terminal and T3 sign-in then connect with
+strict host-key checking and no paste.
 
-For existing workspaces, restart to attach the latest VEGINSTR drive and run
-`enable-ssh.ps1 -Background` once in administrator PowerShell from that drive.
-For foreground setup or after rotating owner keys, run `enable-ssh.ps1`.
-It selects the node owner's Ed25519 public keys and prints the workspace
-host key.
+To run SSH setup again, run `enable-ssh.ps1 -Background` once in
+administrator PowerShell from the VEGINSTR drive. For foreground setup or after
+rotating owner keys, run `enable-ssh.ps1`. It selects the node owner's Ed25519
+public keys and prints the workspace host key. If Windows gets a new host key,
+verify it in the graphical console and paste it once under **Terminal →
+Windows SSH recovery**.
 
 The node keeps a separate Ed25519 key for each Windows workspace's browser
 terminal in `/var/lib/vegetableos/windows-credentials/<uuid>.ssh`, readable
