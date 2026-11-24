@@ -1,5 +1,6 @@
 [Unit]
 Description=Start workspaces that an OS update stopped
+ConditionKernelCommandLine=!veg.install
 After=vegetableos-update-health.service vegetableos-incus-boot.service veg-broker.service vegetableos-fleet-agent.service
 [Service]
 Type=oneshot

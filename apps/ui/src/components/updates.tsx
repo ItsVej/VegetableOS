@@ -236,6 +236,8 @@ export function restartText(result: NonNullable<UpdateRow["result"]>) {
     .map(([workspace, status]) => {
       const name = visibleText(workspace, true);
       if (status === "pending") return `${name} is starting again after the update.`;
+      if (status === "interrupted")
+        return `${name} didn't start again: the restart was interrupted. Start it from Workspaces.`;
       if (status === "upgrade_required")
         return `${name} stayed stopped after the update: it needs a configuration upgrade. On the machine, run sudo veg-node workspace upgrade ${name}, then start it.`;
       if (status === "task_paused")

@@ -884,7 +884,15 @@ pub(crate) fn resume() -> Result<(), String> {
             return Ok(());
         }
         let Some(restart) = record.as_object_mut().and_then(|r| r.remove(RESTART)) else {
-            return Ok(());
+            // A run that died part-way left its unreached starts pending; say so.
+            let mut stale = false;
+            if let Some(restarted) = record["restarted"].as_object_mut() {
+                for status in restarted.values_mut().filter(|s| *s == "pending") {
+                    *status = json!("interrupted");
+                    stale = true;
+                }
+            }
+            return if stale { save(&record) } else { Ok(()) };
         };
         let (workspaces, windows) = (names(&restart, "workspaces"), names(&restart, "windows"));
         // Claim the list before starting anything: a crash part-way never starts a
@@ -920,14 +928,20 @@ pub(crate) fn resume() -> Result<(), String> {
         record["restarted"][name] = status;
         save(&record)
     };
+    // One unsaved result must not keep the remaining workspaces stopped.
+    let report = |name: &str, status: Value| {
+        if let Err(e) = report(name, status) {
+            eprintln!("veg-node: update-resume: {name}: result not saved: {e}");
+        }
+    };
     for name in workspaces {
-        report(&name, start(&|| ws::owner_lifecycle("start", &name)))?;
+        report(&name, start(&|| ws::owner_lifecycle("start", &name)));
     }
     for name in windows {
         report(
             &name,
             start(&|| crate::windows_workspace::lifecycle(true, &name)),
-        )?;
+        );
     }
     audit("workspaces_restarted", digest.as_str().map(str::to_owned))
 }
@@ -1446,6 +1460,16 @@ mod tests {
             save(&json!({"state":state,"pending_health":false})).unwrap();
             resume().unwrap();
             assert!(read().unwrap().get("restarted").is_none());
+            // A run that died part-way leaves its unreached starts marked interrupted.
+            save(
+                &json!({"state":state,"pending_health":false,"restarted":{"a":"ok","b":"pending"}}),
+            )
+            .unwrap();
+            resume().unwrap();
+            assert_eq!(
+                read().unwrap()["restarted"],
+                json!({"a":"ok","b":"interrupted"})
+            );
         }
         // A start that finds a newer approval's record leaves that record alone.
         save(&json!({"state":"healthy","pending_health":false,"operation_digest":"old",RESTART:restart})).unwrap();
