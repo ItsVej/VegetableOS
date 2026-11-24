@@ -183,7 +183,7 @@ impl Shells {
                             "Enter the Windows Ed25519 host public key",
                         ))?,
                 ),
-                (false, None) => None,
+                (_, None) => None,
                 _ => {
                     return Err((
                         StatusCode::BAD_REQUEST,
@@ -272,6 +272,9 @@ impl Shells {
                     Some("busy") => {
                         Some("Another workspace operation is running. Try again shortly.")
                     }
+                    Some("windows_ssh_setup") => Some(
+                        "Windows SSH has not reported a host key. Give first sign-in time to finish, or use Windows SSH recovery below.",
+                    ),
                     Some("windows_ssh") => {
                         Some("Windows SSH unavailable. Check setup and the host key.")
                     }
@@ -307,6 +310,23 @@ mod tests {
     }
     fn report(value: Value) -> NodeReport {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn opens_windows_terminal_using_the_nodes_host_key_discovery() {
+        let mut shells = Shells::default();
+        let open = shells
+            .browser(
+                "node",
+                "demo",
+                "owner",
+                request(json!({"action":"open","windows":true})),
+            )
+            .unwrap();
+        let command = shells.node("node", report(json!({}))).unwrap();
+        assert_eq!(command["session"], open["session"]);
+        assert_eq!(command["windows"], true);
+        assert!(command["host_key"].is_null());
     }
 
     #[test]

@@ -22,13 +22,7 @@ try {
         # Earlier discs carry only owner keys; newer ones add the browser shell key.
         if ((Get-Content -LiteralPath (Join-Path $drive 'owner-keys.txt') -Raw) -or
             (Test-Path -LiteralPath (Join-Path $drive 'browser-key.txt') -PathType Leaf)) {
-            $log = Join-Path $env:LOCALAPPDATA 'VegetableOS'
-            New-Item -ItemType Directory -Path $log -Force | Out-Null
-            $ssh = Join-Path $drive 'enable-ssh.ps1'
-            Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden `
-                -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File `"$ssh`"" `
-                -RedirectStandardOutput (Join-Path $log 'ssh-setup.log') `
-                -RedirectStandardError (Join-Path $log 'ssh-setup-error.log')
+            & (Join-Path $drive 'enable-ssh.ps1') -Background
         }
     }
 } catch {

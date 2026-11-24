@@ -142,12 +142,18 @@ Managed instructions extend the user-level files for Codex, Claude Code,
 OpenCode and Pi. Repository instructions and local skills stay in place.
 Some skills require tools or scripts specific to Linux.
 
-New workspaces set up Windows OpenSSH at first sign-in. The OpenSSH optional
-feature may need internet access to install. For existing workspaces or after
-rotating keys, open administrator PowerShell in VEGINSTR and run
-`enable-ssh.ps1`. It selects the node owner's Ed25519 public keys and prints
-the workspace host key. Existing workspaces need to run it once from the
-updated VEGINSTR drive to enable the browser terminal.
+New managed workspaces schedule Windows OpenSSH setup at first sign-in and
+retry after temporary failures. OpenSSH installation needs access to Windows
+Features on Demand if the capability is absent. Installing OpenSSH Server in
+the private reference image before generalising makes first sign-in independent
+of that download. Windows generates and reports the workspace's public host
+key for Canopy through its Incus console.
+
+For existing workspaces, restart to attach the latest VEGINSTR drive and run
+`enable-ssh.ps1 -Background` once in administrator PowerShell from that drive.
+For foreground setup or after rotating owner keys, run `enable-ssh.ps1`.
+It selects the node owner's Ed25519 public keys and prints the workspace
+host key.
 
 The node keeps a separate Ed25519 key for each Windows workspace's browser
 terminal in `/var/lib/vegetableos/windows-credentials/<uuid>.ssh`, readable
@@ -169,7 +175,7 @@ If you retire a Windows VM using Incus, record its `volatile.uuid` before
 deleting it. Once the VM is gone, delete its `win-setup-<uuid>` and
 `win-context-<uuid>` custom volumes if present and remove
 `/var/lib/vegetableos/windows-credentials/<uuid>` and its `<uuid>.ssh`
-directory on the node.
+directory and `<uuid>.host.pub` file on the node.
 
 Canopy attaches a filtered adapter and reserves a private IPv4 address when
 the Windows workspace starts. **The first start after a host upgrade also

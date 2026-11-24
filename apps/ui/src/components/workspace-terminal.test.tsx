@@ -279,10 +279,24 @@ it("shows a closed message when the connection fails", async () => {
 describe("Windows", () => {
   const url = "/workspaces/node-one/test/terminal?kind=windows";
 
-  it("shows the SSH setup and requires a valid Ed25519 host key before connecting", async () => {
+  it("connects to Windows without a manually supplied host key", async () => {
     const { shellCalls } = stub();
     mount(url);
-    expect(await screen.findByRole("heading", { name: "Windows SSH setup" })).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "Connect terminal" }));
+    await waitFor(() =>
+      expect(shellCalls[0]?.body).toEqual({
+        action: "open",
+        windows: true,
+        cols: 100,
+        rows: 30,
+      }),
+    );
+  });
+
+  it("offers SSH recovery and rejects an invalid manual host key", async () => {
+    const { shellCalls } = stub();
+    mount(url);
+    fireEvent.click(await screen.findByText("Windows SSH recovery"));
     expect(screen.getByText(/enable-ssh\.ps1/)).toBeVisible();
     expect(
       screen.getByText(String.raw`Get-Content C:\ProgramData\ssh\ssh_host_ed25519_key.pub`),
@@ -291,13 +305,10 @@ describe("Windows", () => {
     expect(setup).toHaveAttribute("href", "/workspaces/node-one/test/setup?kind=windows#windows-desktop");
     const field = screen.getByLabelText("Windows host public key (Ed25519)");
     const terminal = within(screen.getByRole("region", { name: "Terminal" }));
+    fireEvent.change(field, { target: { value: "ssh-rsa AAAAB3NzaC1yc2E" } });
     fireEvent.click(screen.getByRole("button", { name: "Connect terminal" }));
     expect(await terminal.findByRole("alert")).toHaveTextContent(/Paste the Ed25519 host public key/);
     expect(field).toHaveAttribute("aria-invalid", "true");
-    fireEvent.change(field, { target: { value: "ssh-rsa AAAAB3NzaC1yc2E" } });
-    expect(terminal.queryByRole("alert")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Connect terminal" }));
-    expect(await terminal.findByRole("alert")).toHaveTextContent(/Paste the Ed25519 host public key/);
     expect(shellCalls).toHaveLength(0);
     expect(xterm.FakeTerminal.instances).toHaveLength(0);
   });
@@ -305,6 +316,7 @@ describe("Windows", () => {
   it("opens a Windows session with the pasted key, without its comment, as user veg", async () => {
     const { shellCalls } = stub();
     mount(url);
+    fireEvent.click(await screen.findByText("Windows SSH recovery"));
     fireEvent.change(await screen.findByLabelText("Windows host public key (Ed25519)"), {
       target: { value: `${KEY} root@WIN\r\n` },
     });
