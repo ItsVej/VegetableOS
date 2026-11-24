@@ -93,45 +93,7 @@ pub(crate) fn deliver(name: &str, instance: &Value) -> Result<(), String> {
     if changed {
         let dir =
             tempfile::tempdir_in(workspace::runtime_directory()?).map_err(|e| e.to_string())?;
-        let disc = dir.path().join("disc");
-        fs::create_dir(&disc).map_err(|e| e.to_string())?;
-        for (file, text) in [
-            ("context.json", payload.as_str()),
-            ("install-context.ps1", INSTALL),
-            ("enable-context.ps1", ENABLE),
-            ("sync-context.ps1", SYNC),
-            ("enable-ssh.ps1", SSH),
-            ("configure-access.ps1", CONFIGURE_SSH),
-            ("check-access.ps1", CHECK_SSH),
-            ("ssh-directory.ps1", SSH_ACL),
-            ("ssh.json", ssh.as_str()),
-            ("owner-keys.txt", owner_keys.as_str()),
-        ] {
-            windows_setup::private_file(&disc.join(file), text.as_bytes())?;
-        }
-        if !browser_key.is_empty() {
-            windows_setup::private_file(&disc.join("browser-key.txt"), browser_key.as_bytes())?;
-        }
-        let iso = dir.path().join("context.iso");
-        let iso = iso
-            .to_str()
-            .ok_or("invalid Windows instructions disc path")?;
-        workspace::command_status(
-            "/usr/bin/xorriso",
-            &[
-                "-as",
-                "mkisofs",
-                "-quiet",
-                "-V",
-                "VEGINSTR",
-                "-J",
-                "-R",
-                "-o",
-                iso,
-                disc.to_str().ok_or("invalid disc path")?,
-            ],
-            None,
-        )?;
+        let iso = build_context_disc(dir.path(), &payload, &ssh, &owner_keys, &browser_key)?;
         if attached {
             detach(name)?;
         }
@@ -145,7 +107,8 @@ pub(crate) fn deliver(name: &str, instance: &Value) -> Result<(), String> {
                 "volume",
                 "import",
                 "workspaces",
-                iso,
+                iso.to_str()
+                    .ok_or("invalid Windows instructions disc path")?,
                 &volume,
                 "--type=iso",
                 "--quiet",
@@ -178,6 +141,55 @@ pub(crate) fn deliver(name: &str, instance: &Value) -> Result<(), String> {
         )?;
     }
     Ok(())
+}
+
+fn build_context_disc(
+    dir: &Path,
+    payload: &str,
+    ssh: &str,
+    owner_keys: &str,
+    browser_key: &str,
+) -> Result<PathBuf, String> {
+    let disc = dir.join("disc");
+    fs::create_dir(&disc).map_err(|e| e.to_string())?;
+    for (file, text) in [
+        ("context.json", payload),
+        ("install-context.ps1", INSTALL),
+        ("enable-context.ps1", ENABLE),
+        ("sync-context.ps1", SYNC),
+        ("enable-ssh.ps1", SSH),
+        ("configure-access.ps1", CONFIGURE_SSH),
+        ("check-access.ps1", CHECK_SSH),
+        ("ssh-directory.ps1", SSH_ACL),
+        ("ssh.json", ssh),
+        ("owner-keys.txt", owner_keys),
+    ] {
+        windows_setup::private_file(&disc.join(file), text.as_bytes())?;
+    }
+    if !browser_key.is_empty() {
+        windows_setup::private_file(&disc.join("browser-key.txt"), browser_key.as_bytes())?;
+    }
+    let path = dir.join("context.iso");
+    let iso = path
+        .to_str()
+        .ok_or("invalid Windows instructions disc path")?;
+    workspace::command_status(
+        "/usr/bin/xorriso",
+        &[
+            "-as",
+            "mkisofs",
+            "-quiet",
+            "-V",
+            "VEGINSTR",
+            "-J",
+            "-R",
+            "-o",
+            iso,
+            disc.to_str().ok_or("invalid disc path")?,
+        ],
+        None,
+    )?;
+    Ok(path)
 }
 
 fn detach(name: &str) -> Result<(), String> {
