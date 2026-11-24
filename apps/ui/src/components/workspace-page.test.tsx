@@ -37,6 +37,7 @@ function stub(
     hub?: boolean;
     onStart?: () => Promise<Response>;
     networkedWindows?: boolean;
+    unattendedWindows?: boolean;
   } = {},
 ) {
   let state = options.state ?? "Stopped";
@@ -46,6 +47,8 @@ function stub(
       state = "Running";
     }
     if (/\/stop(?:\?|$)/.test(url)) state = "Stopped";
+    if (url.endsWith("/windows-initial-password"))
+      return { ok: true, json: async () => ({ username: "veg", password: "test-only-password" }) };
     if (url === "/owner/nodes")
       return {
         ok: true,
@@ -73,7 +76,14 @@ function stub(
               delete_blocked_reason: "Incomplete workspace: clean up on the machine",
             },
           ],
-          windows_pilots: [{ name: "test", state, network_attached: options.networkedWindows ?? false }],
+          windows_pilots: [
+            {
+              name: "test",
+              state,
+              network_attached: options.networkedWindows ?? false,
+              unattended: options.unattendedWindows,
+            },
+          ],
           templates: {},
         }),
       };
@@ -261,6 +271,21 @@ it("shows the reserved address and owner access switches for a networked Windows
       body: JSON.stringify({ other_workspaces: false, local_network: true, internet: true }),
     }),
   );
+});
+
+it("fetches the Windows initial password only when the owner reveals it", async () => {
+  const fetch = stub({ state: "Running", unattendedWindows: true });
+  mount("/workspaces/node-one/test/setup?kind=windows");
+  const reveal = await screen.findByRole("button", { name: "Show initial password" });
+  expect(fetch.mock.calls.some(([url]) => url.endsWith("/windows-initial-password"))).toBe(false);
+  fireEvent.click(reveal);
+  expect(await screen.findByText("test-only-password")).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith(
+    "/owner/nodes/node-one/workspaces/test/windows-initial-password",
+    expect.objectContaining({ method: "GET", cache: "no-store" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Hide password" }));
+  expect(screen.queryByText("test-only-password")).toBeNull();
 });
 
 it("reports a missing workspace without inventing a page for it", async () => {

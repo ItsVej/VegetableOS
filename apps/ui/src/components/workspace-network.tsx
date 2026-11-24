@@ -67,10 +67,12 @@ export function WorkspaceNetwork({
   node,
   workspace,
   kind,
+  unattended,
 }: {
   node: string;
   workspace: string;
   kind?: "windows";
+  unattended?: boolean;
 }) {
   const id = useId();
   const client = useQueryClient();
@@ -106,6 +108,7 @@ export function WorkspaceNetwork({
         internal={internal ? <code>{internal}</code> : status.isPending ? "Checking…" : "Unavailable"}
         publicAddress="No dedicated public IP"
       />
+      {kind === "windows" && internal && unattended && <p>Windows applies this address on first boot.</p>}
       {kind === "windows" && internal && (
         <details>
           <summary>Configure IPv4 inside Windows</summary>

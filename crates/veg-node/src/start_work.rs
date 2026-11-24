@@ -325,7 +325,7 @@ pub(crate) fn status() -> Result<Value, String> {
     let installing = template_status.is_err() && crate::template::kick();
     // No keys, token files, device codes or publisher configuration cross this boundary.
     Ok(
-        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"resource_availability":sizing,"availability_error":availability_error,"defaults":{"size_gib":64.min(free),"vcpu":4.min(available_cpu),"memory_gib":8.min(available_memory)},"capacity":{"size_gib":free.min(1024),"vcpu":available_cpu.min(64),"memory_gib":available_memory.min(256)},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"whole_machine":whole_machine.as_ref().and_then(|names| names.first()),"whole_machine_available":sizing.as_ref().is_some_and(|v| v["single_workspace_available"] == true) && workspaces.as_ref().is_some_and(Vec::is_empty) && whole_machine.as_ref().is_some_and(Vec::is_empty),"workspaces":workspaces,"windows_pilots":windows_pilots,"windows_template":crate::windows_workspace::image().ok().flatten().map(|_| json!({"id":crate::windows_workspace::TEMPLATE,"system_disk_gib":crate::windows_workspace::ROOT_GIB})),"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str), installing),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open workspace Set up to sign in with T3 Connect, or connect over SSH instead."}}),
+        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"resource_availability":sizing,"availability_error":availability_error,"defaults":{"size_gib":64.min(free),"vcpu":4.min(available_cpu),"memory_gib":8.min(available_memory)},"capacity":{"size_gib":free.min(1024),"vcpu":available_cpu.min(64),"memory_gib":available_memory.min(256)},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"whole_machine":whole_machine.as_ref().and_then(|names| names.first()),"whole_machine_available":sizing.as_ref().is_some_and(|v| v["single_workspace_available"] == true) && workspaces.as_ref().is_some_and(Vec::is_empty) && whole_machine.as_ref().is_some_and(Vec::is_empty),"workspaces":workspaces,"windows_pilots":windows_pilots,"windows_template":crate::windows_workspace::image().ok().flatten().map(|image| json!({"id":crate::windows_workspace::TEMPLATE,"system_disk_gib":crate::windows_workspace::ROOT_GIB,"unattended":image.unattended})),"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str), installing),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open workspace Set up to sign in with T3 Connect, or connect over SSH instead."}}),
     )
 }
 fn orphan_repository_bindings(workspaces: Option<&[Value]>) -> Option<Vec<Value>> {
@@ -372,6 +372,7 @@ fn list_windows_pilots(instances: &Value) -> Vec<Value> {
                 "state": instance["status"].as_str()?,
                 "cpus": config["limits.cpu"].as_str(),
                 "memory": config["limits.memory"].as_str(),
+                "unattended": crate::windows_setup::enabled(instance),
                 "network_attached": instance["expanded_devices"].as_object()
                     .map(|devices| devices.values().any(|device| device["type"] == "nic"))
             }))
@@ -412,6 +413,7 @@ fn windows_pilot_listing_requires_explicit_opt_in_and_a_windows_vm() {
     let mut networked = pilot.clone();
     networked["name"] = json!("windows-with-nic");
     networked["expanded_devices"]["eth0"] = json!({"type":"nic"});
+    networked["config"][crate::windows_setup::CONFIG] = json!(crate::windows_setup::VERSION);
     let mut unlisted = pilot.clone();
     unlisted["config"] = json!({});
     let mut linux = pilot.clone();
@@ -434,8 +436,8 @@ fn windows_pilot_listing_requires_explicit_opt_in_and_a_windows_vm() {
             invalid_name
         ])),
         vec![
-            json!({"name":"win11-pilot","state":"Stopped","cpus":"2","memory":"6GiB","network_attached":false}),
-            json!({"name":"windows-with-nic","state":"Stopped","cpus":"2","memory":"6GiB","network_attached":true})
+            json!({"name":"win11-pilot","state":"Stopped","cpus":"2","memory":"6GiB","network_attached":false,"unattended":false}),
+            json!({"name":"windows-with-nic","state":"Stopped","cpus":"2","memory":"6GiB","network_attached":true,"unattended":true})
         ]
     );
 }

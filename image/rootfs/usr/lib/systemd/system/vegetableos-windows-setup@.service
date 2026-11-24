@@ -1,0 +1,20 @@
+[Unit]
+Description=Remove the Windows first-boot disc for %I
+After=incus.service
+Requisite=incus.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/veg-node windows-setup-watch %i
+TimeoutStartSec=18min
+Restart=on-failure
+RestartSec=1min
+User=root
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ReadWritePaths=/run/vegetableos /run/incus
+RestrictAddressFamilies=AF_UNIX

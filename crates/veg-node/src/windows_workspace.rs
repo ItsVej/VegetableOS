@@ -1,5 +1,5 @@
 //! Owner-controlled Windows VMs with private, node-local images.
-use crate::{incus::api, workspace};
+use crate::{incus::api, windows_setup, workspace};
 use serde_json::{Value, json};
 
 pub(crate) const TEMPLATE: &str = "windows-11-pro";
@@ -52,6 +52,7 @@ fn valid_devices(
     name: &str,
     root: &str,
     address: Option<&str>,
+    instance: &Value,
 ) -> Result<bool, String> {
     if actual == &devices(name, root) {
         return Ok(true);
@@ -62,6 +63,9 @@ fn valid_devices(
     let mut expected = network_devices(name, root, address);
     if actual[DRIVER_DEVICE] == driver_disk() {
         expected[DRIVER_DEVICE] = driver_disk();
+    }
+    if windows_setup::enabled(instance) && !actual[windows_setup::DEVICE].is_null() {
+        expected[windows_setup::DEVICE] = windows_setup::device(instance)?;
     }
     Ok(actual == &expected && (actual[DRIVER_DEVICE].is_null() || driver_media()?))
 }
@@ -83,6 +87,7 @@ pub(crate) fn reserved_address(name: &str) -> Result<Option<String>, String> {
 pub(crate) fn validate(instance: &Value, name: &str, address: Option<&str>) -> Result<(), String> {
     workspace::validate_name(name)?;
     let config = &instance["expanded_config"];
+    windows_setup::completed(instance)?;
     let root = instance["expanded_devices"]["root"]["size"]
         .as_str()
         .ok_or("Windows system disk size is missing")?;
@@ -103,7 +108,7 @@ pub(crate) fn validate(instance: &Value, name: &str, address: Option<&str>) -> R
             .and_then(|v| workspace::size_gib(v).ok())
             .is_some_and(|v| (4..=256).contains(&v))
         || workspace::size_gib(root)? < 64
-        || !valid_devices(&instance["expanded_devices"], name, root, address)?
+        || !valid_devices(&instance["expanded_devices"], name, root, address, instance)?
         || config.as_object().is_none_or(|c| {
             c.keys().any(|key| {
                 !key.starts_with("image.")
@@ -116,6 +121,8 @@ pub(crate) fn validate(instance: &Value, name: &str, address: Option<&str>) -> R
                             | "limits.memory"
                             | "boot.autostart"
                             | "user.vegetableos.windows-pilot"
+                            | windows_setup::CONFIG
+                            | windows_setup::COMPLETE
                     )
             })
         })
@@ -125,7 +132,12 @@ pub(crate) fn validate(instance: &Value, name: &str, address: Option<&str>) -> R
     Ok(())
 }
 
-pub(crate) fn image() -> Result<Option<String>, String> {
+pub(crate) struct PrivateImage {
+    pub fingerprint: String,
+    pub unattended: bool,
+}
+
+pub(crate) fn image() -> Result<Option<PrivateImage>, String> {
     let Some(alias) = api("GET", &format!("/images/aliases/{TEMPLATE}"), None, true)? else {
         return Ok(None);
     };
@@ -143,7 +155,10 @@ pub(crate) fn image() -> Result<Option<String>, String> {
     {
         return Err("Windows image must be a private Windows x64 VM".into());
     }
-    Ok(Some(fingerprint.into()))
+    Ok(Some(PrivateImage {
+        fingerprint: fingerprint.into(),
+        unattended: image["properties"]["vegetableos_setup"] == windows_setup::VERSION,
+    }))
 }
 
 /// Owner creation is serialized by the control dispatcher.
@@ -170,7 +185,7 @@ pub(crate) fn create_locked(request: &crate::start_work::Request) -> Result<Valu
     if cpu > cpu_left || memory > memory_left {
         return Err("This machine cannot provide the requested CPU or memory.".into());
     }
-    let fingerprint = image()?.ok_or("Private Windows image is unavailable on this machine")?;
+    let image = image()?.ok_or("Private Windows image is unavailable on this machine")?;
     let instance_path = format!("/instances/{name}");
     let data = format!("{name}-data");
     let data_path = format!("/storage-pools/workspaces/volumes/custom/{data}");
@@ -197,7 +212,7 @@ pub(crate) fn create_locked(request: &crate::start_work::Request) -> Result<Valu
             false,
         )?;
     }
-    let spec = json!({
+    let mut spec = json!({
         "name":name,"type":"virtual-machine","architecture":"x86_64","profiles":[],
         "config":{
             "user.vegetableos.windows-pilot":"true","image.os":"Windows","boot.autostart":"false",
@@ -205,8 +220,11 @@ pub(crate) fn create_locked(request: &crate::start_work::Request) -> Result<Valu
             "limits.cpu":cpu.to_string(),"limits.memory":format!("{memory}GiB")
         },
         "devices":devices(&name, &format!("{ROOT_GIB}GiB")),
-        "source":{"type":"image","fingerprint":fingerprint}
+        "source":{"type":"image","fingerprint":image.fingerprint}
     });
+    if image.unattended {
+        spec["config"][windows_setup::CONFIG] = json!(windows_setup::VERSION);
+    }
     api("POST", "/instances", Some(&spec), false)?;
     let result = api("GET", &instance_path, None, false)?
         .ok_or("Windows workspace missing after creation")?;
@@ -232,6 +250,7 @@ pub(crate) fn lifecycle(start: bool, name: &str) -> Result<Value, String> {
         if !is_pilot(&instance) {
             return Ok("not_found");
         }
+        let mut pending_setup = false;
         if start {
             let address = reserved_address(name)?;
             if validate(&instance, name, address.as_deref()).is_err() {
@@ -258,11 +277,28 @@ pub(crate) fn lifecycle(start: bool, name: &str) -> Result<Value, String> {
             if driver_media()? {
                 expected[DRIVER_DEVICE] = driver_disk();
             }
+            if windows_setup::enabled(&instance)
+                && !windows_setup::discard_finished_media(name, &instance)?
+            {
+                windows_setup::ensure_media(&instance, &address)?;
+                expected[windows_setup::DEVICE] = windows_setup::device(&instance)?;
+                pending_setup = true;
+            }
             if instance["expanded_devices"] != expected {
                 api("PATCH", &path, Some(&json!({"devices":expected})), false)?;
             }
         }
         set_state(name, start)?;
+        if pending_setup {
+            let unit = format!("vegetableos-windows-setup@{name}.service");
+            if let Err(error) = workspace::command_status(
+                "/usr/bin/systemctl",
+                &["start", "--no-block", &unit],
+                None,
+            ) {
+                eprintln!("Windows setup watcher for {name}: {error}");
+            }
+        }
         Ok("ok")
     })();
     let status = match result {

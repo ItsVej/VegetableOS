@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "18d9c1ae017d13c1672c6a3fbe827ed709ed790591d63ceaaff5f2f12350a928",
+  "grammar_sha256": "05cd8a7db08d6a41fbc44d22b036464bdac0c3f80296b8c4baba81d2a78b46d2",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -798,10 +798,15 @@
       "writes": [
         "/run/vegetableos/workspace.lock",
         "/run/vegetableos/pool.lock",
+        "/run/vegetableos/windows-setup-<random>",
+        "/var/lib/vegetableos/windows-credentials",
         "/var/lib/vegetableos/windows-addresses",
         "/etc/vegetableos/egress/workspaces/network"
       ],
-      "services": ["restart vegetableos-workspace-routing.service"],
+      "services": [
+        "restart vegetableos-workspace-routing.service",
+        "start vegetableos-windows-setup@<workspace>.service"
+      ],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -812,6 +817,12 @@
       "sysctl_writes": []
     },
     "windows-network-show": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "windows-initial-password": {
       "writes": [],
       "services": [],
       "kernel_modules": [],

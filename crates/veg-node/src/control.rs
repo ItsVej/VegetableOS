@@ -277,6 +277,7 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
         [verb, name]
             if verb == "workspace-network-show"
                 || verb == "windows-network-show"
+                || verb == "windows-initial-password"
                 || verb == "workspace-skills-list" =>
         {
             crate::workspace::validate_name(name).is_ok()
@@ -432,6 +433,7 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         "windows-start" => crate::windows_workspace::lifecycle(true, &args[1]),
         "windows-stop" => crate::windows_workspace::lifecycle(false, &args[1]),
         "windows-network-show" => crate::workspace_network::show_windows(&args[1]),
+        "windows-initial-password" => crate::windows_setup::reveal(&args[1]),
         "bootstrap" => bootstrap_relay(&args[1]),
         "workspace-snapshots" => crate::snapshot::owner_list(&args[1]),
         "prepare-restore" => crate::snapshot::owner_prepare_restore(&args[1], &args[2]),
