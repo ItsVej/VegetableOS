@@ -489,7 +489,8 @@
         "/run/vegetableos/.tmp<random>",
         "/var/lib/vegetableos/instructions.json",
         "/var/lib/vegetableos/.tmp<random>",
-        "/var/lib/vegetableos/instructions.audit.jsonl"
+        "/var/lib/vegetableos/instructions.audit.jsonl",
+        "/var/lib/vegetableos/windows-credentials"
       ],
       "services": [],
       "kernel_modules": [],
@@ -603,7 +604,8 @@
         "/run/vegetableos/operation.lock",
         "/var/lib/vegetableos/instructions.json",
         "/var/lib/vegetableos/.tmp<random>",
-        "/var/lib/vegetableos/instructions.audit.jsonl"
+        "/var/lib/vegetableos/instructions.audit.jsonl",
+        "/var/lib/vegetableos/windows-credentials"
       ],
       "services": [],
       "kernel_modules": [],
@@ -614,7 +616,8 @@
         "/run/vegetableos/operation.lock",
         "/var/lib/vegetableos/instructions.json",
         "/var/lib/vegetableos/.tmp<random>",
-        "/var/lib/vegetableos/instructions.audit.jsonl"
+        "/var/lib/vegetableos/instructions.audit.jsonl",
+        "/var/lib/vegetableos/windows-credentials"
       ],
       "services": [],
       "kernel_modules": [],

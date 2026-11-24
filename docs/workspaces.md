@@ -614,6 +614,25 @@ A workspace package refresh still accepts only the signed Incus fingerprint.
 Canopy reports a missing template, and shows the install while it is running,
 before preparing workspace approval.
 
+## Browser terminal
+
+In Canopy, open a running workspace, choose **Terminal** and select **Connect**.
+Ubuntu opens Bash as `ubuntu` in `/workspace`. Windows opens PowerShell as `veg`
+through the workspace's OpenSSH service.
+
+For a Windows workspace that predates the browser terminal, restart the VM to
+attach the updated VEGINSTR drive. Follow **Set up → Connect over SSH** to run
+`enable-ssh.ps1` again in administrator PowerShell. In the trusted Windows console, read
+`C:\ProgramData\ssh\ssh_host_ed25519_key.pub` and paste the public key into
+Canopy to verify the guest's identity. Each Windows VM has a separate browser
+SSH key whose private half stays on its node.
+
+Each terminal is bound to the owner session, machine and workspace. Canopy
+allows one open terminal per machine. A terminal expires after one hour or
+when its browser stops polling for twenty seconds. Stopping or freezing the
+workspace also closes the terminal. The hub keeps terminal data in memory
+for delivery during the session.
+
 ## Workspace-to-workspace SSH
 
 Every workspace runs OpenSSH and accepts the fleet workspace identity, so

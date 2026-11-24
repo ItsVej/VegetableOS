@@ -4,7 +4,9 @@ param(
     [Parameter(Mandatory)][ipaddress]$GuestAddress,
     [Parameter(Mandatory)][ipaddress]$NodeAddress,
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9_-]{0,19}$')][string]$OwnerUser,
-    [Parameter(Mandatory)][string]$OwnerPublicKeys
+    [Parameter(Mandatory)][string]$OwnerPublicKeys,
+    # Optional single Ed25519 key the node uses for the Canopy browser shell as `veg`.
+    [string]$BrowserPublicKey
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,7 +24,22 @@ if ($GuestAddress.Equals($NodeAddress) -or -not (Get-NetIPAddress -IPAddress "$G
 $owner = Get-LocalUser -Name $OwnerUser
 if (-not $owner.Enabled) { throw 'The owner account must be enabled' }
 $keys = @(Get-Content -LiteralPath $OwnerPublicKeys | Where-Object { $_.Trim() })
-if (-not $keys.Count -or @($keys -notmatch '^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}(?: [ -~]*)?$').Count) {
+$browserUser = 'veg'
+$browserKey = $null
+if ($BrowserPublicKey) {
+    $lines = @(Get-Content -LiteralPath $BrowserPublicKey | Where-Object { $_.Trim() })
+    if ($lines.Count -ne 1 -or $lines[0] -cnotmatch '^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$') {
+        throw 'Expected one browser shell Ed25519 public key without options or comment'
+    }
+    $browserKey = $lines[0]
+    $blob = $browserKey.Split(' ')[1]
+    if (@($keys | Where-Object { @($_ -split ' ')[1] -ceq $blob }).Count) {
+        throw 'The browser shell key must differ from the owner keys'
+    }
+    if (-not (Get-LocalUser -Name $browserUser).Enabled) { throw 'The browser shell account must be enabled' }
+}
+if ((-not $keys.Count -and -not $browserKey) -or
+    @($keys -notmatch '^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}(?: [ -~]*)?$').Count) {
     throw 'Expected owner Ed25519 public keys without authorized_keys options'
 }
 if (Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object Enabled -ne 'True') {
@@ -79,6 +96,8 @@ $config = Join-Path $sshDir 'sshd_config'
 $next = Join-Path $sshDir ([guid]::NewGuid().ToString())
 $nextKeys = Join-Path $sshDir ([guid]::NewGuid().ToString())
 $keyFile = Join-Path $sshDir 'vegetableos_owner_keys'
+$nextBrowser = Join-Path $sshDir ([guid]::NewGuid().ToString())
+$browserFile = Join-Path $sshDir 'vegetableos_browser_keys'
 $oldConfig = if (Test-Path -LiteralPath $config) {
     Assert-WorkspaceSshPath -Path $config
     [IO.File]::ReadAllBytes($config)
@@ -87,16 +106,36 @@ $oldKeys = if (Test-Path -LiteralPath $keyFile) {
     Assert-WorkspaceSshPath -Path $keyFile
     [IO.File]::ReadAllBytes($keyFile)
 }
+$oldBrowser = if (Test-Path -LiteralPath $browserFile) {
+    Assert-WorkspaceSshPath -Path $browserFile
+    [IO.File]::ReadAllBytes($browserFile)
+}
 try {
-    $keys | Set-Content -Encoding ASCII -LiteralPath $nextKeys
+    if ($keys.Count) { $keys | Set-Content -Encoding ASCII -LiteralPath $nextKeys }
+    else { [IO.File]::WriteAllText($nextKeys, '') }
     & icacls.exe $nextKeys /setowner '*S-1-5-32-544'
     if ($LASTEXITCODE -ne 0) { throw 'Cannot set the owner SSH key file owner' }
     & icacls.exe $nextKeys /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F'
     if ($LASTEXITCODE -ne 0) { throw 'Cannot secure the owner SSH key file' }
     $keyPath = $keyFile.Replace('\', '/')
-    @"
+    $allowUsers = @(if ($keys.Count) { $OwnerUser })
+    $browserPolicy = ''
+    if ($browserKey) {
+        # restrict denies forwarding, agent, X11 and user rc; pty allows the terminal.
+        "restrict,pty $browserKey" | Set-Content -Encoding ASCII -LiteralPath $nextBrowser
+        & icacls.exe $nextBrowser /setowner '*S-1-5-32-544'
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot set the browser SSH key file owner' }
+        & icacls.exe $nextBrowser /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F'
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot secure the browser SSH key file' }
+        if ($allowUsers -notcontains $browserUser) { $allowUsers += $browserUser }
+        # Owner keys keep their account. The browser key only ever signs in as veg.
+        $browserKeyFiles = @(if ($keys.Count -and $OwnerUser -eq $browserUser) { "`"$keyPath`"" }) +
+            "`"$($browserFile.Replace('\', '/'))`""
+        $browserPolicy = "`nMatch User $browserUser`n    AuthorizedKeysFile $($browserKeyFiles -join ' ')"
+    }
+    $sshdConfig = @"
 ListenAddress $GuestAddress
-AllowUsers $OwnerUser
+AllowUsers $($allowUsers -join ' ')
 AuthorizedKeysFile "$keyPath"
 AuthenticationMethods publickey
 PubkeyAuthentication yes
@@ -109,12 +148,15 @@ GatewayPorts no
 PermitTunnel no
 X11Forwarding no
 Subsystem sftp sftp-server.exe
-"@ | Set-Content -Encoding ASCII -LiteralPath $next
+"@
+    $sshdConfig + $browserPolicy | Set-Content -Encoding ASCII -LiteralPath $next
     & $sshd -t -f $next
     if ($LASTEXITCODE -ne 0) { throw 'Invalid Windows OpenSSH configuration' }
     & icacls.exe $next /setowner '*S-1-5-32-544'
     if ($LASTEXITCODE -ne 0) { throw 'Cannot set the SSH configuration file owner' }
     Move-Item -LiteralPath $nextKeys -Destination $keyFile -Force
+    if ($browserKey) { Move-Item -LiteralPath $nextBrowser -Destination $browserFile -Force }
+    elseif ($null -ne $oldBrowser) { Remove-Item -LiteralPath $browserFile -Force }
     Move-Item -LiteralPath $next -Destination $config -Force
 
     $rule = @{
@@ -146,10 +188,12 @@ Subsystem sftp sftp-server.exe
     else { Remove-Item -LiteralPath $config -Force -ErrorAction SilentlyContinue }
     if ($null -ne $oldKeys) { [IO.File]::WriteAllBytes($keyFile, $oldKeys) }
     else { Remove-Item -LiteralPath $keyFile -Force -ErrorAction SilentlyContinue }
+    if ($null -ne $oldBrowser) { [IO.File]::WriteAllBytes($browserFile, $oldBrowser) }
+    else { Remove-Item -LiteralPath $browserFile -Force -ErrorAction SilentlyContinue }
     if ($null -ne $oldConfig) { Restart-Service sshd -ErrorAction SilentlyContinue }
     throw
 } finally {
-    Remove-Item -LiteralPath $next, $nextKeys -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $next, $nextKeys, $nextBrowser -ErrorAction SilentlyContinue
 }
 
 $remoteUsers = Get-LocalGroup -SID 'S-1-5-32-555'

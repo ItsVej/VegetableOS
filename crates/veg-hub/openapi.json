@@ -3279,6 +3279,147 @@
         "summary": "POST /owner/nodes/{node}/workspaces/{name}/restore"
       }
     },
+    "/owner/nodes/{node}/workspaces/{name}/shell": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-vegetableos-terminal",
+            "required": true,
+            "schema": {
+              "const": "1"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": ["open", "poll", "close"]
+                  },
+                  "cols": {
+                    "maximum": 512,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "host_key": {
+                    "maxLength": 512,
+                    "type": "string"
+                  },
+                  "input": {
+                    "maxLength": 8192,
+                    "pattern": "^([a-f0-9]{2})*$",
+                    "type": "string"
+                  },
+                  "rows": {
+                    "maximum": 256,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "session": {
+                    "pattern": "^[a-f0-9]{48}$",
+                    "type": "string"
+                  },
+                  "windows": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["action", "windows"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "message": {
+                      "type": ["string", "null"]
+                    },
+                    "output": {
+                      "description": "Hex-encoded terminal bytes",
+                      "type": "string"
+                    },
+                    "session": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": ["waiting", "open", "closed"]
+                    }
+                  },
+                  "required": ["state"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/workspaces/{name}/shell"
+      }
+    },
     "/owner/nodes/{node}/workspaces/{name}/skills": {
       "get": {
         "parameters": [

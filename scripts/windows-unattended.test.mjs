@@ -31,3 +31,48 @@ test("Windows context sync starts without an interactive terminal window", () =>
   assert.match(enable, /--headless.*-NonInteractive/);
   assert.match(enable, /New-ScheduledTaskAction -Execute \$consoleHost/);
 });
+
+test("Windows browser shell key stays restricted to veg and keeps owner SSH unchanged", () => {
+  const access = readFileSync("templates/windows-11/configure-access.ps1", "utf8");
+  const enable = readFileSync("templates/windows-11/enable-ssh.ps1", "utf8");
+  const finish = readFileSync("templates/windows-11/finish-setup.ps1", "utf8");
+  const check = readFileSync("templates/windows-11/check-access.ps1", "utf8");
+  const bare = "'^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$'";
+  assert.match(
+    access,
+    /\[Parameter\(Mandatory\)\]\[string\]\$OwnerPublicKeys,\s+#[^\n]*\n\s+\[string\]\$BrowserPublicKey\n\)/,
+  );
+  assert.ok(access.includes(`$lines.Count -ne 1 -or $lines[0] -cnotmatch ${bare}`));
+  assert.match(access, /\$browserUser = 'veg'/);
+  assert.match(access, /"restrict,pty \$browserKey"/);
+  assert.match(access, /The browser shell key must differ from the owner keys/);
+  // The owner policy, including its RDP tunnel, is unchanged when no browser key is supplied.
+  assert.match(access, /AllowTcpForwarding local\nPermitOpen 127\.0\.0\.1:3389\n/);
+  assert.match(access, /\$allowUsers = @\(if \(\$keys\.Count\) \{ \$OwnerUser \}\)/);
+  assert.match(access, /\$browserPolicy = ''/);
+  assert.match(access, /Match User \$browserUser`n {4}AuthorizedKeysFile/);
+  assert.match(access, /if \(\$keys\.Count -and \$OwnerUser -eq \$browserUser\)/);
+  assert.match(
+    access,
+    /elseif \(\$null -ne \$oldBrowser\) \{ Remove-Item -LiteralPath \$browserFile -Force \}/,
+  );
+  assert.match(
+    access,
+    /if \(\$null -ne \$oldBrowser\) \{ \[IO\.File\]::WriteAllBytes\(\$browserFile, \$oldBrowser\) \}/,
+  );
+  assert.match(
+    enable,
+    /browser-key\.txt[\s\S]*BrowserPublicKey = \$browser[\s\S]*elseif[\s\S]*Configure an Ed25519 owner public key/,
+  );
+  assert.match(
+    finish,
+    /owner-keys\.txt'\) -Raw\) -or\s+\(Test-Path -LiteralPath \(Join-Path \$drive 'browser-key\.txt'\)/,
+  );
+  assert.match(check, /vegetableos_browser_keys[\s\S]*\^restrict,pty ssh-ed25519/);
+  const context = readFileSync("crates/veg-node/src/windows_context.rs", "utf8");
+  assert.match(
+    context,
+    /if !browser_key\.is_empty\(\) \{\s*windows_setup::private_file\(&disc\.join\("browser-key\.txt"\), browser_key\.as_bytes\(\)\)/,
+  );
+  assert.doesNotMatch(context, /\("[^"]*", [^)]*private/);
+});

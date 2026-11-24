@@ -200,6 +200,30 @@ fn extend_paths(spec: &mut Value) {
     spec["paths"]["/owner/models"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
         ["properties"]["routing"] = json!({"$ref":"#/components/schemas/AccountRouting"});
     spec["paths"]["/owner/models/routing"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/AccountRouting"}}}});
+    shell_path(spec);
+}
+fn shell_path(spec: &mut Value) {
+    let shell = &mut spec["paths"]["/owner/nodes/{node}/workspaces/{name}/shell"]["post"];
+    shell["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{
+    "type":"object","additionalProperties":false,"required":["action","windows"],"properties":{
+        "action":{"enum":["open","poll","close"]},"windows":{"type":"boolean"},
+        "session":{"type":"string","pattern":"^[a-f0-9]{48}$"},
+        "host_key":{"type":"string","maxLength":512},
+        "input":{"type":"string","maxLength":8192,"pattern":"^([a-f0-9]{2})*$"},
+        "cols":{"type":"integer","minimum":1,"maximum":512},
+        "rows":{"type":"integer","minimum":1,"maximum":256}
+    }}}}});
+    shell["responses"]["200"]["content"]["application/json"]["schema"] = json!({
+    "type":"object","required":["state"],"properties":{
+        "session":{"type":"string"},"state":{"enum":["waiting","open","closed"]},
+        "output":{"type":"string","description":"Hex-encoded terminal bytes"},
+        "message":{"type":["string","null"]}
+    }});
+    if let Some(parameters) = shell["parameters"].as_array_mut() {
+        parameters.push(json!({
+            "name":"x-vegetableos-terminal","in":"header","required":true,"schema":{"const":"1"}
+        }));
+    }
 }
 /// Fleet update progress: server-observed phases only.
 fn update_schemas(schemas: &mut Value) {

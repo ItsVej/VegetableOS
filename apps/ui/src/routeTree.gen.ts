@@ -27,6 +27,7 @@ import { Route as WorkspacesNodeWorkspaceAgentContextRouteImport } from './route
 import { Route as WorkspacesNodeWorkspaceNetworkRouteImport } from './routes/workspaces/$node.$workspace.network'
 import { Route as WorkspacesNodeWorkspaceSettingsRouteImport } from './routes/workspaces/$node.$workspace.settings'
 import { Route as WorkspacesNodeWorkspaceSetupRouteImport } from './routes/workspaces/$node.$workspace.setup'
+import { Route as WorkspacesNodeWorkspaceTerminalRouteImport } from './routes/workspaces/$node.$workspace.terminal'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -123,6 +124,12 @@ const WorkspacesNodeWorkspaceSetupRoute =
     path: '/setup',
     getParentRoute: () => WorkspacesNodeWorkspaceRoute,
   } as any)
+const WorkspacesNodeWorkspaceTerminalRoute =
+  WorkspacesNodeWorkspaceTerminalRouteImport.update({
+    id: '/terminal',
+    path: '/terminal',
+    getParentRoute: () => WorkspacesNodeWorkspaceRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -142,6 +149,7 @@ export interface FileRoutesByFullPath {
   '/workspaces/$node/$workspace/network': typeof WorkspacesNodeWorkspaceNetworkRoute
   '/workspaces/$node/$workspace/settings': typeof WorkspacesNodeWorkspaceSettingsRoute
   '/workspaces/$node/$workspace/setup': typeof WorkspacesNodeWorkspaceSetupRoute
+  '/workspaces/$node/$workspace/terminal': typeof WorkspacesNodeWorkspaceTerminalRoute
   '/workspaces/$node/$workspace/': typeof WorkspacesNodeWorkspaceIndexRoute
 }
 export interface FileRoutesByTo {
@@ -161,6 +169,7 @@ export interface FileRoutesByTo {
   '/workspaces/$node/$workspace/network': typeof WorkspacesNodeWorkspaceNetworkRoute
   '/workspaces/$node/$workspace/settings': typeof WorkspacesNodeWorkspaceSettingsRoute
   '/workspaces/$node/$workspace/setup': typeof WorkspacesNodeWorkspaceSetupRoute
+  '/workspaces/$node/$workspace/terminal': typeof WorkspacesNodeWorkspaceTerminalRoute
   '/workspaces/$node/$workspace': typeof WorkspacesNodeWorkspaceIndexRoute
 }
 export interface FileRoutesById {
@@ -182,6 +191,7 @@ export interface FileRoutesById {
   '/workspaces/$node/$workspace/network': typeof WorkspacesNodeWorkspaceNetworkRoute
   '/workspaces/$node/$workspace/settings': typeof WorkspacesNodeWorkspaceSettingsRoute
   '/workspaces/$node/$workspace/setup': typeof WorkspacesNodeWorkspaceSetupRoute
+  '/workspaces/$node/$workspace/terminal': typeof WorkspacesNodeWorkspaceTerminalRoute
   '/workspaces/$node/$workspace/': typeof WorkspacesNodeWorkspaceIndexRoute
 }
 export interface FileRouteTypes {
@@ -204,6 +214,7 @@ export interface FileRouteTypes {
     | '/workspaces/$node/$workspace/network'
     | '/workspaces/$node/$workspace/settings'
     | '/workspaces/$node/$workspace/setup'
+    | '/workspaces/$node/$workspace/terminal'
     | '/workspaces/$node/$workspace/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -223,6 +234,7 @@ export interface FileRouteTypes {
     | '/workspaces/$node/$workspace/network'
     | '/workspaces/$node/$workspace/settings'
     | '/workspaces/$node/$workspace/setup'
+    | '/workspaces/$node/$workspace/terminal'
     | '/workspaces/$node/$workspace'
   id:
     | '__root__'
@@ -243,6 +255,7 @@ export interface FileRouteTypes {
     | '/workspaces/$node/$workspace/network'
     | '/workspaces/$node/$workspace/settings'
     | '/workspaces/$node/$workspace/setup'
+    | '/workspaces/$node/$workspace/terminal'
     | '/workspaces/$node/$workspace/'
   fileRoutesById: FileRoutesById
 }
@@ -390,6 +403,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspacesNodeWorkspaceSetupRouteImport
       parentRoute: typeof WorkspacesNodeWorkspaceRoute
     }
+    '/workspaces/$node/$workspace/terminal': {
+      id: '/workspaces/$node/$workspace/terminal'
+      path: '/terminal'
+      fullPath: '/workspaces/$node/$workspace/terminal'
+      preLoaderRoute: typeof WorkspacesNodeWorkspaceTerminalRouteImport
+      parentRoute: typeof WorkspacesNodeWorkspaceRoute
+    }
   }
 }
 
@@ -398,6 +418,7 @@ interface WorkspacesNodeWorkspaceRouteChildren {
   WorkspacesNodeWorkspaceNetworkRoute: typeof WorkspacesNodeWorkspaceNetworkRoute
   WorkspacesNodeWorkspaceSettingsRoute: typeof WorkspacesNodeWorkspaceSettingsRoute
   WorkspacesNodeWorkspaceSetupRoute: typeof WorkspacesNodeWorkspaceSetupRoute
+  WorkspacesNodeWorkspaceTerminalRoute: typeof WorkspacesNodeWorkspaceTerminalRoute
   WorkspacesNodeWorkspaceIndexRoute: typeof WorkspacesNodeWorkspaceIndexRoute
 }
 
@@ -408,6 +429,7 @@ const WorkspacesNodeWorkspaceRouteChildren: WorkspacesNodeWorkspaceRouteChildren
     WorkspacesNodeWorkspaceNetworkRoute: WorkspacesNodeWorkspaceNetworkRoute,
     WorkspacesNodeWorkspaceSettingsRoute: WorkspacesNodeWorkspaceSettingsRoute,
     WorkspacesNodeWorkspaceSetupRoute: WorkspacesNodeWorkspaceSetupRoute,
+    WorkspacesNodeWorkspaceTerminalRoute: WorkspacesNodeWorkspaceTerminalRoute,
     WorkspacesNodeWorkspaceIndexRoute: WorkspacesNodeWorkspaceIndexRoute,
   }
 

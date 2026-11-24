@@ -24,7 +24,7 @@ mdns-sd = { version = "0.17", default-features = false }
 serde_json.workspace = true
 serde.workspace = true
 tempfile = "3"
-rustix = { version = "1", features = ["fs", "net"] }
+rustix = { version = "1", features = ["fs", "net", "pty", "termios"] }
 zeroize = "1"
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
 

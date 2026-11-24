@@ -36,7 +36,7 @@ pub(crate) fn hub_addresses() -> Result<Vec<std::net::SocketAddr>, String> {
     veg_node::fleet::hub_addresses(media["fleet_id"].as_str().unwrap_or_default())
 }
 
-fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, String> {
+pub(crate) fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, String> {
     let body = serde_json::to_vec(value).map_err(|e| e.to_string())?;
     if body.len() > 8 * 1024 * 1024 {
         return Err("telemetry exceeds ingress bound".into());
@@ -288,6 +288,7 @@ pub(crate) fn serve() -> Result<(), String> {
     }
     crate::panic::remove_task_templates()?;
     let mut agent = Agent::new();
+    std::thread::spawn(crate::browser_shell::serve);
     std::thread::spawn(|| {
         loop {
             let tasks =
