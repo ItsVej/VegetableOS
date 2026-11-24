@@ -17,13 +17,23 @@ if ($Background) {
         [IO.Directory]::CreateDirectory($destinationRoot, $acl) | Out-Null
     }
     Assert-WorkspaceSshPath -Path $destinationRoot -Directory
+    $fileAcl = New-Object Security.AccessControl.FileSecurity
+    $fileAcl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)')
     foreach ($file in 'enable-ssh.ps1', 'configure-access.ps1', 'check-access.ps1', 'ssh-directory.ps1',
             'ssh.json', 'owner-keys.txt', 'browser-key.txt') {
         $source = Join-Path $PSScriptRoot $file
         $destination = Join-Path $destinationRoot $file
         if (Test-Path -LiteralPath $destination) { Assert-WorkspaceSshPath -Path $destination }
         if (Test-Path -LiteralPath $source -PathType Leaf) {
-            Copy-Item -LiteralPath $source -Destination $destination -Force
+            $pending = Join-Path $destinationRoot ([guid]::NewGuid().ToString())
+            try {
+                $bytes = [IO.File]::ReadAllBytes($source)
+                $stream = [IO.File]::Create($pending, 4096, [IO.FileOptions]::None, $fileAcl)
+                try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+                Move-Item -LiteralPath $pending -Destination $destination -Force
+            } finally {
+                Remove-Item -LiteralPath $pending -Force -ErrorAction SilentlyContinue
+            }
         } elseif ($file -eq 'browser-key.txt') {
             Remove-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue
         } else {
@@ -72,6 +82,7 @@ if ($config.id -cmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$') {
     $key = $match.Groups[1].Value
     # Send only the public key over this VM's console, outside the guest network.
     $port = [System.IO.Ports.SerialPort]::new('COM1', 115200)
+    $port.WriteTimeout = 2000
     try {
         $port.Open()
         $port.WriteLine('')
