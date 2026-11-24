@@ -154,7 +154,8 @@ function WindowsSshSetup({
       <ol>
         {contextSupported && (
           <li>
-            New workspaces set up OpenSSH at first sign-in. For an existing workspace, open the console from{" "}
+            New workspaces set up OpenSSH at first sign-in. For an existing workspace, restart it to load the
+            updated VEGINSTR drive. Open the console from{" "}
             <Link
               to="/workspaces/$node/$workspace/setup"
               params={{ node, workspace: name }}
@@ -163,14 +164,14 @@ function WindowsSshSetup({
             >
               Set up
             </Link>
-            , open administrator PowerShell in the VEGINSTR drive and run:
+            , open administrator PowerShell in the VEGINSTR drive and run this command.
             <pre>
               <code>{String.raw`powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\enable-ssh.ps1`}</code>
             </pre>
           </li>
         )}
         <li>
-          In that same console, which you opened yourself rather than over the network, print the host key:
+          Print the host public key in the graphical console.
           <pre>
             <code>{String.raw`Get-Content C:\ProgramData\ssh\ssh_host_ed25519_key.pub`}</code>
           </pre>
@@ -197,7 +198,7 @@ function WindowsSshSetup({
       />
       {invalid && (
         <p id="windows-host-key-error" role="alert">
-          That is not an Ed25519 host key. Paste one line that starts with <code>ssh-ed25519</code>.
+          Paste the Ed25519 host public key line starting with <code>ssh-ed25519</code>.
         </p>
       )}
     </div>
