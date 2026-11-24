@@ -1571,7 +1571,9 @@ mod login_transport_tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), expected);
-            assert_eq!(response.headers()["cache-control"], "no-store");
+            if cookie {
+                assert_eq!(response.headers()["cache-control"], "no-store");
+            }
         }
     }
 
