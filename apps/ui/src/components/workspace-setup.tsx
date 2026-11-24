@@ -86,8 +86,8 @@ function WindowsWorkspaceAccess({ node, name }: { node: string; name: string }) 
     <details className="disclosure">
       <summary>Connect over SSH</summary>
       <p>
-        Windows sets up OpenSSH with the machine owner’s SSH keys at first sign-in. To refresh the keys,
-        open administrator PowerShell in the VEGINSTR drive.
+        Windows sets up OpenSSH with the machine owner’s SSH keys at first sign-in. To refresh the keys, open
+        administrator PowerShell in the VEGINSTR drive.
       </p>
       <pre>
         <code>{String.raw`powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\enable-ssh.ps1`}</code>
@@ -98,8 +98,8 @@ function WindowsWorkspaceAccess({ node, name }: { node: string; name: string }) 
       </p>
       <p>
         Replace <code>NODE_SSH_ALIAS</code> with your SSH connection to this node. The node account needs
-        passwordless sudo for the proxy command. Use your Windows username if it differs from{" "}
-        <code>veg</code>.
+        passwordless sudo for the proxy command. Use your Windows username if it differs from <code>veg</code>
+        .
       </p>
       <pre>
         <code>{`ssh -t -o 'ProxyCommand=ssh -T NODE_SSH_ALIAS sudo -n /usr/bin/veg-node windows-ssh ${name}' -o StrictHostKeyChecking=yes -o HostKeyAlias=${alias} veg@${alias} powershell.exe`}</code>

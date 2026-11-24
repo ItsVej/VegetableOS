@@ -25,8 +25,14 @@ test("Windows setup applies networking before first sign-in and clears autologon
   assert.equal(connect.match(/VEGETABLEOS_TOOLS/g)?.length, 1);
   assert.match(connect, /Get-FileHash[\s\S]*-ine \$tool\.sha256/);
   assert.match(connect, /connect login --headless/);
+  // PowerShell names ignore case: reassigning $stage would break the validated $Stage.
+  assert.equal(connect.match(/\$stage\b/gi)?.length, 2);
+  assert.doesNotMatch(connect, /\$stage\s*=/i);
   assert.match(connect, /up --connect --no-lan --yes \| Out-Null/);
-  assert.match(connect, /^[\x00-\x7f]*$/);
+  assert.ok(
+    [...connect].every((c) => c.charCodeAt(0) < 128),
+    "connect-t3.ps1 must stay ASCII",
+  );
   assert.doesNotMatch(readFileSync("templates/windows-11/tools.json", "utf8"), /'@/);
   assert.doesNotMatch(answer, /AcceptEula|SkipMachineOOBE|SkipUserOOBE|ProductKey/);
 });

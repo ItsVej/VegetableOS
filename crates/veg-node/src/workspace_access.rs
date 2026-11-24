@@ -581,6 +581,15 @@ fn managed_windows_t3(
         for stage in ["login", "up"] {
             let lifecycle = crate::workspace::operation_lock_within(Duration::from_secs(20))?;
             crate::panic::allow_operations()?;
+            #[cfg(test)]
+            if let Some(result) =
+                crate::panic::effect("t3-login-exec", json!({"stage":stage,"windows":true}))
+            {
+                result?;
+                continue;
+            }
+            // Readiness first: attempts before Windows SSH exists do not use the rate limit.
+            let (mut command, _hosts) = crate::browser_shell::windows_command(workspace)?;
             if stage == "login" {
                 check_rate(&db, "owner", workspace, 5)?;
                 audit(
@@ -594,14 +603,6 @@ fn managed_windows_t3(
             if cancelled.load(Ordering::Relaxed) {
                 return Err("T3 login cancelled".into());
             }
-            #[cfg(test)]
-            if let Some(result) =
-                crate::panic::effect("t3-login-exec", json!({"stage":stage,"windows":true}))
-            {
-                result?;
-                continue;
-            }
-            let (mut command, _hosts) = crate::browser_shell::windows_command(workspace)?;
             // The default Windows shell passes this to PowerShell, which reads the script from stdin.
             command.args([
                 "powershell.exe",
@@ -1523,6 +1524,17 @@ pub(crate) fn sanitise_t3_tail(bytes: &[u8]) -> String {
             "T3 runtime missing" => Some("T3 runtime missing"),
         "T3 runtime install already locked; if no installation is running remove .0.1.11.install.lock and retry" => Some("T3 runtime install already locked; if no installation is running remove .0.1.11.install.lock and retry"),
         "T3 runtime requires Linux x86_64" => Some("T3 runtime requires Linux x86_64"),
+            // Fixed Windows install failures from connect-t3.ps1.
+            line @ ("Could not download git"
+            | "Could not download t3"
+            | "SHA-256 mismatch for git"
+            | "SHA-256 mismatch for t3"
+            | "Could not extract git"
+            | "Could not extract t3"
+            | "Missing git executable"
+            | "Missing t3 executable"
+            | "Incomplete git installation; remove it and retry"
+            | "Incomplete t3 installation; remove it and retry") => Some(line),
             "Permission denied" => Some("Permission denied"),
             "Connection refused" => Some("Connection refused"),
             "Incomplete T3 runtime exists; move it aside and retry" => {
@@ -1542,4 +1554,8 @@ fn t3_error_tail_discards_secrets_urls_controls_and_long_lines() {
     assert_eq!(sanitise_t3_tail(b"Permission denied\nhttps://evil/?token=secret\nCode: ABCD-EFGH\nBearer token\n\x1b[31msecret\nConnection refused"), "Permission denied; Connection refused");
     assert_eq!(sanitise_t3_tail("secret".repeat(9000).as_bytes()), "");
     assert_eq!(sanitise_t3_tail(b"Permission denied secret"), "");
+    assert_eq!(
+        sanitise_t3_tail(b"SHA-256 mismatch for t3\r\nAt line:30 char:17\r\n+ C:\\Users\\veg\r\n"),
+        "SHA-256 mismatch for t3"
+    );
 }
