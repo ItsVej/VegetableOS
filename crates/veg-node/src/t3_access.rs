@@ -15,9 +15,23 @@ pub(crate) fn addresses() -> Result<Vec<String>, String> {
 }
 /// Host-to-guest SSH exception on every node: the peer relay reaches guest sshd.
 pub(crate) fn ssh_addresses() -> Result<Vec<String>, String> {
-    existing_addresses(crate::workspace::allocations()?, |name| {
+    let mut addresses = existing_addresses(crate::workspace::allocations()?, |name| {
         crate::workspace::get_instance(name).map(|instance| instance.is_some())
-    })
+    })?;
+    for (name, address) in crate::workspace::windows_allocations()? {
+        if let Some(instance) = crate::incus::api("GET", &format!("/instances/{name}"), None, true)?
+            && crate::windows_workspace::is_pilot(&instance)
+            && crate::windows_workspace::validate(&instance, &name, Some(&address)).is_ok()
+            && instance["expanded_devices"]["eth0"]["ipv4.address"] == address
+        {
+            addresses.push(address);
+        }
+    }
+    Ok(addresses)
+}
+
+pub(crate) fn windows_owner_keys() -> Result<String, String> {
+    owner_keys(false)
 }
 fn existing_addresses(
     allocations: Vec<(String, String)>,

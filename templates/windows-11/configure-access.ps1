@@ -65,6 +65,15 @@ if (-not (Test-Path -LiteralPath $sshDir)) {
 Assert-WorkspaceSshPath -Path $sshDir -Directory
 & (Join-Path (Split-Path $sshd) 'ssh-keygen.exe') -A
 if ($LASTEXITCODE -ne 0) { throw 'Cannot provision SSH host keys' }
+foreach ($key in Get-ChildItem -LiteralPath $sshDir -Filter 'ssh_host_*_key' -Force) {
+    if ($key.PSIsContainer -or ($key.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected Windows OpenSSH host key path'
+    }
+    # ssh-keygen grants its caller access. sshd runs as SYSTEM and rejects those keys.
+    $acl = New-Object Security.AccessControl.FileSecurity
+    $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)')
+    [IO.File]::SetAccessControl($key.FullName, $acl)
+}
 
 $config = Join-Path $sshDir 'sshd_config'
 $next = Join-Path $sshDir ([guid]::NewGuid().ToString())

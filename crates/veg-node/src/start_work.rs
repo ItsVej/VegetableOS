@@ -391,6 +391,7 @@ fn list_windows_pilots(instances: &Value) -> Vec<Value> {
                 "cpus": config["limits.cpu"].as_str(),
                 "memory": config["limits.memory"].as_str(),
                 "unattended": crate::windows_setup::enabled(instance),
+                "context_supported": crate::windows_setup::identity(instance).is_ok(),
                 "delete_supported": true,
                 "network_attached": instance["expanded_devices"].as_object()
                     .map(|devices| devices.values().any(|device| device["type"] == "nic"))
@@ -432,6 +433,7 @@ fn windows_pilot_listing_requires_explicit_opt_in_and_a_windows_vm() {
     let mut networked = pilot.clone();
     networked["name"] = json!("windows-with-nic");
     networked["expanded_devices"]["eth0"] = json!({"type":"nic"});
+    networked["config"]["volatile.uuid"] = json!("ae994ccb-9a08-474f-a4fd-61549391c1b5");
     networked["config"][crate::windows_setup::CONFIG] = json!(crate::windows_setup::VERSION);
     let mut unlisted = pilot.clone();
     unlisted["config"] = json!({});
@@ -455,8 +457,8 @@ fn windows_pilot_listing_requires_explicit_opt_in_and_a_windows_vm() {
             invalid_name
         ])),
         vec![
-            json!({"name":"win11-pilot","state":"Stopped","cpus":"2","memory":"6GiB","network_attached":false,"unattended":false,"delete_supported":true}),
-            json!({"name":"windows-with-nic","state":"Stopped","cpus":"2","memory":"6GiB","network_attached":true,"unattended":true,"delete_supported":true})
+            json!({"name":"win11-pilot","state":"Stopped","cpus":"2","memory":"6GiB","network_attached":false,"unattended":false,"context_supported":false,"delete_supported":true}),
+            json!({"name":"windows-with-nic","state":"Stopped","cpus":"2","memory":"6GiB","network_attached":true,"unattended":true,"context_supported":true,"delete_supported":true})
         ]
     );
 }

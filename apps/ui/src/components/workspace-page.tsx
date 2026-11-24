@@ -66,7 +66,8 @@ export function WorkspacePage({
   const action = useWorkspaceAction(node, name, selected?.state, kind);
   const navigate = useNavigate();
   const running = selected?.state === "Running";
-  const sections = kind === "windows" ? tabs.filter(([id]) => id !== "agent-context") : tabs;
+  const sections =
+    kind === "windows" && !windows?.context_supported ? tabs.filter(([id]) => id !== "agent-context") : tabs;
   if (windows && kind === "windows" && !sections.some(([id]) => id === tab))
     return <Navigate to={tabPath("setup")} params={{ node, workspace: name }} search={{ kind }} replace />;
   return (

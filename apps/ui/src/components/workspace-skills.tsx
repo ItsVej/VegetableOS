@@ -32,7 +32,7 @@ export function targetSkill(skill: Skill, workspace: string, enabled: boolean): 
       : [...new Set([...(skill.excluded_workspaces ?? []), workspace])],
   };
 }
-export function WorkspaceSkills({ workspace }: { workspace: string }) {
+export function WorkspaceSkills({ workspace, kind }: { workspace: string; kind?: "windows" | undefined }) {
   const id = useId();
   const client = useQueryClient();
   const query = useInstructions();
@@ -46,6 +46,7 @@ export function WorkspaceSkills({ workspace }: { workspace: string }) {
       ) as Promise<{ state: string; skills: { name: string; description: string; location: string }[] }>,
     refetchInterval: 60000,
     retry: false,
+    enabled: kind !== "windows",
   });
   const [draft, setDraft] = useState<Configuration | null>(null);
   const [skill, setSkill] = useState<Skill>({ name: "", repo: "", subpath: "", commit: "", enabled: true });
@@ -81,35 +82,44 @@ export function WorkspaceSkills({ workspace }: { workspace: string }) {
         Changes here apply only to this workspace. Update or remove a skill everywhere in{" "}
         <a href={GLOBAL_INSTRUCTIONS_HREF}>Global instructions</a>.
       </p>
-      <h4>
-        Installed in this workspace
-        {installed.data?.state === "running" && ` (${installed.data.skills.length})`}
-      </h4>
-      <p>Includes skills installed directly by you or an agent.</p>
-      {installed.isPending && <p>Checking installed skills…</p>}
-      {installed.isError && (
-        <p role="alert">
-          Could not read installed skills.{" "}
-          <button type="button" onClick={() => void installed.refetch()}>
-            Retry
-          </button>
+      {kind === "windows" ? (
+        <p>
+          Managed skills update while you are signed into Windows. Existing workspaces can enable updates from
+          the VEGINSTR drive.
         </p>
-      )}
-      {installed.data?.state === "stopped" && <p>Start this workspace to see its installed skills.</p>}
-      {installed.data?.state === "running" &&
-        (installed.data.skills.length ? (
-          <ul>
-            {installed.data.skills.map((s) => (
-              <li key={s.location}>
-                <strong>{s.name}</strong>
-                {s.description && <p>{s.description}</p>}
-                <code>{s.location}</code>
-              </li>
+      ) : (
+        <>
+          <h4>
+            Installed in this workspace
+            {installed.data?.state === "running" && ` (${installed.data.skills.length})`}
+          </h4>
+          <p>Includes skills installed directly by you or an agent.</p>
+          {installed.isPending && <p>Checking installed skills…</p>}
+          {installed.isError && (
+            <p role="alert">
+              Could not read installed skills.{" "}
+              <button type="button" onClick={() => void installed.refetch()}>
+                Retry
+              </button>
+            </p>
+          )}
+          {installed.data?.state === "stopped" && <p>Start this workspace to see its installed skills.</p>}
+          {installed.data?.state === "running" &&
+            (installed.data.skills.length ? (
+              <ul>
+                {installed.data.skills.map((s) => (
+                  <li key={s.location}>
+                    <strong>{s.name}</strong>
+                    {s.description && <p>{s.description}</p>}
+                    <code>{s.location}</code>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>No installed skills found.</p>
             ))}
-          </ul>
-        ) : (
-          <p>No installed skills found.</p>
-        ))}
+        </>
+      )}
       <h4>Managed skills</h4>
       {query.isError && <p role="alert">Could not load skills.</p>}
       {config && (

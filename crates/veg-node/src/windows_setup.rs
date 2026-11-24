@@ -20,7 +20,7 @@ const TOOLS: &str = include_str!("../../../templates/windows-11/tools.json");
 const INSTALL_TOOLS: &str = include_str!("../../../templates/windows-11/install-tools.ps1");
 const START_T3: &str = include_str!("../../../templates/windows-11/start-t3.ps1");
 
-fn identity(instance: &Value) -> Result<&str, String> {
+pub(crate) fn identity(instance: &Value) -> Result<&str, String> {
     instance["config"]["volatile.uuid"]
         .as_str()
         .filter(|id| veg_common::validation::valid_uuid(id))
@@ -123,7 +123,7 @@ fn render_answer(password: &str, license_reviewed: bool) -> Result<Zeroizing<Str
     ))
 }
 
-fn private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn private_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     fs::OpenOptions::new()
         .write(true)

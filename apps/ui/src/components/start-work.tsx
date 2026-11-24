@@ -54,6 +54,7 @@ export type Setup = {
         memory?: string | null;
         network_attached?: boolean | null;
         unattended?: boolean | null;
+        context_supported?: boolean;
         delete_supported?: boolean;
       }[]
     | null;

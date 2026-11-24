@@ -18,7 +18,15 @@ export function composedInstructions(global: string, addition: string) {
   }`;
 }
 
-export function WorkspaceAgents({ workspace }: { workspace: string }) {
+export function WorkspaceAgents({
+  workspace,
+  node = workspace.split("/")[0],
+  kind,
+}: {
+  workspace: string;
+  node?: string;
+  kind?: "windows" | undefined;
+}) {
   const id = useId();
   const client = useQueryClient();
   const query = useInstructions();
@@ -76,7 +84,11 @@ export function WorkspaceAgents({ workspace }: { workspace: string }) {
           </label>
           <details>
             <summary>What agents in this workspace read</summary>
-            <pre className="whitespace-pre-wrap">{composedInstructions(config.agents, text)}</pre>
+            <pre className="whitespace-pre-wrap">
+              {kind === "windows"
+                ? config.agents + (text ? `\n\n## Owner workspace instructions\n\n${text}` : "")
+                : composedInstructions(config.agents, text)}
+            </pre>
           </details>
           <Button onClick={() => void save()}>Save workspace instructions</Button>
           <Button variant="outline" onClick={() => void save(true)}>
@@ -96,7 +108,7 @@ export function WorkspaceAgents({ workspace }: { workspace: string }) {
         </fieldset>
       )}
       <p role="status">{saving ? "Saving instructions…" : status}</p>
-      {query.data && <DeliveryStatus config={query.data} node={workspace.split("/")[0]} />}
+      {query.data && <DeliveryStatus config={query.data} node={node} />}
     </section>
   );
 }

@@ -131,6 +131,26 @@ removes the setup disc and keeps the password in a root-only file for Canopy.
 Create workspaces from the sealed template. Keep any setup disc and live
 workspace disks out of template exports.
 
+### Instructions, skills and SSH
+
+The **Instructions** tab applies Global instructions, workspace additions and
+managed skills. The node supplies a private read-only drive named VEGINSTR. On
+first sign-in, new workspaces register a task that applies changes while the
+Windows user is signed in. For an existing workspace, start it and run
+`enable-context.ps1` from that drive as the account you use for T3 Code.
+Managed instructions extend the user-level files for Codex, Claude Code,
+OpenCode and Pi. Repository instructions and local skills stay in place.
+Some skills require tools or scripts specific to Linux.
+
+New workspaces set up Windows OpenSSH at first sign-in when the node has owner
+public keys. The OpenSSH optional feature may need internet access to install.
+For existing workspaces or after rotating keys, open administrator PowerShell
+in VEGINSTR and run `enable-ssh.ps1`. It configures Windows OpenSSH with the node
+owner's public keys and prints the workspace host key.
+Follow **Connect over SSH** in Canopy to pin that host key and connect through
+your existing node SSH account with passwordless sudo for the proxy command.
+The SSH proxy connects only to the named Windows workspace's port 22.
+
 In Canopy, open the Windows workspace and choose **Settings → Delete**,
 type its name, and approve the permanent deletion with your passkey under
 **Approvals**. This removes the VM, its data disk and their snapshots. If

@@ -9,6 +9,25 @@ Remove-ItemProperty -Path 'HKLM:\SYSTEM\Setup' -Name UnattendFile -ErrorAction S
 $cached = Join-Path $env:WINDIR 'Panther\unattend.xml'
 if (Test-Path -LiteralPath $cached) { Remove-Item -LiteralPath $cached -Force }
 
+try {
+    $context = @(Get-Volume -FileSystemLabel VEGINSTR -ErrorAction SilentlyContinue |
+        Where-Object { $_.DriveLetter -and $_.DriveType -eq 'CD-ROM' })
+    if ($context.Count -eq 1) {
+        $drive = '{0}:\' -f $context[0].DriveLetter
+        & (Join-Path $drive 'enable-context.ps1')
+        if (Get-Content -LiteralPath (Join-Path $drive 'owner-keys.txt') -Raw) {
+            $log = Join-Path $env:LOCALAPPDATA 'VegetableOS'
+            $ssh = Join-Path $drive 'enable-ssh.ps1'
+            Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden `
+                -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File `"$ssh`"" `
+                -RedirectStandardOutput (Join-Path $log 'ssh-setup.log') `
+                -RedirectStandardError (Join-Path $log 'ssh-setup-error.log')
+        }
+    }
+} catch {
+    Write-Warning 'Could not finish workspace access setup. See the Set up tab in Canopy.'
+}
+
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'start-t3.ps1')) {
     try {
         $destination = Join-Path $env:ProgramFiles 'VegetableOS\Setup'
