@@ -248,13 +248,6 @@ fn shell_directory(root: &Path, id: &str) -> PathBuf {
 
 /// Returns the verified private key the node uses for the owner's browser shell
 /// as the fixed Windows guest user `veg`. It never generates a key.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the Canopy browser shell connects with this identity"
-    )
-)]
 pub(crate) fn shell_identity(instance: &Value) -> Result<PathBuf, String> {
     let id = windows_setup::identity(instance)?;
     let root = Path::new(CREDENTIALS);

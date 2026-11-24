@@ -1540,6 +1540,42 @@ mod login_transport_tests {
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
     #[tokio::test]
+    async fn workspace_shell_requires_the_owner_cookie_and_same_origin_header() {
+        let inbox: Shared = Arc::default();
+        inbox
+            .lock()
+            .await
+            .relay
+            .seen
+            .insert("a".into(), crate::rollup::now());
+        let app = router_session(inbox, "/unused".into(), 0);
+        for (cookie, marker, expected) in [
+            (false, true, StatusCode::FORBIDDEN),
+            (true, false, StatusCode::FORBIDDEN),
+            (true, true, StatusCode::OK),
+        ] {
+            let mut req = Request::post("/owner/nodes/a/workspaces/demo/shell")
+                .header("content-type", "application/json");
+            if cookie {
+                req = req.header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)));
+            }
+            if marker {
+                req = req.header("x-vegetableos-terminal", "1");
+            }
+            let response = app
+                .clone()
+                .oneshot(
+                    req.body(Body::from(r#"{"action":"open","windows":false}"#))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected);
+            assert_eq!(response.headers()["cache-control"], "no-store");
+        }
+    }
+
+    #[tokio::test]
     async fn t3_routes_are_session_bound_ephemeral_and_not_cached() {
         for (method, suffix, action, fail) in [
             ("GET", "", "poll", false),
