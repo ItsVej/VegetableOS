@@ -1,6 +1,11 @@
 //! A read-only, per-workspace delivery disc. Windows applies it in the user's session.
 use crate::{incus::api, windows_setup, workspace};
 use serde_json::{Value, json};
+use std::{
+    fs,
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    path::{Path, PathBuf},
+};
 
 pub(crate) const DEVICE: &str = "context";
 const REVISION: &str = "user.vegetableos.context-revision";
@@ -11,6 +16,11 @@ const SSH: &str = include_str!("../../../templates/windows-11/enable-ssh.ps1");
 const CONFIGURE_SSH: &str = include_str!("../../../templates/windows-11/configure-access.ps1");
 const CHECK_SSH: &str = include_str!("../../../templates/windows-11/check-access.ps1");
 const SSH_ACL: &str = include_str!("../../../templates/windows-11/ssh-directory.ps1");
+/// Root-only directory documented for per-workspace Windows credentials.
+const CREDENTIALS: &str = "/var/lib/vegetableos/windows-credentials";
+const SHELL_KEY: &str = "id_ed25519";
+const SHELL_PUBLIC: &str = "id_ed25519.pub";
+const ED25519_PREFIX: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI";
 
 fn volume(instance: &Value) -> Result<String, String> {
     Ok(format!(
@@ -55,6 +65,12 @@ fn checked_volume(instance: &Value, path: &str, name: &str) -> Result<Option<Val
     Ok(current)
 }
 
+fn revision(payload: &str, ssh: &str, owner_keys: &str, browser_key: &str) -> String {
+    veg_common::identity::digest_hex(
+        format!("{payload}\n{INSTALL}\n{ENABLE}\n{SYNC}\n{SSH}\n{CONFIGURE_SSH}\n{CHECK_SSH}\n{SSH_ACL}\n{ssh}\n{owner_keys}\n{browser_key}").as_bytes(),
+    )
+}
+
 /// The caller holds the workspace lock and has validated the instance layout.
 pub(crate) fn deliver(name: &str, instance: &Value) -> Result<(), String> {
     let attached = attached(instance)?;
@@ -63,9 +79,8 @@ pub(crate) fn deliver(name: &str, instance: &Value) -> Result<(), String> {
     let address = crate::windows_workspace::reserved_address(name)?
         .ok_or("Windows workspace address unavailable")?;
     let ssh = json!({"address":address,"gateway":veg_common::egress::HOST}).to_string();
-    let revision = veg_common::identity::digest_hex(
-        format!("{payload}\n{INSTALL}\n{ENABLE}\n{SYNC}\n{SSH}\n{CONFIGURE_SSH}\n{CHECK_SSH}\n{SSH_ACL}\n{ssh}\n{owner_keys}").as_bytes(),
-    );
+    let browser_key = ensure_shell_key(instance)?;
+    let revision = revision(&payload, &ssh, &owner_keys, &browser_key);
     let volume = volume(instance)?;
     let path = format!("/storage-pools/workspaces/volumes/custom/{volume}");
     let existing = checked_volume(instance, &path, name)?;
@@ -76,7 +91,7 @@ pub(crate) fn deliver(name: &str, instance: &Value) -> Result<(), String> {
         let dir =
             tempfile::tempdir_in(workspace::runtime_directory()?).map_err(|e| e.to_string())?;
         let disc = dir.path().join("disc");
-        std::fs::create_dir(&disc).map_err(|e| e.to_string())?;
+        fs::create_dir(&disc).map_err(|e| e.to_string())?;
         for (file, text) in [
             ("context.json", payload.as_str()),
             ("install-context.ps1", INSTALL),
@@ -88,6 +103,7 @@ pub(crate) fn deliver(name: &str, instance: &Value) -> Result<(), String> {
             ("ssh-directory.ps1", SSH_ACL),
             ("ssh.json", ssh.as_str()),
             ("owner-keys.txt", owner_keys.as_str()),
+            ("browser-key.txt", browser_key.as_str()),
         ] {
             windows_setup::private_file(&disc.join(file), text.as_bytes())?;
         }
@@ -205,19 +221,200 @@ pub(crate) fn ssh_proxy(name: &str) -> Result<(), String> {
 }
 
 pub(crate) fn forget(name: &str, instance: &Value) -> Result<(), String> {
-    let volume = match volume(instance) {
-        Ok(volume) => volume,
+    let id = match windows_setup::identity(instance) {
+        Ok(id) => id,
         Err(_) if instance["expanded_devices"][DEVICE].is_null() => return Ok(()),
         Err(error) => return Err(error),
     };
-    let path = format!("/storage-pools/workspaces/volumes/custom/{volume}");
+    let path = format!(
+        "/storage-pools/workspaces/volumes/custom/{}",
+        volume(instance)?
+    );
     if checked_volume(instance, &path, name)?.is_some() {
         if attached(instance)? {
             detach(name)?;
         }
         api("DELETE", &path, None, false)?;
     }
+    let root = Path::new(CREDENTIALS);
+    crate::init::safe_path(&shell_directory(root, id))?;
+    forget_shell_key_in(root, id)
+}
+
+/// Per-workspace browser shell identity: `<credentials>/<volatile.uuid>.ssh`.
+fn shell_directory(root: &Path, id: &str) -> PathBuf {
+    root.join(format!("{id}.ssh"))
+}
+
+/// Returns the verified private key the node uses for the owner's browser shell
+/// as the fixed Windows guest user `veg`. It never generates a key.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the Canopy browser shell connects with this identity"
+    )
+)]
+pub(crate) fn shell_identity(instance: &Value) -> Result<PathBuf, String> {
+    let id = windows_setup::identity(instance)?;
+    let root = Path::new(CREDENTIALS);
+    crate::init::safe_path(&shell_directory(root, id).join(SHELL_KEY))?;
+    shell_identity_in(root, id)
+}
+
+/// Called under the workspace lock before staging the context disc. Returns the
+/// public half for VEGINSTR; the private half stays in the root-only directory.
+fn ensure_shell_key(instance: &Value) -> Result<String, String> {
+    let id = windows_setup::identity(instance)?;
+    windows_setup::ensure_credentials_directory()?;
+    let root = Path::new(CREDENTIALS);
+    crate::init::safe_path(&shell_directory(root, id).join(SHELL_KEY))?;
+    ensure_shell_key_in(root, id)
+}
+
+fn shell_identity_in(root: &Path, id: &str) -> Result<PathBuf, String> {
+    let directory = shell_directory(root, id);
+    verified_shell_key(root, &directory)?;
+    Ok(directory.join(SHELL_KEY))
+}
+
+fn ensure_shell_key_in(root: &Path, id: &str) -> Result<String, String> {
+    let directory = shell_directory(root, id);
+    let exists = match fs::symlink_metadata(&directory) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => return Err("Windows browser shell key unavailable".into()),
+    };
+    if !exists {
+        let failed = |_| "Windows browser shell key generation failed";
+        verified_root(root)?;
+        let temporary = tempfile::Builder::new()
+            .prefix(".shell-")
+            .tempdir_in(root)
+            .map_err(failed)?;
+        fs::set_permissions(temporary.path(), fs::Permissions::from_mode(0o700)).map_err(failed)?;
+        let key = temporary.path().join(SHELL_KEY);
+        workspace::command_status(
+            "/usr/bin/ssh-keygen",
+            &[
+                "-q",
+                "-t",
+                "ed25519",
+                "-N",
+                "",
+                "-C",
+                "vegetableos-browser-shell",
+                "-f",
+                key.to_str()
+                    .ok_or("invalid Windows browser shell key path")?,
+            ],
+            None,
+        )
+        .map_err(|_| "Windows browser shell key generation failed")?;
+        for file in [SHELL_KEY, SHELL_PUBLIC] {
+            let path = temporary.path().join(file);
+            // Independent of the service umask: both halves stay root-only.
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(failed)?;
+            fs::File::open(path)
+                .and_then(|file| file.sync_all())
+                .map_err(failed)?;
+        }
+        // Validate before publishing so a bad generation never becomes the identity.
+        verified_shell_key(root, temporary.path())?;
+        fs::File::open(temporary.path())
+            .and_then(|dir| dir.sync_all())
+            .map_err(failed)?;
+        fs::rename(temporary.path(), &directory).map_err(failed)?;
+        fs::File::open(root)
+            .and_then(|dir| dir.sync_all())
+            .map_err(failed)?;
+    }
+    verified_shell_key(root, &directory)
+}
+
+fn verified_root(root: &Path) -> Result<(), String> {
+    let owner = rustix::process::geteuid().as_raw();
+    let metadata = fs::symlink_metadata(root).map_err(|_| "Windows credentials unavailable")?;
+    if !metadata.is_dir() || metadata.uid() != owner || metadata.mode() & 0o777 != 0o700 {
+        return Err("insecure Windows credentials directory".into());
+    }
     Ok(())
+}
+
+/// Accepts only a private, plain Ed25519 key pair and returns its public line.
+fn verified_shell_key(root: &Path, directory: &Path) -> Result<String, String> {
+    verified_root(root)?;
+    let owner = rustix::process::geteuid().as_raw();
+    let unsafe_key = || "unsafe Windows browser shell key".to_string();
+    let metadata =
+        fs::symlink_metadata(directory).map_err(|_| "Windows browser shell key unavailable")?;
+    if !metadata.is_dir() || metadata.uid() != owner || metadata.mode() & 0o777 != 0o700 {
+        return Err(unsafe_key());
+    }
+    let mut entries = fs::read_dir(directory)
+        .map_err(|_| unsafe_key())?
+        .map(|entry| entry.map(|e| e.file_name()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| unsafe_key())?;
+    entries.sort();
+    if entries != [SHELL_KEY, SHELL_PUBLIC] {
+        return Err(unsafe_key());
+    }
+    let read = |file: &str, limit: u64| -> Result<String, String> {
+        let path = directory.join(file);
+        let m = fs::symlink_metadata(&path).map_err(|_| unsafe_key())?;
+        if !m.is_file()
+            || m.uid() != owner
+            || m.nlink() != 1
+            || m.len() > limit
+            || m.mode() & 0o777 != 0o600
+        {
+            return Err(unsafe_key());
+        }
+        fs::read_to_string(path).map_err(|_| unsafe_key())
+    };
+    let pair = veg_common::workspace_ssh::KeyPair {
+        private_key: read(SHELL_KEY, 8192)?,
+        public_key: read(SHELL_PUBLIC, 1024)?,
+    };
+    pair.validate()
+        .map_err(|_| "invalid Windows browser shell key".to_string())?;
+    public_line(&pair.public_key)
+}
+
+/// The guest accepts exactly `ssh-ed25519 <base64>`; drop the comment.
+fn public_line(text: &str) -> Result<String, String> {
+    let mut fields = text.split_ascii_whitespace();
+    let key = match (fields.next(), fields.next()) {
+        (Some(kind), Some(body)) => format!("{kind} {body}"),
+        _ => return Err("invalid Windows browser shell key".into()),
+    };
+    if key.len() != ED25519_PREFIX.len() + 43
+        || !key.starts_with(ED25519_PREFIX)
+        || !key[ED25519_PREFIX.len()..]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+    {
+        return Err("invalid Windows browser shell key".into());
+    }
+    Ok(format!("{key}\n"))
+}
+
+fn forget_shell_key_in(root: &Path, id: &str) -> Result<(), String> {
+    let directory = shell_directory(root, id);
+    match fs::symlink_metadata(&directory) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+        Ok(m) if m.is_dir() && !m.is_symlink() => {
+            verified_root(root)?;
+            // remove_dir_all never follows symlinks inside the directory.
+            fs::remove_dir_all(&directory).map_err(|e| e.to_string())?;
+            fs::File::open(root)
+                .and_then(|dir| dir.sync_all())
+                .map_err(|e| e.to_string())
+        }
+        Ok(_) => Err("unsafe Windows browser shell key path".into()),
+    }
 }
 
 #[test]
@@ -227,4 +424,150 @@ fn context_disk_is_bound_to_the_windows_instance() {
     assert!(attached(&vm).unwrap());
     vm["expanded_devices"][DEVICE]["readonly"] = json!("false");
     assert!(attached(&vm).is_err());
+}
+
+#[cfg(test)]
+mod shell_key_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    const ID: &str = "ae994ccb-9a08-474f-a4fd-61549391c1b5";
+
+    fn root() -> tempfile::TempDir {
+        let root = tempfile::tempdir().unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        root
+    }
+
+    #[test]
+    fn browser_shell_key_is_generated_once_and_only_its_public_half_is_returned() {
+        let root = root();
+        assert!(shell_identity_in(root.path(), ID).is_err());
+        assert!(!shell_directory(root.path(), ID).exists());
+        let public = ensure_shell_key_in(root.path(), ID).unwrap();
+        assert!(public.starts_with(ED25519_PREFIX) && public.ends_with('\n'));
+        assert_eq!(public.len(), ED25519_PREFIX.len() + 44);
+        assert!(!public.contains("PRIVATE") && !public.contains("vegetableos"));
+        let key = shell_identity_in(root.path(), ID).unwrap();
+        assert_eq!(key, root.path().join(format!("{ID}.ssh/id_ed25519")));
+        let private = fs::read_to_string(&key).unwrap();
+        assert!(private.contains("OPENSSH PRIVATE KEY"));
+        for path in [key.clone(), key.with_extension("pub")] {
+            assert_eq!(fs::metadata(path).unwrap().mode() & 0o777, 0o600);
+        }
+        let directory = fs::metadata(key.parent().unwrap()).unwrap();
+        assert_eq!(directory.mode() & 0o777, 0o700);
+        assert_eq!(ensure_shell_key_in(root.path(), ID).unwrap(), public);
+        assert_eq!(fs::read_to_string(&key).unwrap(), private);
+        // No staging directory is left beside the identity.
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+        let other = "7b705918-ad23-4c37-8641-eaed91091a96";
+        assert_ne!(ensure_shell_key_in(root.path(), other).unwrap(), public);
+        forget_shell_key_in(root.path(), ID).unwrap();
+        assert!(!shell_directory(root.path(), ID).exists());
+        assert!(shell_identity_in(root.path(), ID).is_err());
+        assert!(shell_identity_in(root.path(), other).is_ok());
+        forget_shell_key_in(root.path(), ID).unwrap();
+    }
+
+    #[test]
+    fn browser_shell_key_refuses_unsafe_or_mismatched_files() {
+        type Tamper = fn(&Path);
+        let cases: [(&str, Tamper); 7] = [
+            ("symlinked private key", |dir| {
+                fs::remove_file(dir.join(SHELL_KEY)).unwrap();
+                symlink(SHELL_PUBLIC, dir.join(SHELL_KEY)).unwrap();
+            }),
+            ("readable private key", |dir| {
+                fs::set_permissions(dir.join(SHELL_KEY), fs::Permissions::from_mode(0o644))
+                    .unwrap();
+            }),
+            ("open directory", |dir| {
+                fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+            }),
+            ("extra file", |dir| {
+                fs::write(dir.join("authorized_keys"), "").unwrap();
+            }),
+            ("hard link", |dir| {
+                fs::hard_link(dir.join(SHELL_KEY), dir.join("../linked")).unwrap();
+            }),
+            ("mismatched public key", |dir| {
+                fs::write(
+                    dir.join(SHELL_PUBLIC),
+                    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
+                )
+                .unwrap();
+            }),
+            ("missing public key", |dir| {
+                fs::remove_file(dir.join(SHELL_PUBLIC)).unwrap();
+            }),
+        ];
+        for (case, tamper) in cases {
+            let root = root();
+            ensure_shell_key_in(root.path(), ID).unwrap();
+            let directory = shell_directory(root.path(), ID);
+            tamper(&directory);
+            assert!(shell_identity_in(root.path(), ID).is_err(), "{case}");
+            // Generation never replaces or repairs a tampered identity.
+            assert!(ensure_shell_key_in(root.path(), ID).is_err(), "{case}");
+            assert!(directory.is_dir(), "{case}");
+        }
+        let root = root();
+        ensure_shell_key_in(root.path(), ID).unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(shell_identity_in(root.path(), ID).is_err());
+        assert!(ensure_shell_key_in(root.path(), "7b705918-ad23-4c37-8641-eaed91091a96").is_err());
+    }
+
+    #[test]
+    fn forgetting_a_browser_shell_key_never_follows_symlinks() {
+        let root = root();
+        let target = tempfile::tempdir().unwrap();
+        fs::write(target.path().join("keep"), "x").unwrap();
+        symlink(target.path(), shell_directory(root.path(), ID)).unwrap();
+        assert!(forget_shell_key_in(root.path(), ID).is_err());
+        assert!(shell_identity_in(root.path(), ID).is_err());
+        assert!(ensure_shell_key_in(root.path(), ID).is_err());
+        assert!(target.path().join("keep").exists());
+        fs::remove_file(shell_directory(root.path(), ID)).unwrap();
+
+        // Inner symlinks are removed, not followed.
+        ensure_shell_key_in(root.path(), ID).unwrap();
+        symlink(target.path(), shell_directory(root.path(), ID).join("link")).unwrap();
+        forget_shell_key_in(root.path(), ID).unwrap();
+        assert!(target.path().join("keep").exists());
+        assert!(!shell_directory(root.path(), ID).exists());
+    }
+
+    #[test]
+    fn browser_shell_public_line_is_exactly_one_bare_ed25519_key() {
+        let body = "AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        assert_eq!(
+            public_line(&format!("ssh-ed25519 {body} vegetableos-browser-shell\n")).unwrap(),
+            format!("ssh-ed25519 {body}\n")
+        );
+        for bad in [
+            String::new(),
+            "ssh-ed25519".into(),
+            format!("ssh-rsa {body}"),
+            format!("restrict ssh-ed25519 {body}"),
+            format!("ssh-ed25519 {body}A"),
+            format!("ssh-ed25519 {}", &body[..body.len() - 1]),
+            format!("ssh-ed25519 {}=", &body[..body.len() - 1]),
+            format!("ssh-ed25519 {}-", &body[..body.len() - 1]),
+            format!("ssh-ed25519 AAAAC3NzaC1yc2EAAAADAQAB{}", &body[24..]),
+        ] {
+            assert!(public_line(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn browser_shell_identity_requires_the_workspace_identity_and_changes_the_revision() {
+        assert!(shell_identity(&json!({"config":{}})).is_err());
+        assert!(shell_identity(&json!({"config":{"volatile.uuid":"../../etc"}})).is_err());
+        let key =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
+        assert_ne!(revision("p", "s", "o", ""), revision("p", "s", "o", key));
+        assert_eq!(revision("p", "s", "o", key), revision("p", "s", "o", key));
+    }
 }

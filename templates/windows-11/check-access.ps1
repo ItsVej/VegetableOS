@@ -23,6 +23,14 @@ $sshDir = Join-Path $env:ProgramData 'ssh'
 Assert-WorkspaceSshPath -Path $sshDir -Directory
 Assert-WorkspaceSshPath -Path (Join-Path $sshDir 'sshd_config')
 Assert-WorkspaceSshPath -Path (Join-Path $sshDir 'vegetableos_owner_keys')
+$browserKeys = Join-Path $sshDir 'vegetableos_browser_keys'
+if (Test-Path -LiteralPath $browserKeys) {
+    Assert-WorkspaceSshPath -Path $browserKeys
+    $lines = @(Get-Content -LiteralPath $browserKeys | Where-Object { $_.Trim() })
+    if ($lines.Count -ne 1 -or $lines[0] -cnotmatch '^restrict,pty ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$') {
+        throw 'The browser shell key must be a single restricted Ed25519 key'
+    }
+}
 $rdp = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
 $listener = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
 if ($rdp.fDenyTSConnections -ne 0 -or $listener.UserAuthentication -ne 1 -or $listener.PortNumber -ne 3389) {

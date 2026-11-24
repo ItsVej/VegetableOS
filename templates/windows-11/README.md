@@ -142,12 +142,19 @@ Managed instructions extend the user-level files for Codex, Claude Code,
 OpenCode and Pi. Repository instructions and local skills stay in place.
 Some skills require tools or scripts specific to Linux.
 
-New workspaces set up Windows OpenSSH at first sign-in when the node has owner
-public keys. The OpenSSH optional feature may need internet access to install.
-For existing workspaces or after rotating keys, open administrator PowerShell
-in VEGINSTR and run `enable-ssh.ps1`. It selects the node owner's Ed25519 public
-keys and prints the workspace host key. Configure at least one Ed25519 owner
-key to use Windows SSH.
+New workspaces set up Windows OpenSSH at first sign-in. The OpenSSH optional
+feature may need internet access to install. For existing workspaces or after
+rotating keys, open administrator PowerShell in VEGINSTR and run
+`enable-ssh.ps1`. It selects the node owner's Ed25519 public keys and prints
+the workspace host key. Existing workspaces need to run it once from the
+updated VEGINSTR drive to enable the browser terminal.
+
+The node keeps a separate Ed25519 key for each Windows workspace's browser
+terminal in `/var/lib/vegetableos/windows-credentials/<uuid>.ssh`, readable
+only by root. VEGINSTR carries only its public half. Windows accepts that key
+only for the `veg` account, with `restrict,pty`: it opens a terminal and
+cannot forward ports. Owner keys keep their own account and the Remote Desktop
+tunnel. Without owner Ed25519 keys, only the browser terminal can sign in.
 Follow **Connect over SSH** in Canopy to pin that host key and connect through
 your existing node SSH account with passwordless sudo for the proxy command.
 The SSH proxy connects only to the named Windows workspace's port 22.
@@ -159,9 +166,10 @@ deletion stops partway through, open **Settings** again to prepare a fresh
 approval for the remaining cleanup.
 
 If you retire a Windows VM using Incus, record its `volatile.uuid` before
-deleting it. Once the VM is gone, delete its `win-setup-<uuid>` custom volume
-if present and remove `/var/lib/vegetableos/windows-credentials/<uuid>` on
-the node.
+deleting it. Once the VM is gone, delete its `win-setup-<uuid>` and
+`win-context-<uuid>` custom volumes if present and remove
+`/var/lib/vegetableos/windows-credentials/<uuid>` and its `<uuid>.ssh`
+directory on the node.
 
 Canopy attaches a filtered adapter and reserves a private IPv4 address when
 the Windows workspace starts. **The first start after a host upgrade also
@@ -219,7 +227,7 @@ Wait for `VEGETABLEOS WINDOWS TOOLS INSTALLED` before checking tools. Run `check
 
 Use this procedure on a separately managed VM with owner-approved guest networking.
 
-First create the Windows owner login and assign the guest's reserved IPv4 address. Run `configure-access.ps1` with that account, the reserved guest and node addresses, and an owner Ed25519 public-key file. Run the script from the VM console or node guest-management channel because it restarts OpenSSH. If the server capability is absent, Windows needs access to its Features on Demand source.
+First create the Windows owner login and assign the guest's reserved IPv4 address. Run `configure-access.ps1` with that account, the reserved guest and node addresses, and an owner Ed25519 public-key file. Pass `-BrowserPublicKey` with a file holding one bare Ed25519 key to also allow a restricted terminal as `veg`; the owner key file may then be empty. Run the script from the VM console or node guest-management channel because it restarts OpenSSH. If the server capability is absent, Windows needs access to its Features on Demand source.
 
 ```powershell
 .\configure-access.ps1 -GuestAddress $GuestIPv4 -NodeAddress $NodeIPv4 `

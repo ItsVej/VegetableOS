@@ -19,7 +19,9 @@ try {
         } catch {
             Write-Warning 'Could not enable instructions and skills. See the Set up tab in Canopy.'
         }
-        if (Get-Content -LiteralPath (Join-Path $drive 'owner-keys.txt') -Raw) {
+        # Earlier discs carry only owner keys; newer ones add the browser shell key.
+        if ((Get-Content -LiteralPath (Join-Path $drive 'owner-keys.txt') -Raw) -or
+            (Test-Path -LiteralPath (Join-Path $drive 'browser-key.txt') -PathType Leaf)) {
             $log = Join-Path $env:LOCALAPPDATA 'VegetableOS'
             New-Item -ItemType Directory -Path $log -Force | Out-Null
             $ssh = Join-Path $drive 'enable-ssh.ps1'

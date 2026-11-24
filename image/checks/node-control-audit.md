@@ -41,6 +41,10 @@ review against it.
   sandboxed provision, which returns a migration error before attempting the read.
   Unsandboxed root bootstrap/configure and key refresh retain the legacy read.
   ProtectHome stays enabled; no home mount is opened.
+- Windows instruction delivery (`windows-start`, `instructions-sync` and the
+  workspace MCP verbs that resync instructions) generates each Windows
+  workspace's browser shell key once under the root-only
+  `/var/lib/vegetableos/windows-credentials/<uuid>.ssh`. Windows delete removes it.
 - Incus mutations (VM, volume, snapshot and network state under `/var/lib/incus`,
   LVM devices and metadata) execute in the Incus daemon through its Unix socket,
   outside this unit's mount namespace. Local LVM usage queries need the existing

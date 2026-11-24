@@ -54,7 +54,7 @@ fn credential_file(id: &str) -> PathBuf {
     Path::new(CREDENTIALS).join(id)
 }
 
-fn ensure_credentials_directory() -> Result<(), String> {
+pub(crate) fn ensure_credentials_directory() -> Result<(), String> {
     let dir = Path::new(CREDENTIALS);
     crate::init::safe_path(dir)?;
     match fs::DirBuilder::new().mode(0o700).create(dir) {
