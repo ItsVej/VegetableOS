@@ -6,9 +6,10 @@ foreach ($file in 'install-context.ps1', 'sync-context.ps1') {
 }
 $script = Join-Path $root 'sync-context.ps1'
 $powershell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File "{0}"' -f $script
+$consoleHost = Join-Path $env:WINDIR 'System32\conhost.exe'
+$arguments = '--headless "{0}" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{1}"' -f $powershell, $script
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-$action = New-ScheduledTaskAction -Execute $powershell -Argument $arguments
+$action = New-ScheduledTaskAction -Execute $consoleHost -Argument $arguments
 $logon = New-ScheduledTaskTrigger -AtLogOn -User $user
 $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited

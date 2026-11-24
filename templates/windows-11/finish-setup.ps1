@@ -14,9 +14,14 @@ try {
         Where-Object { $_.DriveLetter -and $_.DriveType -eq 'CD-ROM' })
     if ($context.Count -eq 1) {
         $drive = '{0}:\' -f $context[0].DriveLetter
-        & (Join-Path $drive 'enable-context.ps1')
+        try {
+            & (Join-Path $drive 'enable-context.ps1')
+        } catch {
+            Write-Warning 'Could not enable instructions and skills. See the Set up tab in Canopy.'
+        }
         if (Get-Content -LiteralPath (Join-Path $drive 'owner-keys.txt') -Raw) {
             $log = Join-Path $env:LOCALAPPDATA 'VegetableOS'
+            New-Item -ItemType Directory -Path $log -Force | Out-Null
             $ssh = Join-Path $drive 'enable-ssh.ps1'
             Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden `
                 -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File `"$ssh`"" `
@@ -25,7 +30,7 @@ try {
         }
     }
 } catch {
-    Write-Warning 'Could not finish workspace access setup. See the Set up tab in Canopy.'
+    Write-Warning 'Could not enable Windows SSH. See the Set up tab in Canopy.'
 }
 
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'start-t3.ps1')) {
