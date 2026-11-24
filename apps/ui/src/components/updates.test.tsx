@@ -1,7 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { friendlyReason, type Rollout, rolloutProgress, UpdateBadge, Updates, updateStatus } from "./updates";
+import {
+  friendlyReason,
+  type Rollout,
+  restartText,
+  rolloutProgress,
+  UpdateBadge,
+  Updates,
+  updateStatus,
+} from "./updates";
 
 const passkey = vi.hoisted(() => ({ sign: vi.fn(), save: vi.fn() }));
 vi.mock("@/lib/passkey", () => ({
@@ -120,7 +128,9 @@ it("asks for the passkey right after the click and then follows the rollout", as
   mount();
   expect(await screen.findByText("VegetableOS v2 is ready")).toBeVisible();
   // The consequences are on screen before anything is approved; the hub is listed last.
-  expect(screen.getByText(/1 running workspace will stop and stay stopped.*demo/)).toBeVisible();
+  expect(
+    screen.getByText(/1 running workspace will stop and start again after the restart.*demo/),
+  ).toBeVisible();
   expect(screen.getByText(/Canopy goes offline for 1–3 minutes/)).toBeVisible();
   expect(screen.getAllByRole("checkbox").map((box) => box.getAttribute("aria-label"))).toEqual([
     "Carrot",
@@ -305,7 +315,7 @@ it("celebrates only once every machine reports healthy", async () => {
   expect(screen.getByText("2 machines on VegetableOS v2 · took 17 min")).toBeVisible();
   expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "100");
   expect(screen.getByRole("link", { name: "Open workspaces" })).toHaveAttribute("href", "/workspaces");
-  expect(screen.getByText(/were stopped for the restart/)).toBeVisible();
+  expect(screen.getByText(/start again on their own/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect(screen.queryByRole("progressbar")).toBeNull();
 });
@@ -460,4 +470,30 @@ it("shows release availability and lifecycle outcomes without raw available prog
   expect(updateStatus({ ...result, available: false, reason: "older than the installed release" })).toBe(
     "older than the installed release",
   );
+});
+
+it("lists only the workspaces an update could not start again, with what to do", () => {
+  const result = {
+    available: false,
+    target: { version: "v2" },
+    progress: {
+      state: "healthy",
+      restarted: {
+        demo: "ok",
+        win: "already_running",
+        gone: "not_found",
+        old: "upgrade_required",
+        held: "task_paused",
+        slow: "pending",
+        odd: "failed",
+      },
+    },
+  } as unknown as Parameters<typeof restartText>[0];
+  const lines = restartText(result);
+  expect(lines).toHaveLength(4);
+  expect(lines[0]).toMatch(/^old stayed stopped .*sudo veg-node workspace upgrade old/);
+  expect(lines[1]).toMatch(/^held stayed stopped .*Recovery panel/);
+  expect(lines[2]).toBe("slow is starting again after the update.");
+  expect(lines[3]).toBe("odd didn't start again after the update. Start it from Workspaces.");
+  expect(restartText({ ...result, progress: { state: "healthy" } })).toEqual([]);
 });

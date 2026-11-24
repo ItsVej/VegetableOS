@@ -585,6 +585,50 @@ fn reboot_preflight_accepts_missing_stopped_and_old_running_templates() {
     );
     assert!(running_for_reboot(allocations(), |_| Err("invalid instance".into())).is_err());
 }
+/// Stop every workspace cleanly, remember what was running and reboot.
+fn apply_reboot(record: &mut Value) -> Result<(), String> {
+    // Invalidate task bindings before a clean shutdown. Restarted workspaces get fresh ones.
+    let allocations = ws::allocations()?;
+    let running = running_for_reboot(allocations.clone(), |project| {
+        let Some(instance) = ws::get_instance(project)? else {
+            return Ok(None);
+        };
+        if instance["status_code"] == 103 {
+            return ws::checked_refresh_instance(project).map(Some);
+        }
+        Ok(Some(instance))
+    })?;
+    let windows = crate::windows_workspace::running()?;
+    // Remember what this update stops so health can start it again. A
+    // retried apply keeps workspaces an earlier attempt already stopped.
+    remember_restarts(
+        record,
+        running.iter().map(|(project, _)| project.clone()).collect(),
+        windows.clone(),
+    );
+    save(record)?;
+    for name in windows {
+        crate::windows_workspace::set_state(&name, false)?;
+    }
+    for (project, _) in allocations {
+        crate::panic::broker_request(
+            &json!({"command":"invalidate_workspace","workspace":project}),
+        )?;
+    }
+    for (project, instance) in running {
+        ws::maintenance_stop(&project, &instance)?;
+    }
+    record["boot_id"] =
+        json!(fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|e| e.to_string())?);
+    record["pending_health"] = json!(true);
+    save(record)?;
+    audit(
+        "restarting",
+        record["operation_digest"].as_str().map(str::to_owned),
+    )?;
+    command("/usr/bin/systemctl", &["reboot"])?;
+    Ok(())
+}
 /// The unlocked write below is safe: every other writer holds the lock, the save
 /// is an atomic rename, and the hub never undoes the node it is restarting.
 fn worker_lock(action: &str) -> Result<ws::OperationLock, String> {
@@ -667,43 +711,7 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
                 record["pending_health"] = json!(false);
                 record["state"] = json!("stage_undone");
             }
-            "apply" if record["state"] == "restarting" => {
-                // Invalidate task bindings before a clean shutdown; no task may resume automatically.
-                let allocations = ws::allocations()?;
-                let running = running_for_reboot(allocations.clone(), |project| {
-                    let Some(instance) = ws::get_instance(project)? else {
-                        return Ok(None);
-                    };
-                    if instance["status_code"] == 103 {
-                        return ws::checked_refresh_instance(project).map(Some);
-                    }
-                    Ok(Some(instance))
-                })?;
-                let windows = crate::windows_workspace::running()?;
-                for name in windows {
-                    crate::windows_workspace::set_state(&name, false)?;
-                }
-                for (project, _) in allocations {
-                    crate::panic::broker_request(
-                        &json!({"command":"invalidate_workspace","workspace":project}),
-                    )?;
-                }
-                for (project, instance) in running {
-                    ws::maintenance_stop(&project, &instance)?;
-                }
-                record["boot_id"] = json!(
-                    fs::read_to_string("/proc/sys/kernel/random/boot_id")
-                        .map_err(|e| e.to_string())?
-                );
-                record["pending_health"] = json!(true);
-                save(&record)?;
-                audit(
-                    "restarting",
-                    record["operation_digest"].as_str().map(str::to_owned),
-                )?;
-                command("/usr/bin/systemctl", &["reboot"])?;
-                return Ok(());
-            }
+            "apply" if record["state"] == "restarting" => return apply_reboot(&mut record),
             _ => return Err("update worker state refused".into()),
         }
         save(&record)?;
@@ -791,6 +799,10 @@ pub(crate) fn health() -> Result<(), String> {
     };
     if rollback {
         record["state"] = json!(if healthy { "rolled_back" } else { "failed" });
+        if !healthy && let Some(fields) = record.as_object_mut() {
+            // An unhealthy machine leaves its workspaces stopped for inspection.
+            fields.remove(RESTART);
+        }
     } else if healthy {
         if let Err(e) = command("/usr/lib/systemd/systemd-bless-boot", &["good"]) {
             eprintln!("update healthy; bless-boot unavailable: {e}");
@@ -824,6 +836,100 @@ pub(crate) fn health() -> Result<(), String> {
     record["pending_health"] = json!(false);
     save(&record)?;
     audit(record["state"].as_str().ok_or("missing state")?, None)
+}
+const RESTART: &str = "restart_after_update";
+fn remember_restarts(record: &mut Value, workspaces: Vec<String>, windows: Vec<String>) {
+    let merge = |key: &str, names: Vec<String>| {
+        let mut all: Vec<String> = record[RESTART][key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        for name in names {
+            if !all.contains(&name) {
+                all.push(name);
+            }
+        }
+        json!(all)
+    };
+    let (workspaces, windows) = (merge("workspaces", workspaces), merge("windows", windows));
+    // Nothing was running: leave no list, so the boot after the update has nothing to do.
+    if workspaces.as_array().is_some_and(Vec::is_empty)
+        && windows.as_array().is_some_and(Vec::is_empty)
+    {
+        return;
+    }
+    record[RESTART] = json!({"workspaces":workspaces,"windows":windows});
+}
+/// Start the workspaces an update stopped, once, after a healthy (or rolled
+/// back) boot. Each start is the owner start path, with its lock and refusals.
+/// Runs at every boot after the health check and does nothing without a list.
+pub(crate) fn resume() -> Result<(), String> {
+    let lock = || ws::operation_lock_within(std::time::Duration::from_secs(120));
+    let names = |restart: &Value, key: &str| -> Vec<String> {
+        restart[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    };
+    let (digest, workspaces, windows) = {
+        let _lock = lock()?;
+        let mut record = read()?;
+        if record["pending_health"] == true
+            || !matches!(record["state"].as_str(), Some("healthy" | "rolled_back"))
+        {
+            return Ok(());
+        }
+        let Some(restart) = record.as_object_mut().and_then(|r| r.remove(RESTART)) else {
+            return Ok(());
+        };
+        let (workspaces, windows) = (names(&restart, "workspaces"), names(&restart, "windows"));
+        // Claim the list before starting anything: a crash part-way never starts a
+        // workspace twice, and what it did not reach stays visible as pending.
+        record["restarted"] = workspaces
+            .iter()
+            .chain(&windows)
+            .map(|name| (name.clone(), json!("pending")))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+        save(&record)?;
+        (record["operation_digest"].clone(), workspaces, windows)
+    };
+    // Boot-time jobs briefly hold the lifecycle lock; retry a busy start.
+    let start = |start: &dyn Fn() -> Result<Value, String>| {
+        for _ in 0..10 {
+            let status = start().map_or_else(|_| json!("failed"), |v| v["status"].clone());
+            if status != "busy" {
+                return status;
+            }
+            #[cfg(not(test))]
+            std::thread::sleep(std::time::Duration::from_secs(3));
+        }
+        json!("busy")
+    };
+    let report = |name: &str, status: Value| -> Result<(), String> {
+        let _lock = lock()?;
+        let mut record = read()?;
+        // A later approval owns the record now; never mix this update's results in.
+        if record["operation_digest"] != digest || !record["restarted"].is_object() {
+            return Ok(());
+        }
+        record["restarted"][name] = status;
+        save(&record)
+    };
+    for name in workspaces {
+        report(&name, start(&|| ws::owner_lifecycle("start", &name)))?;
+    }
+    for name in windows {
+        report(
+            &name,
+            start(&|| crate::windows_workspace::lifecycle(true, &name)),
+        )?;
+    }
+    audit("workspaces_restarted", digest.as_str().map(str::to_owned))
 }
 pub(crate) fn packages(project: &str, force: bool) -> Result<Value, String> {
     ws::validate_name(project)?;
@@ -1220,6 +1326,9 @@ mod tests {
                     .any(|(n, a)| n == "/usr/bin/systemctl" && *a == json!(["reboot"]))
             );
             let mut record = read().unwrap();
+            // Nothing was running, so apply left no list; stand in for one that was.
+            assert!(record.get(RESTART).is_none());
+            record[RESTART] = json!({"workspaces":["demo"],"windows":[]});
             record["boot_id"] = json!("previous boot");
             save(&record).unwrap();
             *current.borrow_mut() = target.image_digest.clone();
@@ -1270,6 +1379,9 @@ mod tests {
                 }
             );
             assert_eq!(record["pending_health"], false);
+            // Only a healthy or rolled-back machine starts its stopped workspaces.
+            let restarts = outcome != "rollback";
+            assert_eq!(record.get(RESTART).is_some(), restarts);
             if matches!(outcome, "healthy" | "already_target") {
                 assert!(record["bless_boot_warning"].is_string());
             }
@@ -1286,6 +1398,71 @@ mod tests {
             crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
             crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
         }
+    }
+    #[test]
+    fn retried_apply_keeps_every_workspace_it_stopped() {
+        let mut record = json!({"state":"restarting"});
+        remember_restarts(&mut record, vec!["a".into(), "b".into()], vec!["w".into()]);
+        remember_restarts(&mut record, vec!["b".into(), "c".into()], vec![]);
+        assert_eq!(
+            record[RESTART],
+            json!({"workspaces":["a","b","c"],"windows":["w"]})
+        );
+        let mut idle = json!({"state":"restarting"});
+        remember_restarts(&mut idle, vec![], vec![]);
+        assert!(idle.get(RESTART).is_none());
+    }
+    #[test]
+    fn resume_starts_stopped_workspaces_once_after_a_settled_boot() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        crate::panic::EFFECT.with(|f| *f.borrow_mut() = Some(Box::new(|_, _| Ok(json!("")))));
+        crate::incus::TEST_API.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(|method, path| {
+                assert_eq!(method, "GET");
+                assert!(path.starts_with("/instances/"), "{path}");
+                Ok(None)
+            }));
+        });
+        let restart = json!({"workspaces":["gone"],"windows":["gone-win"]});
+        for state in ["restarting", "rollback_requested", "failed"] {
+            save(&json!({"state":state,"pending_health":state != "failed",RESTART:restart}))
+                .unwrap();
+            resume().unwrap();
+            assert_eq!(read().unwrap()[RESTART], restart);
+            assert!(read().unwrap().get("restarted").is_none());
+        }
+        for state in ["healthy", "rolled_back"] {
+            save(&json!({"state":state,"pending_health":false,RESTART:restart})).unwrap();
+            resume().unwrap();
+            let record = read().unwrap();
+            assert!(record.get(RESTART).is_none());
+            assert_eq!(
+                record["restarted"],
+                json!({"gone":"not_found","gone-win":"not_found"})
+            );
+            assert!(record.get("restarted").is_some());
+            // The claimed list is spent: a second run starts nothing.
+            save(&json!({"state":state,"pending_health":false})).unwrap();
+            resume().unwrap();
+            assert!(read().unwrap().get("restarted").is_none());
+        }
+        // A start that finds a newer approval's record leaves that record alone.
+        save(&json!({"state":"healthy","pending_health":false,"operation_digest":"old",RESTART:restart})).unwrap();
+        crate::incus::TEST_API.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(|_, _| {
+                save(&json!({"state":"consumed","operation_digest":"new"})).unwrap();
+                Ok(None)
+            }));
+        });
+        resume().unwrap();
+        assert_eq!(
+            read().unwrap(),
+            json!({"state":"consumed","operation_digest":"new"})
+        );
+        crate::incus::TEST_API.with(|slot| *slot.borrow_mut() = None);
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
     }
     #[test]
     fn both_rollback_branches_require_critical_units() {

@@ -976,6 +976,7 @@ mod boot_tests {
             "veg-broker.service",
             "vegetableos-update-apply.service",
             "vegetableos-update-health.service",
+            "vegetableos-update-resume.service",
         ] {
             assert!(before.split_whitespace().any(|name| name == consumer));
         }

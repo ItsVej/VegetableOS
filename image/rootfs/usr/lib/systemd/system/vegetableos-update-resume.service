@@ -1,0 +1,10 @@
+[Unit]
+Description=Start workspaces that an OS update stopped
+After=vegetableos-update-health.service vegetableos-incus-boot.service veg-broker.service vegetableos-fleet-agent.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/veg-node update-resume
+TimeoutStartSec=1h
+UMask=0077
+[Install]
+WantedBy=multi-user.target

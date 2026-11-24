@@ -22,7 +22,8 @@ export type UpdateRow = {
     reason?: string | null;
     checked_at: number;
     target: { version: string; image_digest: string; manifest_digest?: string };
-    progress: { state: string; error?: string };
+    /** `restarted` maps each workspace the last update stopped to how its automatic start went. */
+    progress: { state: string; error?: string; restarted?: Record<string, string> };
     preflight?: { blockers?: Blocker[]; will_stop?: string[] } | null;
     rollout?: LegacyRollout;
   };
@@ -226,6 +227,21 @@ export function friendlyReason(reason: string, machine?: string, source = "The h
     return `${workspace ? visibleText(workspace, true) : "A workspace"} on ${who} is frozen. Thaw it before updating.`;
   if (/older than|not newer/.test(text)) return `${who} already runs this release or a newer one.`;
   return `${source}: ${visibleText(text)}`;
+}
+const RESTARTED = new Set(["ok", "already_running", "not_found"]);
+/** Workspaces the last update stopped that did not start again on their own. */
+export function restartText(result: NonNullable<UpdateRow["result"]>) {
+  return Object.entries(result.progress.restarted ?? {})
+    .filter(([, status]) => !RESTARTED.has(status))
+    .map(([workspace, status]) => {
+      const name = visibleText(workspace, true);
+      if (status === "pending") return `${name} is starting again after the update.`;
+      if (status === "upgrade_required")
+        return `${name} stayed stopped after the update: it needs a configuration upgrade. On the machine, run sudo veg-node workspace upgrade ${name}, then start it.`;
+      if (status === "task_paused")
+        return `${name} stayed stopped after the update: its task is paused. Clear the pause in the machine's Recovery panel, then start it.`;
+      return `${name} didn't start again after the update. Start it from Workspaces.`;
+    });
 }
 function blockerText(blocker: Blocker, machine: string) {
   if (blocker.code === "workspace_frozen")
@@ -708,6 +724,9 @@ export function Updates() {
                       </p>
                     )}
                     {result.progress.error && <p>The machine said: {visibleText(result.progress.error)}</p>}
+                    {restartText(result).map((line) => (
+                      <p key={line}>{line}</p>
+                    ))}
                   </>
                 )
               )}
@@ -925,10 +944,10 @@ export function Updates() {
               </li>
               <li>
                 {stops.length > 0
-                  ? `${plural(stops.length, "running workspace")} will stop and stay stopped until you start ${stops.length === 1 ? "it" : "them"} again: ${stops.join(", ")}.`
+                  ? `${plural(stops.length, "running workspace")} will stop and start again after the restart: ${stops.join(", ")}.`
                   : knownStops
                     ? "No workspaces are running, so nothing will be interrupted."
-                    : "Running workspaces on these machines will stop and stay stopped until you start them again."}
+                    : "Running workspaces on these machines will stop and start again after the restart."}
               </li>
               {hubNode && selected.includes(hubNode) && (
                 <li>Canopy goes offline for 1–3 minutes while the hub restarts, then comes back.</li>
@@ -967,7 +986,7 @@ export function Updates() {
               </li>
               <li>
                 {summary.stops > 0
-                  ? `${plural(summary.stops, "running workspace")} will stop and stay stopped.`
+                  ? `${plural(summary.stops, "running workspace")} will stop and start again after the restart.`
                   : "Each machine restarts once, one at a time."}
               </li>
             </ul>
@@ -1052,8 +1071,8 @@ export function Updates() {
             <>
               <p className="update-line">
                 {summary?.stops
-                  ? `${plural(summary.stops, "workspace")} ${summary.stops === 1 ? "was" : "were"} stopped for the restart. Start ${summary.stops === 1 ? "it" : "them"} again when you're ready.`
-                  : "Workspaces that were running were stopped for the restart. Start them again when you're ready."}
+                  ? `${plural(summary.stops, "workspace")} ${summary.stops === 1 ? "was" : "were"} stopped for the restart and ${summary.stops === 1 ? "starts" : "start"} again on ${summary.stops === 1 ? "its" : "their"} own. Any that can't start are listed under Updates.`
+                  : "Workspaces that were running start again on their own. Any that can't start are listed under Updates."}
               </p>
               <Button asChild variant="outline">
                 <a href="/workspaces">Open workspaces</a>
