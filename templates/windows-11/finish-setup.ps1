@@ -9,6 +9,25 @@ Remove-ItemProperty -Path 'HKLM:\SYSTEM\Setup' -Name UnattendFile -ErrorAction S
 $cached = Join-Path $env:WINDIR 'Panther\unattend.xml'
 if (Test-Path -LiteralPath $cached) { Remove-Item -LiteralPath $cached -Force }
 
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'start-t3.ps1')) {
+    try {
+        $destination = Join-Path $env:ProgramFiles 'VegetableOS\Setup'
+        New-Item -ItemType Directory -Path $destination -Force | Out-Null
+        foreach ($file in 'start-t3.ps1', 'install-tools.ps1', 'tools.json') {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $destination -Force
+        }
+        $shell = New-Object -ComObject WScript.Shell
+        $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
+        $shortcut = $shell.CreateShortcut((Join-Path $desktop 'Set up T3 Code.lnk'))
+        $shortcut.TargetPath = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $launcher = Join-Path $destination 'start-t3.ps1'
+        $shortcut.Arguments = "-NoLogo -NoProfile -NoExit -ExecutionPolicy RemoteSigned -File `"$launcher`""
+        $shortcut.Save()
+    } catch {
+        Write-Warning 'Could not add the T3 Code shortcut. Use the Windows installation guide in Canopy.'
+    }
+}
+
 # Incus captures COM1 output. The marker is scoped to this VM's UUID and
 # signals that the node may remove the disc carrying its answer file.
 $port = [System.IO.Ports.SerialPort]::new('COM1', 115200)

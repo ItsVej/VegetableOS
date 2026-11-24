@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { request } from "@/lib/api";
-import { DesktopConnectionGuide } from "./desktop-connection-guide";
+import { DesktopConnectionGuide, WindowsConnectionGuide } from "./desktop-connection-guide";
 import { useMachineNames } from "./vegetables";
 import { useWorkspace } from "./workspace-page";
 
@@ -35,35 +35,47 @@ function WindowsSetup({ node, name }: { node: string; name: string }) {
   const machine = useMachineNames()(node);
   if (!windows) return null;
   return (
-    <section className="panel" aria-labelledby="windows-setup-title">
-      <div className="panel-head">
-        <h2 id="windows-setup-title">Set up Windows 11</h2>
-        <p>Open the graphical Incus console to use the Windows desktop.</p>
-      </div>
-      {windows.state === "Stopped" && <p className="notice">Click Start above to power on the workspace.</p>}
-      <h3>Open the Windows desktop</h3>
-      <p>From a graphical session on {machine} with a SPICE viewer, run this command.</p>
-      <pre>
-        <code>{`sudo incus console ${name} --type=vga`}</code>
-      </pre>
-      <p>
-        From a trusted Incus client, replace <code>REMOTE</code> with the configured remote for {machine}.
-      </p>
-      <pre>
-        <code>{`incus console REMOTE:${name} --type=vga`}</code>
-      </pre>
-      {windows.unattended ? (
-        <WindowsInitialPassword key={`${node}/${name}`} node={node} name={name} />
-      ) : (
-        <>
-          <h3>Finish first-run setup</h3>
-          <p>
-            Follow the Windows prompts if they appear. Sign in with your Windows account and activate Windows
-            using your own licence.
+    <>
+      <section className="panel" aria-labelledby="t3-code-title">
+        <div className="panel-head">
+          <h2 id="t3-code-title">Open this workspace in T3 Code</h2>
+          <p>Use T3 Connect to open the Windows workspace from your computer or phone.</p>
+        </div>
+        {windows.state === "Stopped" && (
+          <p className="notice" role="status">
+            <strong>This workspace is stopped.</strong> Start it to follow the steps below.
           </p>
-        </>
-      )}
-    </section>
+        )}
+        <WindowsConnectionGuide />
+      </section>
+      <section className="panel" aria-labelledby="windows-desktop">
+        <div className="panel-head">
+          <h2 id="windows-desktop">Windows desktop</h2>
+          <p>Open the graphical Incus console to use the Windows desktop.</p>
+        </div>
+        <p>From a graphical session on {machine} with a SPICE viewer, run this command.</p>
+        <pre>
+          <code>{`sudo incus console ${name} --type=vga`}</code>
+        </pre>
+        <p>
+          From a trusted Incus client, replace <code>REMOTE</code> with the configured remote for {machine}.
+        </p>
+        <pre>
+          <code>{`incus console REMOTE:${name} --type=vga`}</code>
+        </pre>
+        {windows.unattended ? (
+          <WindowsInitialPassword key={`${node}/${name}`} node={node} name={name} />
+        ) : (
+          <>
+            <h3>Finish first-run setup</h3>
+            <p>
+              Follow the Windows prompts if they appear. Sign in with your Windows account and activate
+              Windows using your own licence.
+            </p>
+          </>
+        )}
+      </section>
+    </>
   );
 }
 
@@ -93,8 +105,8 @@ function WindowsInitialPassword({ node, name }: { node: string; name: string }) 
     <>
       <h3>Windows sign-in</h3>
       <p>
-        Windows sets up networking on first boot. Review the Windows license terms in the console if they
-        appear. Windows then signs in as <code>veg</code>. Use the generated password for later sign-ins.
+        Windows sets up networking and signs in as <code>veg</code> on first boot. If the license terms appear
+        on an existing workspace, review them in the console. Use the generated password for later sign-ins.
       </p>
       {password ? (
         <>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Icon } from "./shell";
 import { T3Login } from "./t3-login";
 import { T3Connect } from "./t3-connect";
@@ -238,19 +238,84 @@ export function DesktopConnectionGuide({
           <span className="step-number" aria-hidden="true">
             3
           </span>
-          <div className="step-body">
-            <h3>Open from T3 Code or mobile</h3>
-            <p>
-              Sign in to the same T3 account in the T3 Code app or mobile, then select this workspace’s
-              environment. If it shows offline, sign in again in step 2.
-            </p>
-          </div>
+          <OpenT3Environment> If it shows offline, sign in again in step 2.</OpenT3Environment>
         </li>
       </ol>
       <details className="disclosure">
         <summary>Connect over SSH instead</summary>
         <SshConnectionGuide workspaceName={workspaceName} />
       </details>
+    </div>
+  );
+}
+
+function OpenT3Environment({ children }: { children: ReactNode }) {
+  return (
+    <div className="step-body">
+      <h3>Open from T3 Code or mobile</h3>
+      <p>
+        Sign in to the same T3 account in the T3 Code app or mobile, then select this workspace’s environment.
+        {children}
+      </p>
+    </div>
+  );
+}
+
+export function WindowsConnectionGuide() {
+  return (
+    <div className="connection-guide" id="connect">
+      <ol className="steps">
+        <li data-step="active">
+          <span className="step-number" aria-hidden="true">
+            1
+          </span>
+          <div className="step-body">
+            <h3>Install T3 Code</h3>
+            <p>
+              <a href="#windows-desktop">Open the Windows desktop</a> and double-click{" "}
+              <strong>Set up T3 Code</strong>. Keep internet access enabled in the Network tab while using T3
+              Connect.
+            </p>
+            <p className="help">
+              If the shortcut is missing, follow the{" "}
+              <a
+                href="https://github.com/pingdotgg/t3code/blob/v0.1.11/README.md#install"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Windows installation guide
+              </a>
+              .
+            </p>
+          </div>
+        </li>
+        <li>
+          <span className="step-number" aria-hidden="true">
+            2
+          </span>
+          <div className="step-body">
+            <h3>Sign in to T3</h3>
+            <p>
+              Open the sign-in link shown by the shortcut. If you installed the CLI manually, run{" "}
+              <code>t3 up --connect --no-lan --yes --headless</code> in Windows PowerShell to get the sign-in
+              link.
+            </p>
+            <p>
+              In the Windows desktop app, enable T3 Connect under{" "}
+              <strong>Settings → Sharing &amp; access</strong> and leave the app open.
+            </p>
+          </div>
+        </li>
+        <li>
+          <span className="step-number" aria-hidden="true">
+            3
+          </span>
+          <OpenT3Environment>
+            {" "}
+            Keep the Windows account signed in to stay connected. After a reboot, sign in to Windows again.
+          </OpenT3Environment>
+        </li>
+      </ol>
     </div>
   );
 }

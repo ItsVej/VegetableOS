@@ -1,11 +1,21 @@
-#Requires -RunAsAdministrator
 [CmdletBinding()]
-param([string]$AssetsDirectory)
+param([string]$AssetsDirectory, [switch]$CurrentUser, [switch]$T3Only)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $tools = Get-Content (Join-Path $PSScriptRoot 'tools.json') -Raw | ConvertFrom-Json
-$root = Join-Path $env:ProgramFiles 'VegetableOS\Tools'
+if ($T3Only) { $tools = $tools | Where-Object { $_.name -in 'git', 't3' } }
+if ($CurrentUser) {
+    $root = Join-Path $env:LOCALAPPDATA 'VegetableOS\Tools'
+    $scope = 'User'
+} else {
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Run as administrator for a machine-wide installation.'
+    }
+    $root = Join-Path $env:ProgramFiles 'VegetableOS\Tools'
+    $scope = 'Machine'
+}
 New-Item -ItemType Directory -Path $root -Force | Out-Null
 
 $paths = foreach ($tool in $tools) {
@@ -45,11 +55,12 @@ $paths = foreach ($tool in $tools) {
     }
     Split-Path $executable
 }
-$machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-$updatedPath = (@($paths) + @($machinePath -split ';' | Where-Object { $_ -and $_ -notin $paths })) -join ';'
-if ($updatedPath -ne $machinePath) {
-    [Environment]::SetEnvironmentVariable('Path', $updatedPath, 'Machine')
+$previousPath = [Environment]::GetEnvironmentVariable('Path', $scope)
+$updatedPath = (@($paths) + @($previousPath -split ';' | Where-Object { $_ -and $_ -notin $paths })) -join ';'
+if ($updatedPath -ne $previousPath) {
+    [Environment]::SetEnvironmentVariable('Path', $updatedPath, $scope)
 }
+$env:Path = (@($paths) + @($env:Path -split ';' | Where-Object { $_ -and $_ -notin $paths })) -join ';'
 foreach ($path in $paths) {
     Write-Output "Installed Windows tools from $path"
 }

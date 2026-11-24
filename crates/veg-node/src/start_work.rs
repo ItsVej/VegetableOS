@@ -33,6 +33,8 @@ pub(crate) struct Request {
     pub t3_connect: Option<bool>,
     #[serde(default)]
     pub whole_machine: Option<bool>,
+    #[serde(default)]
+    pub windows_license_reviewed: bool,
 }
 impl Request {
     pub(crate) fn into_create(self) -> Result<Create, String> {
@@ -289,7 +291,19 @@ pub(crate) fn status() -> Result<Value, String> {
         )
     });
     let whole_machine = crate::changes_vm::whole_machine_names().ok();
-    let has_workspaces = workspaces.as_ref().is_some_and(|rows| !rows.is_empty());
+    let has_workspaces = workspaces.as_ref().is_some_and(|rows| !rows.is_empty())
+        || windows_pilots.as_ref().is_some_and(|rows| !rows.is_empty());
+    let windows_template = crate::windows_workspace::image()
+        .ok()
+        .flatten()
+        .map(|image| {
+            json!({
+                "id": crate::windows_workspace::TEMPLATE,
+                "system_disk_gib": crate::windows_workspace::ROOT_GIB,
+                "unattended": image.unattended,
+                "license_review": image.unattended
+            })
+        });
     // Installs from before the dedicated broker directory keep a config the broker no longer reads.
     let legacy_model = legacy_broker(
         std::path::Path::new("/etc/vegetableos/broker.json").exists(),
@@ -325,7 +339,7 @@ pub(crate) fn status() -> Result<Value, String> {
     let installing = template_status.is_err() && crate::template::kick();
     // No keys, token files, device codes or publisher configuration cross this boundary.
     Ok(
-        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"resource_availability":sizing,"availability_error":availability_error,"defaults":{"size_gib":64.min(free),"vcpu":4.min(available_cpu),"memory_gib":8.min(available_memory)},"capacity":{"size_gib":free.min(1024),"vcpu":available_cpu.min(64),"memory_gib":available_memory.min(256)},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"whole_machine":whole_machine.as_ref().and_then(|names| names.first()),"whole_machine_available":sizing.as_ref().is_some_and(|v| v["single_workspace_available"] == true) && workspaces.as_ref().is_some_and(Vec::is_empty) && whole_machine.as_ref().is_some_and(Vec::is_empty),"workspaces":workspaces,"windows_pilots":windows_pilots,"windows_template":crate::windows_workspace::image().ok().flatten().map(|image| json!({"id":crate::windows_workspace::TEMPLATE,"system_disk_gib":crate::windows_workspace::ROOT_GIB,"unattended":image.unattended})),"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str), installing),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open workspace Set up to sign in with T3 Connect, or connect over SSH instead."}}),
+        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"resource_availability":sizing,"availability_error":availability_error,"defaults":{"size_gib":64.min(free),"vcpu":4.min(available_cpu),"memory_gib":8.min(available_memory)},"capacity":{"size_gib":free.min(1024),"vcpu":available_cpu.min(64),"memory_gib":available_memory.min(256)},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"whole_machine":whole_machine.as_ref().and_then(|names| names.first()),"whole_machine_available":sizing.as_ref().is_some_and(|v| v["single_workspace_available"] == true) && workspaces.as_ref().is_some_and(Vec::is_empty) && whole_machine.as_ref().is_some_and(Vec::is_empty),"workspaces":workspaces,"windows_pilots":windows_pilots,"windows_template":windows_template,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str), installing),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open the workspace’s Set up tab to connect with T3 Code."}}),
     )
 }
 fn orphan_repository_bindings(workspaces: Option<&[Value]>) -> Option<Vec<Value>> {

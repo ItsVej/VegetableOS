@@ -66,7 +66,6 @@ export function WorkspacePage({
   const action = useWorkspaceAction(node, name, selected?.state, kind);
   const navigate = useNavigate();
   const running = selected?.state === "Running";
-  const connectsToT3 = !kind && running;
   const sections = kind === "windows" ? tabs.filter(([id]) => id !== "agent-context") : tabs;
   if (windows && kind === "windows" && !sections.some(([id]) => id === tab))
     return <Navigate to={tabPath("setup")} params={{ node, workspace: name }} search={{ kind }} replace />;
@@ -92,17 +91,19 @@ export function WorkspacePage({
         </div>
         {selected && (
           <div className="workspace-actions">
-            {connectsToT3 && tab === "setup" ? null : connectsToT3 ? (
+            {running && tab !== "setup" && (
               <Link
                 // On Set up the steps hold this action; elsewhere the header offers a quiet way back to it.
                 className="button-primary button-quiet"
                 to={tabPath("setup")}
                 params={{ node, workspace: name }}
+                search={kind ? { kind } : {}}
                 hash="connect"
               >
                 Connect T3 Code
               </Link>
-            ) : (
+            )}
+            {(!running || kind === "windows") && (
               <Button
                 type="button"
                 aria-label={action.accessibleLabel}

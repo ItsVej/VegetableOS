@@ -53,6 +53,9 @@ templates/windows-11/*
 !templates/windows-11/desktop-unattend.xml
 !templates/windows-11/configure-network.ps1
 !templates/windows-11/finish-setup.ps1
+!templates/windows-11/install-tools.ps1
+!templates/windows-11/start-t3.ps1
+!templates/windows-11/tools.json
 !recipes/
 recipes/*
 !recipes/codex/

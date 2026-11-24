@@ -57,16 +57,33 @@ export type Setup = {
         delete_supported?: boolean;
       }[]
     | null;
-  windows_template?: { id: string; system_disk_gib: number; unattended?: boolean } | null;
+  windows_template?: {
+    id: string;
+    system_disk_gib: number;
+    unattended?: boolean;
+    license_review?: boolean;
+  } | null;
   workspace_listing?: "available" | "unavailable";
   workspace_status?: Step;
   chatgpt: Step & { managed_by_hub?: boolean };
   t3: Step;
 };
+function workspaceChoices(data: Partial<Setup>) {
+  return [
+    ...(data.workspaces ?? []).map(({ name, state }) => ({ name, state, key: name })),
+    ...(data.windows_pilots ?? []).map(({ name, state }) => ({
+      name,
+      state,
+      key: `windows:${name}`,
+      kind: "windows" as const,
+    })),
+  ];
+}
 export function setupProgress(data: Partial<Setup> = {}) {
-  const running = Boolean(data.workspaces?.some((w) => w.state === "Running"));
+  const choices = workspaceChoices(data);
+  const running = choices.some((w) => w.state === "Running");
   const chatgptState = data.chatgpt?.state;
-  const done = Number(chatgptState === "done") + Number((data.workspaces?.length ?? 0) > 0);
+  const done = Number(chatgptState === "done") + Number(choices.length > 0);
   const next =
     chatgptState !== "done"
       ? chatgptState === "in progress"
@@ -74,7 +91,7 @@ export function setupProgress(data: Partial<Setup> = {}) {
           ? "update ChatGPT"
           : "turn on ChatGPT"
         : "connect ChatGPT"
-      : !(data.workspaces?.length ?? 0)
+      : !choices.length
         ? "create a workspace"
         : "start a workspace";
   return { running, done, next, complete: Boolean(chatgptState === "done" && running) };
@@ -93,6 +110,7 @@ export function Checklist({
   panel?: ReactNode;
 }) {
   const progress = setupProgress(data);
+  const count = (data.workspaces?.length ?? 0) + (data.windows_pilots?.length ?? 0);
   const steps: [string, Step, string][] = [
     [
       active === "Turn on ChatGPT" || active === "Connect ChatGPT" || active === "Update ChatGPT"
@@ -107,17 +125,13 @@ export function Checklist({
     ],
     [
       "New workspace",
-      data.workspace_status ?? { state: (data.workspaces?.length ?? 0) ? "done" : "not started", reason: "" },
+      data.workspace_status ?? { state: count ? "done" : "not started", reason: "" },
       `A private computer for one project. ${data.defaults.size_gib} GiB, grows only as you use it. You can create it before connecting ChatGPT.`,
     ],
     [
       "Start workspace",
       {
-        state: progress.running
-          ? "in progress"
-          : (data.workspaces?.length ?? 0)
-            ? "not started"
-            : "unavailable",
+        state: progress.running ? "in progress" : count ? "not started" : "unavailable",
         reason: "Start an existing workspace.",
       },
       "Choose a workspace, then connect with T3 Code.",
@@ -131,8 +145,7 @@ export function Checklist({
         <span className="setup-summary-status">
           <Icon name="check" />
           <span>
-            ChatGPT connected · {data.workspaces?.length ?? 0} workspace
-            {(data.workspaces?.length ?? 0) === 1 ? "" : "s"} · Task running
+            ChatGPT connected · {count} workspace{count === 1 ? "" : "s"} · Workspace running
           </span>
         </span>
         <div className="setup-summary-actions">
@@ -296,6 +309,7 @@ export function StartWork({
     data?.resource_availability && data.whole_machine_available && data.workspaces?.length === 0,
   );
   const windows = preferWindows ? data?.windows_template : null;
+  const choices = data ? workspaceChoices(data) : [];
   const wholeMachine = !windows && (wholeChoice ?? wholeAvailable);
   const defaults =
     data && windows
@@ -347,9 +361,13 @@ export function StartWork({
       setMessage("The private Windows image is no longer available on this machine.");
       return;
     }
+    const fields = new FormData(form);
+    if (step === "New workspace" && windows?.license_review && !fields.has("windows_license_reviewed")) {
+      setMessage("Review and accept the Windows license terms before creating this workspace.");
+      return;
+    }
     setBusy(true);
     setMessage("");
-    const fields = new FormData(form);
     try {
       if (step === "New workspace") {
         const name = String(fields.get("name") ?? "");
@@ -361,6 +379,7 @@ export function StartWork({
           memory_gib: Number(fields.get("memory_gib") ?? data.defaults.memory_gib),
           t3_connect: fields.has("t3_connect"),
           whole_machine: wholeMachine,
+          ...(windows?.license_review ? { windows_license_reviewed: true } : {}),
         })) as { operation?: unknown; workspace?: string } | null;
         if (result && typeof result === "object" && "operation" in result) {
           // Older machines still ask for a creation passkey.
@@ -372,9 +391,11 @@ export function StartWork({
           setMessage("Created");
         }
       } else {
+        const choice = choices.find(({ key }) => key === fields.get("workspace"));
+        if (!choice) return;
         await request(
           "POST",
-          `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(String(fields.get("workspace")))}/start`,
+          `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(choice.name)}/start${"kind" in choice ? "?kind=windows" : ""}`,
         );
         setMessage("Workspace started. Connect with T3 Code to assign work.");
         await client.invalidateQueries({ queryKey: ["start-work"] });
@@ -638,6 +659,20 @@ export function StartWork({
                 <p>{windows ? "Windows 11 Pro" : data.template}</p>
               </details>
             </fieldset>
+            {windows?.license_review && (
+              <div>
+                <label className="workspace-check">
+                  <input type="checkbox" name="windows_license_reviewed" required />
+                  <strong>I accept the Windows license terms for this workspace</strong>
+                </label>
+                <p className="help">
+                  <a href="https://www.microsoft.com/useterms" target="_blank" rel="noreferrer">
+                    Review Microsoft’s license terms
+                  </a>{" "}
+                  for your Windows 11 Pro media. Windows will go straight to the desktop on first boot.
+                </p>
+              </div>
+            )}
             {!windows && (
               <div>
                 <label className="workspace-check">
@@ -706,14 +741,15 @@ export function StartWork({
             <label>
               Workspace
               <select name="workspace" required>
-                {data.workspaces?.map((w) => (
-                  <option key={w.name} value={w.name}>
+                {choices.map((w) => (
+                  <option key={w.key} value={w.key}>
                     {w.name}
+                    {"kind" in w ? " (Windows)" : ""}
                   </option>
                 ))}
               </select>
             </label>
-            <button type="submit" disabled={busy || !data.workspaces?.length}>
+            <button type="submit" disabled={busy || !choices.length}>
               Start workspace
             </button>
           </form>
@@ -741,19 +777,35 @@ export function StartWork({
                 />
               ))}
             {step === "Open in T3 Code" &&
-              ((data.workspaces?.length ?? 0) ? (
+              (choices.length ? (
                 <>
                   {node && (
                     <ul className="workspace-start-list" aria-label="Workspaces for T3 Code">
-                      {data.workspaces?.map((workspace) => (
-                        <li key={workspace.name}>
+                      {choices.map((workspace) => (
+                        <li key={workspace.key}>
                           <span>
                             {workspace.name}: {workspace.state || "Unknown state"}
                           </span>
                           {workspace.state !== "Running" && (
                             <span> Start it before connecting with T3 Code.</span>
                           )}
-                          <WorkspaceAction node={node} name={workspace.name} state={workspace.state} />
+                          {"kind" in workspace ? (
+                            <>
+                              <WorkspaceAction
+                                node={node}
+                                name={workspace.name}
+                                state={workspace.state}
+                                kind="windows"
+                              />
+                              <a
+                                href={`/workspaces/${encodeURIComponent(node)}/${encodeURIComponent(workspace.name)}/setup?kind=windows#connect`}
+                              >
+                                Set up T3 Code on {workspace.name}
+                              </a>
+                            </>
+                          ) : (
+                            <WorkspaceAction node={node} name={workspace.name} state={workspace.state} />
+                          )}
                         </li>
                       ))}
                     </ul>

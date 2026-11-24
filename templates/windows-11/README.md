@@ -106,14 +106,24 @@ reads the image from the selected node's local store.
 
 1. In Canopy, open **Workspaces → New workspace** and select the node with
    the private image. Set **Operating system** to **Windows 11 Pro**.
-2. Name the workspace and choose its CPU, memory and data disk size. Canopy
+2. Name the workspace and choose its CPU, memory and data disk size. Review
+   and accept the Windows license terms for an unattended workspace. Canopy
    creates the VM stopped, with its own system disk, data disk and virtual TPM.
 3. Open the Windows workspace and choose **Start**. The first boot installs
    the driver if needed and configures the reserved IPv4 address. Open the
-   Incus console from **Set up** and review the Windows license terms if
-   prompted. Windows signs in to the desktop once as `veg`. Use **Show
+   Incus console from **Set up**. Windows signs in to the desktop once as
+   `veg` when the license terms have been accepted in Canopy. Use **Show
    initial password** for later sign-ins. Activate Windows with your own
    licence.
+
+4. Double-click **Set up T3 Code** on the Windows desktop to install T3 Code
+   and Git from pinned upstream releases in the current user's profile. Turn on
+   internet access in Canopy and follow the sign-in link it displays. Open the
+   workspace from the T3 app using the same account. Windows must stay signed in
+   for its T3 Connect service to run. Locked sessions keep the service running.
+   After reboot, sign in to Windows again. For older workspaces, the **Set up**
+   page links to the upstream Windows installer. Canopy's hub-backed model
+   accounts are available in Ubuntu workspaces.
 
 Canopy generates a separate password for each workspace on its node.
 Windows signals its first sign-in over the private VM console. The node then

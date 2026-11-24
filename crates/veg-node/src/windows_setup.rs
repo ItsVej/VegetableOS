@@ -11,10 +11,14 @@ use zeroize::Zeroizing;
 pub(crate) const VERSION: &str = "desktop-v1";
 pub(crate) const CONFIG: &str = "user.vegetableos.windows-setup";
 pub(crate) const COMPLETE: &str = "user.vegetableos.windows-setup-complete";
+pub(crate) const LICENSE_REVIEWED: &str = "user.vegetableos.windows-license-reviewed";
 pub(crate) const DEVICE: &str = "setup";
 const ANSWER: &str = include_str!("../../../templates/windows-11/desktop-unattend.xml");
 const NETWORK: &str = include_str!("../../../templates/windows-11/configure-network.ps1");
 const FINISH: &str = include_str!("../../../templates/windows-11/finish-setup.ps1");
+const TOOLS: &str = include_str!("../../../templates/windows-11/tools.json");
+const INSTALL_TOOLS: &str = include_str!("../../../templates/windows-11/install-tools.ps1");
+const START_T3: &str = include_str!("../../../templates/windows-11/start-t3.ps1");
 
 fn identity(instance: &Value) -> Result<&str, String> {
     instance["config"]["volatile.uuid"]
@@ -105,12 +109,17 @@ fn saved_or_new_password(id: &str) -> Result<Zeroizing<String>, String> {
     Ok(password)
 }
 
-fn render_answer(password: &str) -> Result<Zeroizing<String>, String> {
+fn render_answer(password: &str, license_reviewed: bool) -> Result<Zeroizing<String>, String> {
     if !valid_password(password) {
         return Err("invalid Windows initial password".into());
     }
     Ok(Zeroizing::new(
-        ANSWER.replace("VEGETABLEOS_GENERATED_PASSWORD", password),
+        ANSWER
+            .replace("VEGETABLEOS_GENERATED_PASSWORD", password)
+            .replace(
+                "VEGETABLEOS_LICENSE_REVIEWED",
+                if license_reviewed { "true" } else { "false" },
+            ),
     ))
 }
 
@@ -146,10 +155,17 @@ pub(crate) fn ensure_media(instance: &Value, address: &str) -> Result<(), String
     fs::create_dir(&disc).map_err(|e| e.to_string())?;
     private_file(
         &disc.join("Autounattend.xml"),
-        render_answer(&password)?.as_bytes(),
+        render_answer(&password, instance["config"][LICENSE_REVIEWED] == "true")?.as_bytes(),
     )?;
     private_file(&disc.join("configure-network.ps1"), NETWORK.as_bytes())?;
     private_file(&disc.join("finish-setup.ps1"), FINISH.as_bytes())?;
+    for (name, contents) in [
+        ("tools.json", TOOLS),
+        ("install-tools.ps1", INSTALL_TOOLS),
+        ("start-t3.ps1", START_T3),
+    ] {
+        private_file(&disc.join(name), contents.as_bytes())?;
+    }
     private_file(
         &disc.join("network.json"),
         json!({"address":address,"id":id}).to_string().as_bytes(),
@@ -315,10 +331,18 @@ pub(crate) fn reveal(name: &str) -> Result<Value, String> {
 fn answer_contains_only_the_generated_password_and_never_interpolates_xml() {
     let password = "Vg!0123456789abcdef0123456789abcdef01234567";
     assert_eq!(
-        render_answer(password).unwrap().matches(password).count(),
+        render_answer(password, false)
+            .unwrap()
+            .matches(password)
+            .count(),
         2
     );
-    assert!(render_answer("<malicious/>").is_err());
+    assert!(render_answer("<malicious/>", true).is_err());
+    for reviewed in [false, true] {
+        let answer = render_answer(password, reviewed).unwrap();
+        assert!(answer.contains(&format!("<HideEULAPage>{reviewed}</HideEULAPage>")));
+        assert!(!answer.contains("VEGETABLEOS_LICENSE_REVIEWED"));
+    }
 }
 
 #[test]

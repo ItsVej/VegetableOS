@@ -1994,6 +1994,8 @@ export interface paths {
             vcpu?: number;
             /** @description Defaults to true when size_gib, vcpu and memory_gib are all omitted. The node computes fixed sizes and keeps host headroom. */
             whole_machine?: boolean;
+            /** @description The owner reviewed and accepted the Windows license terms for this workspace. */
+            windows_license_reviewed?: boolean;
           };
         };
       };
