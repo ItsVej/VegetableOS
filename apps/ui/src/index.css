@@ -4043,6 +4043,198 @@ button[data-slot="button"][data-size="icon-lg"] {
   border-radius: 6px;
 }
 
+/* Guest terminal. The page CSP (style-src 'self') blocks the inline <style> elements and style attributes
+   of xterm's DOM renderer, so these static rules stand in for them when WebGL is unavailable. With WebGL
+   the canvas draws everything, including 256-colour and 24-bit colour, and these rules are unused. */
+.terminal-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin: 16px 0 12px;
+}
+.terminal-status {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.terminal-setup {
+  margin-bottom: 8px;
+}
+.terminal-setup textarea {
+  width: 100%;
+  max-width: 100%;
+  resize: vertical;
+}
+.terminal-setup ol {
+  padding-left: 22px;
+}
+.guest-terminal-frame {
+  padding: 10px 6px 10px 12px;
+  border-radius: 10px;
+  background: #101713;
+}
+.guest-terminal {
+  width: 100%;
+  min-width: 0;
+  height: clamp(260px, 60vh, 640px);
+  overflow: hidden;
+}
+.guest-terminal .xterm-rows {
+  color: #e3eae5;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-kerning: none;
+  white-space: pre;
+}
+.guest-terminal .xterm-rows span {
+  display: inline-block;
+  height: 100%;
+  vertical-align: top;
+}
+.guest-terminal .xterm-rows span.xterm-bold {
+  font-weight: 700;
+}
+.guest-terminal .xterm-rows span.xterm-italic {
+  font-style: italic;
+}
+.guest-terminal .xterm-rows .xterm-dim {
+  opacity: 0.6;
+}
+.guest-terminal .xterm-fg-257 {
+  color: #101713;
+}
+.guest-terminal .xterm-bg-257 {
+  background-color: #e3eae5;
+}
+.guest-terminal .xterm-fg-0 {
+  color: #1c2620;
+}
+.guest-terminal .xterm-bg-0 {
+  background-color: #1c2620;
+}
+.guest-terminal .xterm-fg-1 {
+  color: #e8907f;
+}
+.guest-terminal .xterm-bg-1 {
+  background-color: #e8907f;
+}
+.guest-terminal .xterm-fg-2 {
+  color: #8fcf9b;
+}
+.guest-terminal .xterm-bg-2 {
+  background-color: #8fcf9b;
+}
+.guest-terminal .xterm-fg-3 {
+  color: #e3c872;
+}
+.guest-terminal .xterm-bg-3 {
+  background-color: #e3c872;
+}
+.guest-terminal .xterm-fg-4 {
+  color: #8ab4e8;
+}
+.guest-terminal .xterm-bg-4 {
+  background-color: #8ab4e8;
+}
+.guest-terminal .xterm-fg-5 {
+  color: #d4a0e0;
+}
+.guest-terminal .xterm-bg-5 {
+  background-color: #d4a0e0;
+}
+.guest-terminal .xterm-fg-6 {
+  color: #7fd0cf;
+}
+.guest-terminal .xterm-bg-6 {
+  background-color: #7fd0cf;
+}
+.guest-terminal .xterm-fg-7 {
+  color: #d5ddd7;
+}
+.guest-terminal .xterm-bg-7 {
+  background-color: #d5ddd7;
+}
+.guest-terminal .xterm-fg-8 {
+  color: #6b7a70;
+}
+.guest-terminal .xterm-bg-8 {
+  background-color: #6b7a70;
+}
+.guest-terminal .xterm-fg-9 {
+  color: #f2a898;
+}
+.guest-terminal .xterm-bg-9 {
+  background-color: #f2a898;
+}
+.guest-terminal .xterm-fg-10 {
+  color: #a9e0b3;
+}
+.guest-terminal .xterm-bg-10 {
+  background-color: #a9e0b3;
+}
+.guest-terminal .xterm-fg-11 {
+  color: #efd98f;
+}
+.guest-terminal .xterm-bg-11 {
+  background-color: #efd98f;
+}
+.guest-terminal .xterm-fg-12 {
+  color: #a6c8f2;
+}
+.guest-terminal .xterm-bg-12 {
+  background-color: #a6c8f2;
+}
+.guest-terminal .xterm-fg-13 {
+  color: #e3b9ec;
+}
+.guest-terminal .xterm-bg-13 {
+  background-color: #e3b9ec;
+}
+.guest-terminal .xterm-fg-14 {
+  color: #9be0df;
+}
+.guest-terminal .xterm-bg-14 {
+  background-color: #9be0df;
+}
+.guest-terminal .xterm-fg-15 {
+  color: #f4f8f5;
+}
+.guest-terminal .xterm-bg-15 {
+  background-color: #f4f8f5;
+}
+.guest-terminal .xterm-rows .xterm-cursor.xterm-cursor-block {
+  background-color: #cfe8d4;
+  color: #101713;
+}
+.guest-terminal .xterm-rows .xterm-cursor.xterm-cursor-outline {
+  outline: 1px solid #cfe8d4;
+  outline-offset: -1px;
+}
+.guest-terminal .xterm-rows .xterm-cursor.xterm-cursor-bar {
+  box-shadow: 1px 0 0 #cfe8d4 inset;
+}
+.guest-terminal .xterm-rows .xterm-cursor.xterm-cursor-underline {
+  border-bottom: 1px solid #cfe8d4;
+}
+.guest-terminal .xterm-selection {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.guest-terminal .xterm-selection div {
+  position: absolute;
+  background-color: #3d5f4a;
+}
+.guest-terminal .xterm-scrollable-element > .scrollbar > .slider {
+  background: rgba(227, 234, 229, 0.25);
+}
+.guest-terminal .xterm-scrollable-element > .scrollbar > .slider:hover {
+  background: rgba(227, 234, 229, 0.4);
+}
+
 .workspace-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

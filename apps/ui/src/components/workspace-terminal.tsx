@@ -1,0 +1,202 @@
+import { Link } from "@tanstack/react-router";
+import { lazy, Suspense, useEffect, useState } from "react";
+import type { SessionStatus } from "@/lib/terminal-session";
+import { normalizeHostKey } from "@/lib/terminal";
+import { Button } from "./ui/button";
+import { useWorkspace } from "./workspace-page";
+
+const GuestTerminal = lazy(() => import("./guest-terminal"));
+
+type Connection = { id: number; hostKey?: string };
+type Progress = { status: SessionStatus; message?: string };
+
+const statusText = ({ status, message }: Progress) => {
+  switch (status) {
+    case "connecting":
+      return "Connecting…";
+    case "waiting":
+      return message ?? "Waiting for the workspace to accept the connection…";
+    case "open":
+      return message ?? "Connected";
+    case "closed":
+      return message ?? "The session ended.";
+  }
+};
+
+export function WorkspaceTerminalTab({
+  node,
+  workspace: name,
+  kind,
+}: {
+  node: string;
+  workspace: string;
+  kind: "windows" | undefined;
+}) {
+  const { workspace, windows } = useWorkspace(node, name);
+  const isWindows = kind === "windows";
+  const selected = isWindows ? windows : workspace;
+  const running = selected?.state === "Running";
+  const [connection, setConnection] = useState<Connection>();
+  const [progress, setProgress] = useState<Progress>({ status: "connecting" });
+  const [note, setNote] = useState("");
+  const [hostKeyText, setHostKeyText] = useState("");
+  const [hostKeyError, setHostKeyError] = useState(false);
+  const live = connection !== undefined && progress.status !== "closed";
+
+  useEffect(() => {
+    if (selected && !running && connection) {
+      setConnection(undefined);
+      setNote("The workspace stopped, so the terminal was disconnected.");
+    }
+  }, [selected, running, connection]);
+
+  if (!selected) return null;
+
+  function connect() {
+    let hostKey: string | undefined;
+    if (isWindows) {
+      hostKey = normalizeHostKey(hostKeyText);
+      setHostKeyError(!hostKey);
+      if (!hostKey) return;
+    }
+    setNote("");
+    setProgress({ status: "connecting" });
+    setConnection((previous) => ({ id: (previous?.id ?? 0) + 1, ...(hostKey ? { hostKey } : {}) }));
+  }
+  function disconnect() {
+    setConnection(undefined);
+    setNote("Disconnected.");
+  }
+
+  return (
+    <section className="panel" aria-labelledby="terminal-title">
+      <div className="panel-head">
+        <h2 id="terminal-title">Terminal</h2>
+        <p>
+          {isWindows
+            ? "A PowerShell session in this Windows workspace, over SSH as veg."
+            : "A shell inside this workspace, in your browser."}{" "}
+          Nothing connects until you choose Connect, and leaving this page ends the session.
+        </p>
+      </div>
+      {!running && (
+        <p className="notice" role="status">
+          <strong>This workspace is stopped.</strong> Start it first; you can connect once it is running.
+        </p>
+      )}
+      {isWindows && (
+        <WindowsSshSetup
+          node={node}
+          name={name}
+          contextSupported={windows?.context_supported === true}
+          value={hostKeyText}
+          invalid={hostKeyError}
+          locked={live}
+          onChange={(value) => {
+            setHostKeyText(value);
+            setHostKeyError(false);
+          }}
+        />
+      )}
+      <div className="terminal-bar">
+        {live ? (
+          <Button type="button" variant="outline" onClick={disconnect}>
+            Disconnect
+          </Button>
+        ) : (
+          <Button type="button" disabled={!running} onClick={connect}>
+            {connection ? "Connect again" : "Connect terminal"}
+          </Button>
+        )}
+        <p className="terminal-status" role="status">
+          {connection ? statusText(progress) : note}
+        </p>
+      </div>
+      {connection && (
+        <Suspense fallback={<p role="status">Loading terminal…</p>}>
+          <GuestTerminal
+            key={connection.id}
+            node={node}
+            workspace={name}
+            windows={isWindows}
+            {...(connection.hostKey ? { hostKey: connection.hostKey } : {})}
+            onStatus={(status, message) => setProgress({ status, ...(message ? { message } : {}) })}
+          />
+        </Suspense>
+      )}
+    </section>
+  );
+}
+
+function WindowsSshSetup({
+  node,
+  name,
+  contextSupported,
+  value,
+  invalid,
+  locked,
+  onChange,
+}: {
+  node: string;
+  name: string;
+  contextSupported: boolean;
+  value: string;
+  invalid: boolean;
+  locked: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="terminal-setup">
+      <h3>Windows SSH setup</h3>
+      <ol>
+        {contextSupported && (
+          <li>
+            New workspaces set up OpenSSH at first sign-in. For an existing workspace, open the console from{" "}
+            <Link
+              to="/workspaces/$node/$workspace/setup"
+              params={{ node, workspace: name }}
+              search={{ kind: "windows" }}
+              hash="windows-desktop"
+            >
+              Set up
+            </Link>
+            , open administrator PowerShell in the VEGINSTR drive and run:
+            <pre>
+              <code>{String.raw`powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\enable-ssh.ps1`}</code>
+            </pre>
+          </li>
+        )}
+        <li>
+          In that same console, which you opened yourself rather than over the network, print the host key:
+          <pre>
+            <code>{String.raw`Get-Content C:\ProgramData\ssh\ssh_host_ed25519_key.pub`}</code>
+          </pre>
+        </li>
+        <li>
+          Paste the single <code>ssh-ed25519</code> line below. Canopy connects only if the workspace presents
+          exactly this key.
+        </li>
+      </ol>
+      <label htmlFor="windows-host-key">Windows host public key (Ed25519)</label>
+      <textarea
+        id="windows-host-key"
+        className="mono"
+        rows={2}
+        spellCheck={false}
+        autoComplete="off"
+        autoCapitalize="off"
+        placeholder="ssh-ed25519 AAAA…"
+        readOnly={locked}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? "windows-host-key-error" : undefined}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {invalid && (
+        <p id="windows-host-key-error" role="alert">
+          That is not an Ed25519 host key. Paste one line that starts with <code>ssh-ed25519</code>.
+        </p>
+      )}
+    </div>
+  );
+}
