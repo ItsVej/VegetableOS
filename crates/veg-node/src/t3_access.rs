@@ -31,7 +31,13 @@ pub(crate) fn ssh_addresses() -> Result<Vec<String>, String> {
 }
 
 pub(crate) fn windows_owner_keys() -> Result<String, String> {
-    owner_keys(false)
+    owner_keys(false).map(|keys| windows_ed25519_keys(&keys))
+}
+
+fn windows_ed25519_keys(keys: &str) -> String {
+    keys.split_inclusive('\n')
+        .filter(|key| key.starts_with("ssh-ed25519 "))
+        .collect()
 }
 fn existing_addresses(
     allocations: Vec<(String, String)>,
@@ -481,6 +487,15 @@ mod tests {
         );
         assert!(parse_owner_keys("# no keys\n").is_err());
         assert!(parse_owner_keys("not a key\n").is_err());
+    }
+
+    #[test]
+    fn windows_owner_keys_select_ed25519_from_mixed_keys() {
+        let ed25519 =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
+        let rsa = "ssh-rsa representative-rsa-key\n";
+        assert_eq!(windows_ed25519_keys(&format!("{rsa}{ed25519}")), ed25519);
+        assert!(windows_ed25519_keys(rsa).is_empty());
     }
 
     #[test]
