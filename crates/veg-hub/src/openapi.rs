@@ -101,7 +101,6 @@ pub fn spec() -> Value {
     }
     spec["paths"]["/owner/metrics"]["get"]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"array","maxItems":16,"items":{"type":"object","required":["node","last_seen"],"properties":{"node":{"type":"string"},"last_seen":{"type":"integer"}}}}}});
     extend_paths(&mut spec);
-    shell_path(&mut spec);
     spec
 }
 fn extend_paths(spec: &mut Value) {
@@ -201,6 +200,7 @@ fn extend_paths(spec: &mut Value) {
     spec["paths"]["/owner/models"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
         ["properties"]["routing"] = json!({"$ref":"#/components/schemas/AccountRouting"});
     spec["paths"]["/owner/models/routing"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/AccountRouting"}}}});
+    shell_path(spec);
 }
 fn shell_path(spec: &mut Value) {
     let shell = &mut spec["paths"]["/owner/nodes/{node}/workspaces/{name}/shell"]["post"];
