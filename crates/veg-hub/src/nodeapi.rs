@@ -22,6 +22,7 @@ use veg_common::{identity, tls::FleetTls};
 #[derive(Default, Debug)]
 pub struct Inbox {
     pub(crate) relay: crate::aggregate::Relay,
+    pub(crate) shells: crate::shell::Shells,
     pub(crate) adoption: Option<crate::adopt::Shared>,
     pub(crate) monitoring: Option<Arc<std::sync::Mutex<crate::rollup::Store>>>,
     pub(crate) push: Option<Arc<crate::push::Push>>,
@@ -47,6 +48,7 @@ pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>
             )
             .route("/nodes/{id}/telemetry", post(telemetry))
             .route("/nodes/{id}/control", post(control))
+            .route("/nodes/{id}/shell", post(shell))
             .route("/nodes/{id}/workspace-ssh-key", post(workspace_ssh_key))
             .route(
                 "/nodes/{id}/ledger",
@@ -125,6 +127,21 @@ async fn workspace_ssh_key(
         Ok(Ok(pair)) => axum::Json(pair).into_response(),
         _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
+}
+async fn shell(
+    State(c): State<Connection>,
+    Path(id): Path<String>,
+    axum::Json(report): axum::Json<crate::shell::NodeReport>,
+) -> Result<axum::Json<serde_json::Value>, (StatusCode, &'static str)> {
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return Err((StatusCode::FORBIDDEN, "Node identity required"));
+    }
+    c.inbox
+        .lock()
+        .await
+        .shells
+        .node(&id, report)
+        .map(axum::Json)
 }
 async fn control(
     State(c): State<Connection>,

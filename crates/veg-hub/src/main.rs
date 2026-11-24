@@ -15,6 +15,7 @@ mod owner;
 mod privilege;
 mod push;
 mod rollup;
+mod shell;
 mod r#static;
 mod template_store;
 mod workspace_ssh;

@@ -51,6 +51,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/owner/nodes/{node}/workspaces/{name}/network"),
     ("post", "/owner/nodes/{node}/workspace-delete"),
     ("post", "/owner/nodes/{node}/workspaces"),
+    ("post", "/owner/nodes/{node}/workspaces/{name}/shell"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/start"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/stop"),
     ("get", "/owner/nodes/{node}/workspaces/{name}/snapshots"),
@@ -128,6 +129,7 @@ fn routes(inbox: Shared) -> Router {
             }
             ("post", "/owner/nodes/{node}/workspace-delete") => post(delete_workspace),
             ("post", "/owner/nodes/{node}/workspaces") => post(create_workspace),
+            ("post", "/owner/nodes/{node}/workspaces/{name}/shell") => post(crate::shell::owner),
             ("post", "/owner/nodes/{node}/workspaces/{name}/start") => post(start_workspace),
             ("post", "/owner/nodes/{node}/workspaces/{name}/stop") => post(stop_workspace),
             ("get", "/owner/nodes/{node}/workspaces/{name}/snapshots") => get(workspace_snapshots),
@@ -349,6 +351,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/workspaces/{name}/network"
             | "/owner/nodes/{node}/workspace-delete"
             | "/owner/nodes/{node}/workspaces"
+            | "/owner/nodes/{node}/workspaces/{name}/shell"
             | "/owner/nodes/{node}/workspaces/{name}/start"
             | "/owner/nodes/{node}/workspaces/{name}/stop"
             | "/owner/nodes/{node}/workspaces/{name}/checkpoint"
