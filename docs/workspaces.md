@@ -569,8 +569,10 @@ workspace pool directory exists. `veg-node incus-boot` installs and validates
 all guest-class nftables fences without contacting Incus, then explicitly starts
 its disabled service. A failed fence check refuses the start and logs to journal
 and console. First-boot pool creation also installs these fences before Incus.
-No workspace is automatically resumed: `boot.autostart=false` remains mandatory,
-and explicit VM starts retain their bridge, fence, policy and snapshot checks.
+Incus never autostarts a workspace: `boot.autostart=false` remains mandatory.
+The only automatic start is after an OS update, for the workspaces that update
+stopped (see [updates](updates.md)). Every start retains its bridge, fence,
+policy and snapshot checks.
 The bot fence starts without public ingress; its normal lifecycle restores only
 approved ingress. This boot gate grants no new task or owner authorization.
 

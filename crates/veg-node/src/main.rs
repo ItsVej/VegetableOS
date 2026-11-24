@@ -70,6 +70,8 @@ fn main() -> std::process::ExitCode {
         bootstrap::run()
     } else if args == ["update-health"] {
         updates::health()
+    } else if args == ["update-resume"] {
+        updates::resume()
     } else if let [verb, action] = args.as_slice()
         && verb == "update-worker"
     {

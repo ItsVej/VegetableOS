@@ -68,4 +68,5 @@ vegetableos-snapshots.timer
 vegetableos-t3-dns.service
 vegetableos-t3-edge.service
 vegetableos-update-health.service
+vegetableos-update-resume.service
 vegetableos-workspace-template.service

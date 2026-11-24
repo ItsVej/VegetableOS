@@ -41,9 +41,18 @@ boot triggers `bootc rollback` and reboot. The following boot records the rollba
 outcome. An unapproved boot has no pending-health marker and cannot trigger this
 recovery flow. No update repartitions disks or installs Homebrew on the host.
 
-The OS update revokes running workspace bindings. A later owner-initiated start
-can issue a fresh binding. Existing task pauses still require passkey approval
-in the machine's Recovery panel.
+The OS update revokes running workspace bindings. Apply records the workspaces
+it stops, including Windows workspaces, in the update record. On every boot,
+`vegetableos-update-resume.service` runs after the health check. Once health has
+recorded a healthy boot or a completed rollback, it starts each recorded workspace
+once through the owner start path, which issues a fresh binding. The same start
+checks apply: a workspace needing an explicit configuration upgrade, a paused
+task, a frozen machine or changed isolation stays stopped. The record's
+`restarted` map holds each result (`pending` until its start finishes), and
+Canopy's **Updates** card lists every workspace that did not start. An unhealthy
+machine starts nothing. A rollback to an image that predates this service leaves
+its workspaces stopped. Existing task pauses still require passkey approval in
+the machine's Recovery panel.
 
 The hub stages all selected nodes, applies one at a time and waits for health;
 it updates itself last. Rollback, failure or timeout stops further nodes.
