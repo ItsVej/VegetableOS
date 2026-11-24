@@ -56,7 +56,7 @@ export function WorkspaceTerminalTab({
 
   function connect() {
     let hostKey: string | undefined;
-    if (isWindows) {
+    if (isWindows && hostKeyText.trim()) {
       hostKey = normalizeHostKey(hostKeyText);
       setHostKeyError(!hostKey);
       if (!hostKey) return;
@@ -86,20 +86,6 @@ export function WorkspaceTerminalTab({
           <strong>This workspace is stopped.</strong> Start it first; you can connect once it is running.
         </p>
       )}
-      {isWindows && (
-        <WindowsSshSetup
-          node={node}
-          name={name}
-          contextSupported={windows?.context_supported === true}
-          value={hostKeyText}
-          invalid={hostKeyError}
-          locked={live}
-          onChange={(value) => {
-            setHostKeyText(value);
-            setHostKeyError(false);
-          }}
-        />
-      )}
       <div className="terminal-bar">
         {live ? (
           <Button ref={terminalAction} type="button" variant="outline" onClick={disconnect}>
@@ -127,6 +113,23 @@ export function WorkspaceTerminalTab({
           />
         </Suspense>
       )}
+      {isWindows && (
+        <details className="terminal-setup">
+          <summary>Windows SSH recovery</summary>
+          <WindowsSshSetup
+            node={node}
+            name={name}
+            contextSupported={windows?.context_supported === true}
+            value={hostKeyText}
+            invalid={hostKeyError}
+            locked={live}
+            onChange={(value) => {
+              setHostKeyText(value);
+              setHostKeyError(false);
+            }}
+          />
+        </details>
+      )}
     </section>
   );
 }
@@ -149,8 +152,10 @@ function WindowsSshSetup({
   onChange: (value: string) => void;
 }) {
   return (
-    <div className="terminal-setup">
-      <h3>Windows SSH setup</h3>
+    <div>
+      <p>
+        Windows sets up SSH at first sign-in. Verify its host key once to connect without pasting it again.
+      </p>
       <ol>
         {contextSupported && (
           <li>
@@ -166,7 +171,7 @@ function WindowsSshSetup({
             </Link>
             , open administrator PowerShell in the VEGINSTR drive and run this command.
             <pre>
-              <code>{String.raw`powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\enable-ssh.ps1`}</code>
+              <code>{String.raw`powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\enable-ssh.ps1 -Background`}</code>
             </pre>
           </li>
         )}
@@ -177,8 +182,8 @@ function WindowsSshSetup({
           </pre>
         </li>
         <li>
-          Paste the single <code>ssh-ed25519</code> line below. Canopy connects only if the workspace presents
-          exactly this key.
+          Paste the single <code>ssh-ed25519</code> line below and connect. Canopy remembers the key for this
+          workspace.
         </li>
       </ol>
       <label htmlFor="windows-host-key">Windows host public key (Ed25519)</label>

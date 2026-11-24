@@ -193,10 +193,10 @@ fn ubuntu(name: &str) -> Command {
 fn windows(
     vm: &Value,
     address: &str,
-    key: Option<&str>,
+    key: &str,
 ) -> Result<(Command, tempfile::NamedTempFile), String> {
-    let key = key
-        .and_then(|key| validation::public_key(key).ok())
+    let key = validation::public_key(key)
+        .ok()
         .filter(|key| key.starts_with("ssh-ed25519 "))
         .ok_or("missing Windows host key")?;
     let ip: std::net::Ipv4Addr = address.parse().map_err(|_| "invalid workspace IPv4")?;
@@ -236,7 +236,7 @@ fn windows(
     Ok((cmd, hosts))
 }
 
-// Keep the known-hosts file open until OpenSSH exits. It holds only the owner-verified public key.
+// Keep the known-hosts file open until OpenSSH exits. It holds only the verified public key.
 struct Active {
     session: Session,
     _hosts: Option<tempfile::NamedTempFile>,
@@ -252,8 +252,9 @@ impl Active {
             .ok_or("unavailable")?
             .to_owned();
         let (command, hosts) = if let Some(address) = address {
-            let (command, hosts) =
-                windows(&vm, &address, request.host_key.as_deref()).map_err(|_| "windows_ssh")?;
+            let key = crate::windows_context::shell_host_key(&vm, request.host_key.as_deref())
+                .map_err(|_| "windows_ssh_setup")?;
+            let (command, hosts) = windows(&vm, &address, &key).map_err(|_| "windows_ssh")?;
             (command, Some(hosts))
         } else {
             (ubuntu(&request.name), None)

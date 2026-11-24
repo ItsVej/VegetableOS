@@ -9,6 +9,7 @@ Remove-ItemProperty -Path 'HKLM:\SYSTEM\Setup' -Name UnattendFile -ErrorAction S
 $cached = Join-Path $env:WINDIR 'Panther\unattend.xml'
 if (Test-Path -LiteralPath $cached) { Remove-Item -LiteralPath $cached -Force }
 
+$scheduleSsh = $null
 try {
     $context = @(Get-Volume -FileSystemLabel VEGINSTR -ErrorAction SilentlyContinue |
         Where-Object { $_.DriveLetter -and $_.DriveType -eq 'CD-ROM' })
@@ -22,17 +23,11 @@ try {
         # Earlier discs carry only owner keys; newer ones add the browser shell key.
         if ((Get-Content -LiteralPath (Join-Path $drive 'owner-keys.txt') -Raw) -or
             (Test-Path -LiteralPath (Join-Path $drive 'browser-key.txt') -PathType Leaf)) {
-            $log = Join-Path $env:LOCALAPPDATA 'VegetableOS'
-            New-Item -ItemType Directory -Path $log -Force | Out-Null
-            $ssh = Join-Path $drive 'enable-ssh.ps1'
-            Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden `
-                -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File `"$ssh`"" `
-                -RedirectStandardOutput (Join-Path $log 'ssh-setup.log') `
-                -RedirectStandardError (Join-Path $log 'ssh-setup-error.log')
+            $scheduleSsh = Join-Path $drive 'enable-ssh.ps1'
         }
     }
 } catch {
-    Write-Warning 'Could not enable Windows SSH. See the Set up tab in Canopy.'
+    Write-Warning 'Could not read SSH setup files. See Windows SSH recovery in Canopy.'
 }
 
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'start-t3.ps1')) {
@@ -63,4 +58,12 @@ try {
     $port.WriteLine("VEGETABLEOS_SETUP_COMPLETE:$($setup.id)")
 } finally {
     $port.Dispose()
+}
+
+if ($scheduleSsh) {
+    try {
+        & $scheduleSsh -Background
+    } catch {
+        Write-Warning 'Could not schedule Windows SSH. See Windows SSH recovery in Canopy.'
+    }
 }

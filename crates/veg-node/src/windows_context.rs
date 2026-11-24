@@ -255,12 +255,65 @@ pub(crate) fn forget(name: &str, instance: &Value) -> Result<(), String> {
     }
     let root = Path::new(CREDENTIALS);
     crate::init::safe_path(&shell_directory(root, id))?;
-    forget_shell_key_in(root, id)
+    forget_shell_key_in(root, id)?;
+    match fs::remove_file(host_key_path(root, id)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 /// Per-workspace browser shell identity: `<credentials>/<volatile.uuid>.ssh`.
 fn shell_directory(root: &Path, id: &str) -> PathBuf {
     root.join(format!("{id}.ssh"))
+}
+
+/// Load or save a host key verified by the signed-in owner in Canopy.
+/// The caller holds the workspace lock and has validated the VM.
+pub(crate) fn shell_host_key(instance: &Value, verified: Option<&str>) -> Result<String, String> {
+    let id = windows_setup::identity(instance)?;
+    let root = Path::new(CREDENTIALS);
+    crate::init::safe_path(&host_key_path(root, id))?;
+    pinned_host_key(root, id, verified)
+}
+
+fn host_key_path(root: &Path, id: &str) -> PathBuf {
+    root.join(format!("{id}.host.pub"))
+}
+
+fn pinned_host_key(root: &Path, id: &str, verified: Option<&str>) -> Result<String, String> {
+    use std::io::Write;
+    verified_root(root)?;
+    let path = host_key_path(root, id);
+    let current = match fs::symlink_metadata(&path) {
+        Ok(file)
+            if file.is_file()
+                && file.uid() == rustix::process::geteuid().as_raw()
+                && file.nlink() == 1
+                && file.mode() & 0o777 == 0o600
+                && file.len() <= 512 =>
+        {
+            fs::read_to_string(&path).map_err(|err| err.to_string())?
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        _ => return Err("unsafe Windows SSH host key path".into()),
+    };
+    let key = veg_common::validation::public_key(verified.unwrap_or(&current))?;
+    if !key.starts_with("ssh-ed25519 ") {
+        return Err("expected an Ed25519 host key".into());
+    }
+    if key == current {
+        return Ok(key);
+    }
+    let mut file = tempfile::NamedTempFile::new_in(root).map_err(|err| err.to_string())?;
+    file.write_all(key.as_bytes())
+        .and_then(|()| file.as_file().sync_all())
+        .map_err(|err| err.to_string())?;
+    file.persist(path).map_err(|err| err.to_string())?;
+    fs::File::open(root)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|err| err.to_string())?;
+    Ok(key)
 }
 
 /// Returns the verified private key the node uses for the owner's browser shell
@@ -447,6 +500,28 @@ mod shell_key_tests {
         let root = tempfile::tempdir().unwrap();
         fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
         root
+    }
+
+    #[test]
+    fn windows_ssh_remembers_the_owners_verified_key_and_accepts_explicit_replacement() {
+        let root = root();
+        let key = format!("{ED25519_PREFIX}{}\n", "B".repeat(43));
+        let replacement = format!("{ED25519_PREFIX}{}\n", "C".repeat(43));
+        assert!(pinned_host_key(root.path(), ID, None).is_err());
+        assert_eq!(pinned_host_key(root.path(), ID, Some(&key)).unwrap(), key);
+        assert_eq!(pinned_host_key(root.path(), ID, None).unwrap(), key);
+        assert!(pinned_host_key(root.path(), ID, Some("wrong")).is_err());
+        assert_eq!(pinned_host_key(root.path(), ID, None).unwrap(), key);
+        assert_eq!(
+            pinned_host_key(root.path(), ID, Some(&replacement)).unwrap(),
+            replacement
+        );
+        assert_eq!(pinned_host_key(root.path(), ID, None).unwrap(), replacement);
+
+        let path = host_key_path(root.path(), ID);
+        fs::remove_file(&path).unwrap();
+        symlink("missing.pub", &path).unwrap();
+        assert!(pinned_host_key(root.path(), ID, Some(&key)).is_err());
     }
 
     #[test]
