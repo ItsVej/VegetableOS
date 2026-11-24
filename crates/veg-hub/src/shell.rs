@@ -269,10 +269,14 @@ impl Shells {
                 s.state = "closed";
                 s.message = match report.reason.as_deref() {
                     Some("frozen") => Some("Machine is frozen"),
+                    Some("busy") => {
+                        Some("Another workspace operation is running. Try again shortly.")
+                    }
                     Some("windows_ssh") => {
                         Some("Windows SSH unavailable. Check setup and the host key.")
                     }
-                    Some("unavailable") => Some("Start the workspace before opening its terminal."),
+                    Some("stopped") => Some("Start the workspace before opening its terminal."),
+                    Some("unavailable") => Some("The workspace terminal became unavailable."),
                     _ => None,
                 };
                 return Ok(Value::Null);

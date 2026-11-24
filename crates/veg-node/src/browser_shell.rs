@@ -177,11 +177,12 @@ fn ubuntu(name: &str) -> Command {
         "default",
         &format!("ws-{name}"),
         "--mode=interactive",
-        "--user=1000",
-        "--group=1000",
         "--cwd=/workspace",
-        "--env=HOME=/home/ubuntu",
-        "--env=USER=ubuntu",
+        "--",
+        // Resolve the guest account's supplementary groups before running a shell.
+        "/usr/sbin/runuser",
+        "-u",
+        "ubuntu",
         "--",
         "/bin/bash",
         "-l",
@@ -243,7 +244,8 @@ struct Active {
 
 impl Active {
     fn start(request: &Request) -> Result<Self, &'static str> {
-        let _lock = crate::workspace::operation_lock().map_err(|_| "unavailable")?;
+        let _lock =
+            crate::workspace::operation_lock_within(Duration::from_secs(2)).map_err(|_| "busy")?;
         let (vm, address) = instance(&request.name, request.windows).map_err(|e| reason(&e))?;
         let uuid = vm["config"]["volatile.uuid"]
             .as_str()
@@ -295,7 +297,7 @@ impl Active {
         if output.is_empty() {
             match term.child.try_wait() {
                 Ok(Some(status)) => {
-                    let reason = if !status.success() && self.session.windows {
+                    let reason = if status.code() == Some(255) && self.session.windows {
                         "windows_ssh"
                     } else {
                         ""
@@ -311,10 +313,10 @@ impl Active {
 }
 
 fn reason(error: &str) -> &'static str {
-    if error == "frozen" {
-        "frozen"
-    } else {
-        "unavailable"
+    match error {
+        "frozen" => "frozen",
+        "workspace not running" => "stopped",
+        _ => "unavailable",
     }
 }
 

@@ -79,7 +79,10 @@ pub(crate) fn deliver(name: &str, instance: &Value) -> Result<(), String> {
     let address = crate::windows_workspace::reserved_address(name)?
         .ok_or("Windows workspace address unavailable")?;
     let ssh = json!({"address":address,"gateway":veg_common::egress::HOST}).to_string();
-    let browser_key = ensure_shell_key(instance)?;
+    let browser_key = ensure_shell_key(instance).unwrap_or_else(|error| {
+        eprintln!("warning: Windows terminal key unavailable for {name}: {error}");
+        String::new()
+    });
     let revision = revision(&payload, &ssh, &owner_keys, &browser_key);
     let volume = volume(instance)?;
     let path = format!("/storage-pools/workspaces/volumes/custom/{volume}");
@@ -103,9 +106,11 @@ pub(crate) fn deliver(name: &str, instance: &Value) -> Result<(), String> {
             ("ssh-directory.ps1", SSH_ACL),
             ("ssh.json", ssh.as_str()),
             ("owner-keys.txt", owner_keys.as_str()),
-            ("browser-key.txt", browser_key.as_str()),
         ] {
             windows_setup::private_file(&disc.join(file), text.as_bytes())?;
+        }
+        if !browser_key.is_empty() {
+            windows_setup::private_file(&disc.join("browser-key.txt"), browser_key.as_bytes())?;
         }
         let iso = dir.path().join("context.iso");
         let iso = iso
