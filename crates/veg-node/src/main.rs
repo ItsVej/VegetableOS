@@ -35,6 +35,7 @@ mod telemetry;
 mod template;
 mod updates;
 mod vsock;
+mod windows_delete;
 mod windows_setup;
 mod windows_workspace;
 mod workspace;

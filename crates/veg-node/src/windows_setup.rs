@@ -224,7 +224,7 @@ pub(crate) fn discard_finished_media(name: &str, instance: &Value) -> Result<boo
     } else if !already_complete {
         return Ok(false);
     }
-    let path = format!("/storage-pools/workspaces/volumes/custom/{}", volume(id));
+    let path = setup_volume_path(id);
     if let Some(media) = api("GET", &path, None, true)?
         && media["content_type"] == "iso"
         && media["used_by"].as_array().is_some_and(Vec::is_empty)
@@ -232,6 +232,42 @@ pub(crate) fn discard_finished_media(name: &str, instance: &Value) -> Result<boo
         api("DELETE", &path, None, false)?;
     }
     Ok(true)
+}
+
+fn setup_volume_path(id: &str) -> String {
+    format!("/storage-pools/workspaces/volumes/custom/{}", volume(id))
+}
+
+pub(crate) fn forget(name: &str, instance: &Value) -> Result<(), String> {
+    if !enabled(instance) {
+        return Ok(());
+    }
+    let id = identity(instance)?;
+    let actual = &instance["expanded_devices"][DEVICE];
+    if !actual.is_null() {
+        if actual != &device(instance)? || actual != &instance["devices"][DEVICE] {
+            return Err("Windows setup disc does not match the workspace identity".into());
+        }
+        workspace::command_status(
+            "/usr/bin/incus",
+            &["config", "device", "remove", name, DEVICE],
+            None,
+        )?;
+    }
+    let path = setup_volume_path(id);
+    if let Some(media) = api("GET", &path, None, true)? {
+        if media["content_type"] != "iso" || media["used_by"] != json!([]) {
+            return Err("Windows setup disc is still in use or has changed".into());
+        }
+        api("DELETE", &path, None, false)?;
+    }
+    let file = credential_file(id);
+    crate::init::safe_path(&file)?;
+    match fs::remove_file(file) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn has_completion(log: &str, id: &str) -> bool {

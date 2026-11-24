@@ -7082,6 +7082,25 @@ dialog h3 {
   min-height: 42px;
   padding: 0 12px;
 }
+.workspace-created {
+  display: grid;
+  gap: 12px;
+}
+.workspace-created-heading,
+.workspace-created-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.workspace-created-heading h4 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.workspace-created p {
+  margin: 0;
+}
+
 .app-shell .machine-create-panel button.setup-primary[type="submit"] {
   justify-self: start;
   width: auto;

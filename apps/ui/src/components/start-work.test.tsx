@@ -697,13 +697,24 @@ it.each([true, false])("creates with T3 Connect %s bound into the request", asyn
 });
 
 it("creates and starts Windows through its node's private template", async () => {
+  let finishStart!: () => void;
+  const pendingStart = new Promise<void>((resolve) => {
+    finishStart = resolve;
+  });
+  let started = false;
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path.endsWith("/start?kind=windows")) {
+      await pendingStart;
+      started = true;
+      return new Response("{}");
+    }
     if (options?.method === "POST") return new Response(JSON.stringify({ workspace: "win-demo" }));
     if (path === "/owner/nodes" || path === "/owner/approvals") return new Response("[]");
     return new Response(
       JSON.stringify({
         ...setup,
         windows_template: { id: "windows-11-pro", system_disk_gib: 72 },
+        windows_pilots: [{ name: "win-demo", state: started ? "Running" : "Stopped" }],
       }),
     );
   });
@@ -733,7 +744,11 @@ it("creates and starts Windows through its node's private template", async () =>
       whole_machine: false,
     });
     fireEvent.click(start);
+    expect(screen.getByRole("button", { name: "Starting workspace win-demo" })).toBeDisabled();
+    expect(screen.queryByText(/stays off/)).not.toBeInTheDocument();
+    finishStart();
     expect(await screen.findByText("Workspace win-demo started.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Start workspace win-demo" })).not.toBeInTheDocument();
     expect(fetcher).toHaveBeenCalledWith(
       "/owner/nodes/aubergine/workspaces/win-demo/start?kind=windows",
       expect.objectContaining({ method: "POST" }),

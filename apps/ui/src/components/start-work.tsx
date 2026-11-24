@@ -5,7 +5,8 @@ import { useMachines } from "@/lib/machines";
 import { DesktopConnectionGuide } from "./desktop-connection-guide";
 import { Icon } from "./shell";
 import { Button } from "./ui/button";
-import { WorkspaceAction } from "./workspace-action";
+import { useWorkspaceAction, WorkspaceAction } from "./workspace-action";
+import { StatusPill } from "./workspace-status";
 
 type State = "not started" | "in progress" | "done" | "unavailable";
 type Step = { state: State; reason: string; approval_pending?: boolean; update_required?: boolean };
@@ -53,6 +54,7 @@ export type Setup = {
         memory?: string | null;
         network_attached?: boolean | null;
         unattended?: boolean | null;
+        delete_supported?: boolean;
       }[]
     | null;
   windows_template?: { id: string; system_disk_gib: number; unattended?: boolean } | null;
@@ -417,18 +419,15 @@ export function StartWork({
           )}
         </div>
         {step === "New workspace" && created && node ? (
-          <div role="status">
-            <p>Workspace {created.name} is ready. It stays off until you start it.</p>
-            {created.kind && (
-              <WorkspaceAction node={node} state="Stopped" name={created.name} kind={created.kind} />
-            )}
-            <a
-              className="setup-primary"
-              href={`/workspaces/${encodeURIComponent(node)}/${encodeURIComponent(created.name)}/setup${created.kind ? "?kind=windows" : ""}`}
-            >
-              Open {created.name}
-            </a>
-          </div>
+          <CreatedWorkspace
+            node={node}
+            name={created.name}
+            kind={created.kind}
+            state={
+              (created.kind ? data.windows_pilots : data.workspaces)?.find((row) => row.name === created.name)
+                ?.state ?? "Stopped"
+            }
+          />
         ) : step === "New workspace" && message.startsWith("Ready") ? (
           <div role="status">
             <p>{message}</p>
@@ -851,6 +850,59 @@ export type LoginState = {
   expires_in?: number;
   expires_at?: number;
 };
+function CreatedWorkspace({
+  node,
+  name,
+  kind,
+  state,
+}: {
+  node: string;
+  name: string;
+  kind: "windows" | undefined;
+  state: string;
+}) {
+  const action = useWorkspaceAction(node, name, state, kind);
+  const starting = state === "Starting" || (action.busy && !action.message);
+  const startable = state === "Stopped" && (action.failed || !action.message);
+  return (
+    <div className="workspace-created">
+      <div className="workspace-created-heading">
+        <h4>{name}</h4>
+        <StatusPill state={state} busy={starting} busyLabel="Starting…" />
+      </div>
+      <p role={action.failed ? "alert" : "status"}>
+        {action.message ||
+          (starting
+            ? "Starting the workspace. You can open it while it starts."
+            : state === "Stopped"
+              ? "Workspace created and ready to start."
+              : "Workspace created. Open it to continue.")}
+      </p>
+      <div className="workspace-created-actions">
+        <Button asChild>
+          <a
+            href={`/workspaces/${encodeURIComponent(node)}/${encodeURIComponent(name)}/setup${kind ? "?kind=windows" : ""}`}
+          >
+            Open {name}
+          </a>
+        </Button>
+        {kind && (startable || starting) && (
+          <Button
+            type="button"
+            variant="outline"
+            aria-label={starting ? `Starting workspace ${name}` : `Start workspace ${name}`}
+            aria-busy={starting}
+            disabled={starting}
+            onClick={() => void action.run()}
+          >
+            {starting ? "Starting…" : "Start"}
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function LoginView({
   login,
   done,

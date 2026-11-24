@@ -1904,6 +1904,8 @@ export interface paths {
       requestBody: {
         content: {
           "application/json": {
+            /** @default false */
+            windows?: boolean;
             workspace: string;
           };
         };

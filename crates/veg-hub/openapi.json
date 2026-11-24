@@ -2651,6 +2651,10 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "windows": {
+                    "default": false,
+                    "type": "boolean"
+                  },
                   "workspace": {
                     "type": "string"
                   }

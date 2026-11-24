@@ -7,8 +7,10 @@ use veg_common::authz::Operation;
 #[serde(deny_unknown_fields)]
 pub(crate) struct Request {
     pub workspace: String,
+    #[serde(default)]
+    pub windows: bool,
 }
-fn parameters(instance: &Value) -> Result<BTreeMap<String, String>, String> {
+pub(crate) fn parameters(instance: &Value) -> Result<BTreeMap<String, String>, String> {
     let created = instance["created_at"]
         .as_str()
         .filter(|v| !v.is_empty())
@@ -39,14 +41,7 @@ fn binding(name: &str) -> Result<BTreeMap<String, String>, String> {
     // Bind the disk as well as the VM, including its actual size for the approval card.
     let disk = crate::workspace::get_volume(name)?.ok_or("workspace disk missing")?;
     crate::workspace::validate_volume(&disk, name)?;
-    params.insert(
-        "disk_identity".into(),
-        veg_common::identity::digest_hex(
-            json!({"config":disk["config"],"created_at":disk["created_at"]})
-                .to_string()
-                .as_bytes(),
-        ),
-    );
+    params.insert("disk_identity".into(), disk_identity(&disk));
     params.insert(
         "size".into(),
         disk["config"]["size"]
@@ -55,6 +50,13 @@ fn binding(name: &str) -> Result<BTreeMap<String, String>, String> {
             .into(),
     );
     Ok(params)
+}
+pub(crate) fn disk_identity(disk: &Value) -> String {
+    veg_common::identity::digest_hex(
+        json!({"config":disk["config"],"created_at":disk["created_at"]})
+            .to_string()
+            .as_bytes(),
+    )
 }
 fn gate(name: &str) -> Result<(), String> {
     crate::repository_binding::delete_allowed(name)?;
@@ -65,12 +67,18 @@ pub(crate) fn prepare(body: &str) -> Result<Value, String> {
     let request: Request =
         serde_json::from_str(body).map_err(|_| "invalid workspace delete request")?;
     crate::workspace::validate_name(&request.workspace)?;
-    gate(&request.workspace)?;
+    let parameters = if request.windows {
+        crate::panic::allow_operations()?;
+        crate::windows_delete::parameters(&request.workspace)?
+    } else {
+        gate(&request.workspace)?;
+        binding(&request.workspace)?
+    };
     let op = crate::approve::enrolled_store()?
         .issue(
             "workspace-delete",
             &request.workspace,
-            binding(&request.workspace)?,
+            parameters,
             veg_common::authz::DEFAULT_TTL,
         )
         .map_err(|e| e.to_string())?;
@@ -81,6 +89,9 @@ pub(crate) fn apply(
     consume: impl FnOnce() -> Result<(), String>,
 ) -> Result<Value, String> {
     crate::workspace::validate_name(&op.target)?;
+    if op.kind == "workspace-delete" && op.parameters.get("windows").is_some_and(|v| v == "true") {
+        return crate::windows_delete::apply(op, consume);
+    }
     gate(&op.target)?;
     if op.kind != "workspace-delete" || op.parameters != binding(&op.target)? {
         return Err("workspace delete identity drift".into());
@@ -127,6 +138,32 @@ mod tests {
             parameters(&replacement).unwrap()
         );
         assert!(parameters(&json!({})).is_err());
+    }
+    #[test]
+    fn windows_delete_resolves_the_windows_instance_before_consuming() {
+        let root = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+        crate::incus::TEST_API.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |method, path| {
+                assert_eq!(method, "GET");
+                assert_eq!(path, "/instances/win11-pilot");
+                Ok(None)
+            }));
+        });
+        let op = Operation {
+            kind: "workspace-delete".into(),
+            node: "node".into(),
+            target: "win11-pilot".into(),
+            parameters: BTreeMap::from([("windows".into(), "true".into())]),
+            id: [0; 32],
+            expires: 300,
+        };
+        assert_eq!(
+            apply(&op, || panic!("consumed deletion for a missing VM")).unwrap_err(),
+            "workspace missing"
+        );
+        crate::incus::TEST_API.with(|slot| *slot.borrow_mut() = None);
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
     }
     #[test]
     fn apply_refuses_recreated_instance_before_consuming_or_stopping() {

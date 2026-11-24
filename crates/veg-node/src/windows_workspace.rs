@@ -36,9 +36,13 @@ pub(crate) fn is_pilot(instance: &Value) -> bool {
 fn devices(name: &str, root: &str) -> Value {
     json!({
         "root":{"type":"disk","pool":"workspaces","path":"/","size":root,"io.bus":"nvme"},
-        "data":{"type":"disk","pool":"workspaces","source":format!("{name}-data"),"io.bus":"nvme"},
+        "data":data_disk(name),
         "vtpm":{"type":"tpm"}
     })
+}
+
+pub(crate) fn data_disk(name: &str) -> Value {
+    json!({"type":"disk","pool":"workspaces","source":format!("{name}-data"),"io.bus":"nvme"})
 }
 
 fn network_devices(name: &str, root: &str, address: &str) -> Value {

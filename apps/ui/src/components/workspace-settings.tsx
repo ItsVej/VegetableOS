@@ -10,6 +10,30 @@ import { useWorkspace } from "./workspace-page";
 import { WorkspaceRecovery } from "./workspace-recovery";
 import { WorkspaceUsage } from "./workspace-usage";
 
+export function WindowsWorkspaceSettings({ node, name }: { node: string; name: string }) {
+  const { windows } = useWorkspace(node, name);
+  const hash = useLocation({ select: (location) => location.hash });
+  const ready = windows !== undefined;
+  useEffect(() => {
+    if (ready && hash === "danger-zone") document.getElementById("danger-title")?.focus();
+  }, [ready, hash]);
+  if (!windows) return null;
+  return (
+    <section className="panel danger-zone" id="danger-zone" aria-labelledby="danger-title">
+      <div className="panel-head">
+        <h2 id="danger-title" tabIndex={-1}>
+          Danger zone
+        </h2>
+      </div>
+      {windows.delete_supported ? (
+        <WorkspaceDelete node={node} name={name} windows />
+      ) : (
+        <p className="help">Update this machine to delete Windows workspaces from Canopy.</p>
+      )}
+    </section>
+  );
+}
+
 export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; workspace: string }) {
   const { workspace, listing } = useWorkspace(node, name);
   const client = useQueryClient();
