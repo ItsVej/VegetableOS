@@ -446,18 +446,18 @@ pub(crate) fn managed_t3(
 ) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     crate::workspace::validate_name(workspace)?;
+    if crate::incus::api("GET", &format!("/instances/{workspace}"), None, true)?
+        .is_some_and(|vm| crate::windows_workspace::is_pilot(&vm))
+    {
+        return managed_windows_t3(workspace, cancelled, output);
+    }
     let target = format!("ws-{workspace}");
     let deadline = Instant::now() + Duration::from_secs(600);
     let db = database()?;
     audit(&db, "owner", &target, "t3-login-start", &json!({}))?;
     let result = (|| {
         // Device approval must not monopolize the tenant MCP's node-wide slot.
-        let slot =
-            std::path::PathBuf::from(format!("/var/lib/vegetableos/t3-login-{workspace}.lock"));
-        #[cfg(test)]
-        let slot = crate::panic::test_root()
-            .map_or(slot, |r| r.join(format!("t3-login-{workspace}.lock")));
-        let _slot = crate::workspace::lock_file(&slot)?;
+        let _slot = crate::workspace::lock_file(&t3_login_slot(workspace))?;
         for stage in ["login", "up"] {
             let lifecycle = crate::workspace::operation_lock_within(Duration::from_secs(20))?;
             crate::panic::allow_operations()?;
@@ -521,7 +521,14 @@ pub(crate) fn managed_t3(
             let mut command = exec_command(&request, 600);
             let child = command.spawn().map_err(|_| "T3 login unavailable")?;
             drop(lifecycle);
-            stream_t3(child, &request, cancelled, deadline, stage, &mut output)?;
+            stream_t3(
+                child,
+                Some(&request),
+                cancelled,
+                deadline,
+                stage,
+                &mut output,
+            )?;
         }
         Ok(())
     })();
@@ -529,6 +536,118 @@ pub(crate) fn managed_t3(
         &db,
         "owner",
         &target,
+        if result.is_ok() {
+            "t3-login-success"
+        } else {
+            "t3-login-failure"
+        },
+        &json!({}),
+    )?;
+    result
+}
+
+fn t3_login_slot(workspace: &str) -> std::path::PathBuf {
+    let slot = std::path::PathBuf::from(format!("/var/lib/vegetableos/t3-login-{workspace}.lock"));
+    #[cfg(test)]
+    let slot =
+        crate::panic::test_root().map_or(slot, |r| r.join(format!("t3-login-{workspace}.lock")));
+    slot
+}
+
+/// The guest script with the pinned tool list. The here-string ends only at `'@`.
+fn windows_t3_script() -> Result<String, String> {
+    const SCRIPT: &str = include_str!("../../../templates/windows-11/connect-t3.ps1");
+    const TOOLS: &str = include_str!("../../../templates/windows-11/tools.json");
+    if TOOLS.contains("'@") || !SCRIPT.is_ascii() || !TOOLS.is_ascii() {
+        return Err("invalid Windows T3 script".into());
+    }
+    Ok(SCRIPT.replacen("VEGETABLEOS_TOOLS", TOOLS.trim_end(), 1))
+}
+
+/// Windows T3 Connect sign-in over the workspace's own SSH service as `veg`.
+/// Windows controls its own internet access, so no T3 Connect egress grant applies.
+fn managed_windows_t3(
+    workspace: &str,
+    cancelled: &std::sync::atomic::AtomicBool,
+    mut output: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    use std::{io::Write, sync::atomic::Ordering};
+    let deadline = Instant::now() + Duration::from_secs(600);
+    let db = database()?;
+    audit(&db, "owner", workspace, "t3-login-start", &json!({}))?;
+    let result = (|| {
+        let script = windows_t3_script()?;
+        let _slot = crate::workspace::lock_file(&t3_login_slot(workspace))?;
+        for stage in ["login", "up"] {
+            let lifecycle = crate::workspace::operation_lock_within(Duration::from_secs(20))?;
+            crate::panic::allow_operations()?;
+            #[cfg(test)]
+            if let Some(result) =
+                crate::panic::effect("t3-login-exec", json!({"stage":stage,"windows":true}))
+            {
+                result?;
+                continue;
+            }
+            // Readiness first: attempts before Windows SSH exists do not use the rate limit.
+            let (mut command, _hosts) = crate::browser_shell::windows_command(workspace)?;
+            if stage == "login" {
+                check_rate(&db, "owner", workspace, 5)?;
+                audit(
+                    &db,
+                    "owner",
+                    workspace,
+                    "admitted",
+                    &json!({"operation":"t3-login"}),
+                )?;
+            }
+            if cancelled.load(Ordering::Relaxed) {
+                return Err("T3 login cancelled".into());
+            }
+            // The default Windows shell passes this to PowerShell, which reads the script from stdin.
+            command.args([
+                "powershell.exe",
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                &format!("\"& ([scriptblock]::Create([Console]::In.ReadToEnd())) {stage}\""),
+            ]);
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|_| "T3 login unavailable")?;
+            drop(lifecycle);
+            let sent = child
+                .stdin
+                .take()
+                .ok_or("T3 login unavailable")
+                .and_then(|mut stdin| {
+                    stdin
+                        .write_all(script.as_bytes())
+                        .map_err(|_| "T3 login unavailable")
+                });
+            if sent.is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Windows SSH is not ready".into());
+            }
+            stream_t3(child, None, cancelled, deadline, stage, &mut output).map_err(|reason| {
+                // OpenSSH exits 255 when it cannot connect or verify the workspace.
+                if reason.starts_with(&format!("T3 {stage} exited with code 255")) {
+                    "Windows SSH is not ready".into()
+                } else {
+                    reason
+                }
+            })?;
+        }
+        Ok(())
+    })();
+    audit(
+        &db,
+        "owner",
+        workspace,
         if result.is_ok() {
             "t3-login-success"
         } else {
@@ -547,9 +666,11 @@ fn t3_command(stage: &str) -> String {
 }
 
 #[allow(clippy::too_many_lines)] // Keep bounded output, cancellation and child cleanup together.
+/// `guest` names the Ubuntu exec whose guest unit must also stop on failure.
+/// Windows sessions end with their SSH connection.
 fn stream_t3(
     mut child: std::process::Child,
-    request: &Run,
+    guest: Option<&Run>,
     cancelled: &std::sync::atomic::AtomicBool,
     deadline: Instant,
     stage: &str,
@@ -557,7 +678,7 @@ fn stream_t3(
 ) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     #[cfg(test)]
-    let _ = request;
+    let _ = guest;
     let mut stderr = child.stderr.take().ok_or("T3 error output unavailable")?;
     rustix::fs::fcntl_setfl(&stderr, rustix::fs::OFlags::NONBLOCK)
         .map_err(|_| "T3 error output unavailable")?;
@@ -684,7 +805,8 @@ fn stream_t3(
     if result.is_err() {
         // Kill the guest cgroup, not merely the host Incus client.
         #[cfg(not(test))]
-        let stop = Run {
+        if let Some(request) = guest {
+            let stop = Run {
             command:
                 "XDG_RUNTIME_DIR=/run/user/1000 systemctl --user stop vegetableos-t3-login.service"
                     .into(),
@@ -692,8 +814,6 @@ fn stream_t3(
             cwd: None,
             timeout_seconds: Some(10),
         };
-        #[cfg(not(test))]
-        {
             let guest = exec_command(&stop, 10);
             let mut command = Command::new("/usr/bin/timeout");
             command
@@ -774,7 +894,7 @@ mod tests {
             };
             let result = stream_t3(
                 child,
-                &request,
+                Some(&request),
                 &AtomicBool::new(false),
                 Instant::now() + Duration::from_secs(seconds),
                 stage,
@@ -916,6 +1036,79 @@ mod tests {
             crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
         }
     }
+    #[test]
+    fn windows_t3_signs_in_over_ssh_without_a_t3_connect_grant() {
+        use std::sync::atomic::AtomicBool;
+        for mode in ["success", "up-fail", "panic"] {
+            let root = tempfile::tempdir().unwrap();
+            crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+            let stages = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+            let calls = stages.clone();
+            crate::incus::TEST_API.with(|f| {
+                *f.borrow_mut() = Some(Box::new(|_, path| {
+                    assert_eq!(path, "/instances/win-demo");
+                    Ok(Some(json!({
+                        "type":"virtual-machine",
+                        "config":{"user.vegetableos.windows-pilot":"true"},
+                        "expanded_config":{"image.os":"Windows"}
+                    })))
+                }));
+            });
+            crate::panic::EFFECT.with(|f| {
+                *f.borrow_mut() = Some(Box::new(move |name, data| match name {
+                    "panic_status" => Ok(json!(if mode == "panic" { "active" } else { "clear" })),
+                    "drop-status" => Ok(json!(false)),
+                    "t3-login-exec" => {
+                        assert_eq!(data["windows"], true);
+                        let stage = data["stage"].as_str().unwrap();
+                        calls.borrow_mut().push(stage.into());
+                        if mode == format!("{stage}-fail") {
+                            Err("SYNTHETIC-SECRET".into())
+                        } else {
+                            Ok(Value::Null)
+                        }
+                    }
+                    _ => panic!("unexpected effect {name}"),
+                }));
+            });
+            let result = managed_t3("win-demo", &AtomicBool::new(false), |_| Ok(()));
+            assert_eq!(result.is_ok(), mode == "success", "{mode}: {result:?}");
+            let expected = match mode {
+                "success" | "up-fail" => vec!["login", "up"],
+                _ => vec![],
+            };
+            assert_eq!(*stages.borrow(), expected, "{mode}");
+            let rows = activity(&database().unwrap()).unwrap();
+            assert!(!rows.to_string().contains("SYNTHETIC-SECRET"));
+            assert_eq!(rows["activity"][0]["target"], "win-demo");
+            crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
+            crate::incus::TEST_API.with(|f| *f.borrow_mut() = None);
+            crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        }
+    }
+
+    #[test]
+    fn windows_t3_script_embeds_the_pinned_tools_once() {
+        let script = windows_t3_script().unwrap();
+        assert!(script.starts_with('#'));
+        assert!(!script.contains("VEGETABLEOS_TOOLS"));
+        let tools: Value =
+            serde_json::from_str(include_str!("../../../templates/windows-11/tools.json")).unwrap();
+        let t3 = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "t3")
+            .unwrap();
+        assert_eq!(script.matches(t3["sha256"].as_str().unwrap()).count(), 1);
+        // PowerShell takes the parameter block only as the script's first statement.
+        let code = script
+            .lines()
+            .find(|line| !line.trim().is_empty() && !line.starts_with('#'))
+            .unwrap();
+        assert!(code.starts_with("param("), "{code}");
+    }
+
     #[test]
     fn default_run_audits_admission_and_completion_without_policy() {
         let root = tempfile::tempdir().unwrap();
@@ -1331,6 +1524,17 @@ pub(crate) fn sanitise_t3_tail(bytes: &[u8]) -> String {
             "T3 runtime missing" => Some("T3 runtime missing"),
         "T3 runtime install already locked; if no installation is running remove .0.1.11.install.lock and retry" => Some("T3 runtime install already locked; if no installation is running remove .0.1.11.install.lock and retry"),
         "T3 runtime requires Linux x86_64" => Some("T3 runtime requires Linux x86_64"),
+            // Fixed Windows install failures from connect-t3.ps1.
+            line @ ("Could not download git"
+            | "Could not download t3"
+            | "SHA-256 mismatch for git"
+            | "SHA-256 mismatch for t3"
+            | "Could not extract git"
+            | "Could not extract t3"
+            | "Missing git executable"
+            | "Missing t3 executable"
+            | "Incomplete git installation; remove it and retry"
+            | "Incomplete t3 installation; remove it and retry") => Some(line),
             "Permission denied" => Some("Permission denied"),
             "Connection refused" => Some("Connection refused"),
             "Incomplete T3 runtime exists; move it aside and retry" => {
@@ -1350,4 +1554,8 @@ fn t3_error_tail_discards_secrets_urls_controls_and_long_lines() {
     assert_eq!(sanitise_t3_tail(b"Permission denied\nhttps://evil/?token=secret\nCode: ABCD-EFGH\nBearer token\n\x1b[31msecret\nConnection refused"), "Permission denied; Connection refused");
     assert_eq!(sanitise_t3_tail("secret".repeat(9000).as_bytes()), "");
     assert_eq!(sanitise_t3_tail(b"Permission denied secret"), "");
+    assert_eq!(
+        sanitise_t3_tail(b"SHA-256 mismatch for t3\r\nAt line:30 char:17\r\n+ C:\\Users\\veg\r\n"),
+        "SHA-256 mismatch for t3"
+    );
 }

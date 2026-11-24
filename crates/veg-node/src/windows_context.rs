@@ -8,7 +8,8 @@ use std::{
 };
 
 pub(crate) const DEVICE: &str = "context";
-const REVISION: &str = "user.vegetableos.context-revision";
+/// Kept on the VM: Incus refuses config changes on custom ISO volumes.
+pub(crate) const REVISION: &str = "user.vegetableos.context-revision";
 const INSTALL: &str = include_str!("../../../templates/windows-11/install-context.ps1");
 const ENABLE: &str = include_str!("../../../templates/windows-11/enable-context.ps1");
 const SYNC: &str = include_str!("../../../templates/windows-11/sync-context.ps1");
@@ -87,9 +88,7 @@ pub(crate) fn deliver(name: &str, instance: &Value) -> Result<(), String> {
     let volume = volume(instance)?;
     let path = format!("/storage-pools/workspaces/volumes/custom/{volume}");
     let existing = checked_volume(instance, &path, name)?;
-    let changed = existing
-        .as_ref()
-        .is_none_or(|v| v["config"][REVISION] != revision);
+    let changed = existing.is_none() || instance["config"][REVISION] != revision;
     if changed {
         let dir =
             tempfile::tempdir_in(workspace::runtime_directory()?).map_err(|e| e.to_string())?;
@@ -117,7 +116,7 @@ pub(crate) fn deliver(name: &str, instance: &Value) -> Result<(), String> {
         )?;
         api(
             "PATCH",
-            &path,
+            &format!("/instances/{name}"),
             Some(&json!({"config":{(REVISION):revision}})),
             false,
         )?;
@@ -275,6 +274,12 @@ pub(crate) fn shell_host_key(instance: &Value, verified: Option<&str>) -> Result
     let root = Path::new(CREDENTIALS);
     crate::init::safe_path(&host_key_path(root, id))?;
     pinned_host_key(root, id, verified)
+}
+
+/// Pins a host key the node generated for this VM. The caller holds the workspace lock.
+pub(crate) fn pin_host_key(instance: &Value, public: &str) -> Result<String, String> {
+    let key = public_line(public)?;
+    shell_host_key(instance, Some(&key))
 }
 
 fn host_key_path(root: &Path, id: &str) -> PathBuf {

@@ -16,9 +16,8 @@ pub(crate) const DEVICE: &str = "setup";
 const ANSWER: &str = include_str!("../../../templates/windows-11/desktop-unattend.xml");
 const NETWORK: &str = include_str!("../../../templates/windows-11/configure-network.ps1");
 const FINISH: &str = include_str!("../../../templates/windows-11/finish-setup.ps1");
-const TOOLS: &str = include_str!("../../../templates/windows-11/tools.json");
-const INSTALL_TOOLS: &str = include_str!("../../../templates/windows-11/install-tools.ps1");
-const START_T3: &str = include_str!("../../../templates/windows-11/start-t3.ps1");
+/// Windows OpenSSH's host key name. The pair travels only on this one-time disc.
+const HOST_KEY: &str = "ssh_host_ed25519_key";
 
 pub(crate) fn identity(instance: &Value) -> Result<&str, String> {
     instance["config"]["volatile.uuid"]
@@ -159,13 +158,7 @@ pub(crate) fn ensure_media(instance: &Value, address: &str) -> Result<(), String
     )?;
     private_file(&disc.join("configure-network.ps1"), NETWORK.as_bytes())?;
     private_file(&disc.join("finish-setup.ps1"), FINISH.as_bytes())?;
-    for (name, contents) in [
-        ("tools.json", TOOLS),
-        ("install-tools.ps1", INSTALL_TOOLS),
-        ("start-t3.ps1", START_T3),
-    ] {
-        private_file(&disc.join(name), contents.as_bytes())?;
-    }
+    host_key(instance, dir.path(), &disc)?;
     private_file(
         &disc.join("network.json"),
         json!({"address":address,"id":id}).to_string().as_bytes(),
@@ -203,6 +196,41 @@ pub(crate) fn ensure_media(instance: &Value, address: &str) -> Result<(), String
     )
     .map_err(|_| "could not import Windows setup disc")?;
     Ok(())
+}
+
+/// Generates the guest's SSH host key on the node and pins its public half before
+/// the disc exists, so Canopy verifies the first connection without a guest report.
+fn host_key(instance: &Value, work: &Path, disc: &Path) -> Result<(), String> {
+    fn failed<E>(_: E) -> &'static str {
+        "could not generate the Windows SSH host key"
+    }
+    let keys = work.join("host-key");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&keys)
+        .map_err(failed)?;
+    let private = keys.join(HOST_KEY);
+    workspace::command_status(
+        "/usr/bin/ssh-keygen",
+        &[
+            "-q",
+            "-t",
+            "ed25519",
+            "-N",
+            "",
+            "-C",
+            "",
+            "-f",
+            private.to_str().ok_or("invalid Windows host key path")?,
+        ],
+        None,
+    )
+    .map_err(failed)?;
+    let secret = Zeroizing::new(fs::read(&private).map_err(failed)?);
+    let public = fs::read_to_string(private.with_extension("pub")).map_err(failed)?;
+    let public = crate::windows_context::pin_host_key(instance, &public)?;
+    private_file(&disc.join(HOST_KEY), &secret)?;
+    private_file(&disc.join(format!("{HOST_KEY}.pub")), public.as_bytes())
 }
 
 pub(crate) fn discard_finished_media(name: &str, instance: &Value) -> Result<bool, String> {
@@ -297,7 +325,9 @@ pub(crate) fn watch(name: &str) -> Result<(), String> {
     if name.starts_with("ws-") || crate::init::effective_uid()? != "0" {
         return Err("Windows setup watcher requires root and a Windows workspace".into());
     }
-    for _ in 0..180 {
+    // Windows Setup restarts the VM, so only a sustained stop ends the watch.
+    let mut stopped = 0;
+    for _ in 0..720 {
         if let Ok(_lock) = workspace::operation_lock() {
             let Some(instance) = api("GET", &format!("/instances/{name}"), None, true)? else {
                 return Ok(());
@@ -305,8 +335,15 @@ pub(crate) fn watch(name: &str) -> Result<(), String> {
             if !crate::windows_workspace::is_pilot(&instance)
                 || !enabled(&instance)
                 || discard_finished_media(name, &instance)?
-                || instance["status_code"] == 102
             {
+                return Ok(());
+            }
+            stopped = if instance["status_code"] == 102 {
+                stopped + 1
+            } else {
+                0
+            };
+            if stopped >= 12 {
                 return Ok(());
             }
         }

@@ -30,22 +30,17 @@ try {
     Write-Warning 'Could not read SSH setup files. See Windows SSH recovery in Canopy.'
 }
 
-if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'start-t3.ps1')) {
+# Schedule SSH before reporting completion: the node then removes this disc,
+# which carries the host key it generated and pinned for this workspace.
+if ($scheduleSsh) {
     try {
-        $destination = Join-Path $env:ProgramFiles 'VegetableOS\Setup'
-        New-Item -ItemType Directory -Path $destination -Force | Out-Null
-        foreach ($file in 'start-t3.ps1', 'install-tools.ps1', 'tools.json') {
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $destination -Force
+        $hostKeys = @{}
+        if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ssh_host_ed25519_key') -PathType Leaf) {
+            $hostKeys.HostKeyDirectory = $PSScriptRoot
         }
-        $shell = New-Object -ComObject WScript.Shell
-        $desktop = [Environment]::GetFolderPath('CommonDesktopDirectory')
-        $shortcut = $shell.CreateShortcut((Join-Path $desktop 'Set up T3 Code.lnk'))
-        $shortcut.TargetPath = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $launcher = Join-Path $destination 'start-t3.ps1'
-        $shortcut.Arguments = "-NoLogo -NoProfile -NoExit -ExecutionPolicy RemoteSigned -File `"$launcher`""
-        $shortcut.Save()
+        & $scheduleSsh -Background @hostKeys
     } catch {
-        Write-Warning 'Could not add the T3 Code shortcut. Use the Windows installation guide in Canopy.'
+        Write-Warning 'Could not schedule Windows SSH. See Windows SSH recovery in Canopy.'
     }
 }
 
@@ -58,12 +53,4 @@ try {
     $port.WriteLine("VEGETABLEOS_SETUP_COMPLETE:$($setup.id)")
 } finally {
     $port.Dispose()
-}
-
-if ($scheduleSsh) {
-    try {
-        & $scheduleSsh -Background
-    } catch {
-        Write-Warning 'Could not schedule Windows SSH. See Windows SSH recovery in Canopy.'
-    }
 }

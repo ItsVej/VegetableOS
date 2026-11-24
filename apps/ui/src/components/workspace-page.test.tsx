@@ -322,7 +322,12 @@ it("fetches the Windows initial password only when the owner reveals it", async 
   const reveal = await screen.findByRole("button", { name: "Show initial password" });
   expect(screen.getByRole("heading", { name: "Open this workspace in T3 Code" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Sign in to T3" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "Windows installation guide" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Sign in to T3 Connect" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Allow T3 Connect/ })).toBeNull();
+  expect(fetch).toHaveBeenCalledWith(
+    "/owner/nodes/node-one/workspaces/test/t3-login",
+    expect.objectContaining({ method: "GET" }),
+  );
   expect(fetch.mock.calls.some(([url]) => url.endsWith("/windows-initial-password"))).toBe(false);
   fireEvent.click(reveal);
   expect(await screen.findByText("test-only-password")).toBeVisible();

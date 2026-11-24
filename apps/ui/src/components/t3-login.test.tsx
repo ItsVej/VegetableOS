@@ -152,3 +152,16 @@ it.each([
 ])("maps %s / %s to plain guidance", (state, reason, title) => {
   expect(explainT3Failure(state, reason).title).toBe(title);
 });
+it("points Windows failures at Windows sign-in and SSH setup, not the Ubuntu SSH guide", () => {
+  expect(explainT3Failure("failed", "Windows SSH is not ready", true).title).toBe(
+    "Windows is still setting up SSH",
+  );
+  const up = explainT3Failure("failed", "T3 up exited with code 1", true);
+  expect(up.body).toMatch(/sign in as veg/);
+  for (const reason of ["T3 login exited with code 1", "something new"]) {
+    const windows = explainT3Failure("failed", reason, true).body;
+    expect(windows).toMatch(/Windows desktop/);
+    expect(windows).not.toMatch(/connect over SSH/i);
+  }
+  expect(explainT3Failure("failed", "T3 up exited with code 1").body).toMatch(/connect over SSH/);
+});

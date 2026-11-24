@@ -272,12 +272,12 @@ impl Shells {
                     Some("busy") => {
                         Some("Another workspace operation is running. Try again shortly.")
                     }
-                    Some("windows_ssh_setup") => {
-                        Some("Verify the Windows host key once in Windows SSH recovery below.")
-                    }
-                    Some("windows_ssh") => {
-                        Some("Windows SSH unavailable. Check setup and the host key.")
-                    }
+                    Some("windows_ssh_setup") => Some(
+                        "Canopy has no saved host key for this workspace. Verify it once in Windows SSH recovery below.",
+                    ),
+                    Some("windows_ssh") => Some(
+                        "Windows SSH is not ready. First sign-in sets it up within a few minutes; try again shortly.",
+                    ),
                     Some("stopped") => Some("Start the workspace before opening its terminal."),
                     Some("unavailable") => Some("The workspace terminal became unavailable."),
                     _ => None,

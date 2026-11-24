@@ -6,7 +6,9 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9_-]{0,19}$')][string]$OwnerUser,
     [Parameter(Mandatory)][string]$OwnerPublicKeys,
     # Optional single Ed25519 key the node uses for the Canopy browser shell as `veg`.
-    [string]$BrowserPublicKey
+    [string]$BrowserPublicKey,
+    # Optional directory holding the Ed25519 host key pair the node generated and pinned.
+    [string]$HostKeyDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -80,6 +82,26 @@ if (-not (Test-Path -LiteralPath $sshDir)) {
     [IO.Directory]::CreateDirectory($sshDir, $acl) | Out-Null
 }
 Assert-WorkspaceSshPath -Path $sshDir -Directory
+if ($HostKeyDirectory) {
+    $hostKeyName = 'ssh_host_ed25519_key'
+    $hostPublic = @(Get-Content -LiteralPath (Join-Path $HostKeyDirectory "$hostKeyName.pub") | Where-Object { $_.Trim() })
+    if ($hostPublic.Count -ne 1 -or $hostPublic[0] -cnotmatch '^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$') {
+        throw 'Expected one Ed25519 host public key without options or comment'
+    }
+    # sshd runs as SYSTEM and accepts only a private key that SYSTEM and Administrators control.
+    $hostAcl = New-Object Security.AccessControl.FileSecurity
+    $hostAcl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)')
+    foreach ($file in $hostKeyName, "$hostKeyName.pub") {
+        $target = Join-Path $sshDir $file
+        if (Test-Path -LiteralPath $target) {
+            Assert-WorkspaceSshPath -Path $target
+            Remove-Item -LiteralPath $target -Force
+        }
+        $bytes = [IO.File]::ReadAllBytes((Join-Path $HostKeyDirectory $file))
+        $stream = [IO.File]::Create($target, 4096, [IO.FileOptions]::None, $hostAcl)
+        try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+    }
+}
 & (Join-Path (Split-Path $sshd) 'ssh-keygen.exe') -A
 if ($LASTEXITCODE -ne 0) { throw 'Cannot provision SSH host keys' }
 foreach ($key in Get-ChildItem -LiteralPath $sshDir -Filter 'ssh_host_*_key' -Force) {

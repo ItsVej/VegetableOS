@@ -131,6 +131,7 @@ pub(crate) fn validate(instance: &Value, name: &str, address: Option<&str>) -> R
                             | windows_setup::CONFIG
                             | windows_setup::COMPLETE
                             | windows_setup::LICENSE_REVIEWED
+                            | crate::windows_context::REVISION
                     )
             })
         })

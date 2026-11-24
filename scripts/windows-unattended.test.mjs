@@ -18,10 +18,22 @@ test("Windows setup applies networking before first sign-in and clears autologon
   assert.match(answer, /<FirstLogonCommands>[\s\S]*finish-setup\.ps1/);
   const finish = readFileSync("templates/windows-11/finish-setup.ps1", "utf8");
   assert.match(finish, /AutoLogonCount[\s\S]*DefaultPassword[\s\S]*VEGETABLEOS_SETUP_COMPLETE/);
-  assert.match(finish, /Copy-Item[\s\S]*CreateShortcut[\s\S]*VEGETABLEOS_SETUP_COMPLETE/);
-  const launcher = readFileSync("templates/windows-11/start-t3.ps1", "utf8");
-  assert.match(launcher, /install-tools\.ps1.*-CurrentUser.*-T3Only/);
-  assert.match(launcher, /up --connect --no-lan --yes --headless/);
+  // Canopy starts T3 over SSH, so first sign-in adds no desktop launcher.
+  assert.doesNotMatch(finish, /CreateShortcut|start-t3/);
+  const connect = readFileSync("templates/windows-11/connect-t3.ps1", "utf8");
+  assert.match(connect, /^param\(\[Parameter\(Mandatory\)\]\[ValidateSet\('login', 'up'\)\]/m);
+  assert.equal(connect.match(/VEGETABLEOS_TOOLS/g)?.length, 1);
+  assert.match(connect, /Get-FileHash[\s\S]*-ine \$tool\.sha256/);
+  assert.match(connect, /connect login --headless/);
+  // PowerShell names ignore case: reassigning $stage would break the validated $Stage.
+  assert.equal(connect.match(/\$stage\b/gi)?.length, 2);
+  assert.doesNotMatch(connect, /\$stage\s*=/i);
+  assert.match(connect, /up --connect --no-lan --yes \| Out-Null/);
+  assert.ok(
+    [...connect].every((c) => c.charCodeAt(0) < 128),
+    "connect-t3.ps1 must stay ASCII",
+  );
+  assert.doesNotMatch(readFileSync("templates/windows-11/tools.json", "utf8"), /'@/);
   assert.doesNotMatch(answer, /AcceptEula|SkipMachineOOBE|SkipUserOOBE|ProductKey/);
 });
 
@@ -40,7 +52,7 @@ test("Windows browser shell key stays restricted to veg and keeps owner SSH unch
   const bare = "'^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$'";
   assert.match(
     access,
-    /\[Parameter\(Mandatory\)\]\[string\]\$OwnerPublicKeys,\s+#[^\n]*\n\s+\[string\]\$BrowserPublicKey\n\)/,
+    /\[Parameter\(Mandatory\)\]\[string\]\$OwnerPublicKeys,\s+#[^\n]*\n\s+\[string\]\$BrowserPublicKey,\s+#[^\n]*\n\s+\[string\]\$HostKeyDirectory\n\)/,
   );
   assert.ok(access.includes(`$lines.Count -ne 1 -or $lines[0] -cnotmatch ${bare}`));
   assert.match(access, /\$browserUser = 'veg'/);
@@ -75,4 +87,35 @@ test("Windows browser shell key stays restricted to veg and keeps owner SSH unch
     /if !browser_key\.is_empty\(\) \{\s*windows_setup::private_file\(&disc\.join\("browser-key\.txt"\), browser_key\.as_bytes\(\)\)/,
   );
   assert.doesNotMatch(context, /\("[^"]*", [^)]*private/);
+});
+
+test("Windows SSH uses the host key the node pinned and hands it over before the setup disc goes", () => {
+  const setup = readFileSync("crates/veg-node/src/windows_setup.rs", "utf8");
+  const finish = readFileSync("templates/windows-11/finish-setup.ps1", "utf8");
+  const enable = readFileSync("templates/windows-11/enable-ssh.ps1", "utf8");
+  const access = readFileSync("templates/windows-11/configure-access.ps1", "utf8");
+  // The node pins the public half before the disc carrying the pair exists.
+  assert.match(setup, /pin_host_key\(instance, &public\)\?;\s*private_file\(&disc\.join\(HOST_KEY\)/);
+  assert.match(
+    finish,
+    /HostKeyDirectory = \$PSScriptRoot[\s\S]*-Background @hostKeys[\s\S]*VEGETABLEOS_SETUP_COMPLETE/,
+  );
+  assert.match(
+    enable,
+    /\$HostKeyDirectory[\s\S]*\[IO\.File\]::Create\(\$pending, 4096, \[IO\.FileOptions\]::None, \$fileAcl\)/,
+  );
+  assert.match(
+    enable,
+    /Set-Content -LiteralPath \$stamp[\s\S]*Remove-Item -LiteralPath \$hostKey, "\$hostKey\.pub"/,
+  );
+  assert.match(
+    access,
+    /'O:BAG:BAD:P\(A;;FA;;;SY\)\(A;;FA;;;BA\)'[\s\S]*\[IO\.File\]::Create\(\$target, 4096, \[IO\.FileOptions\]::None, \$hostAcl\)[\s\S]*ssh-keygen\.exe'\) -A/,
+  );
+  assert.ok(
+    access.includes("$hostPublic[0] -cnotmatch '^ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}$'"),
+  );
+  // VEGINSTR stays attached for the workspace's life and never carries a private key.
+  const context = readFileSync("crates/veg-node/src/windows_context.rs", "utf8");
+  assert.doesNotMatch(context, /ssh_host_ed25519_key"/);
 });
