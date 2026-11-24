@@ -70,6 +70,9 @@ test("Windows browser shell key stays restricted to veg and keeps owner SSH unch
   );
   assert.match(check, /vegetableos_browser_keys[\s\S]*\^restrict,pty ssh-ed25519/);
   const context = readFileSync("crates/veg-node/src/windows_context.rs", "utf8");
-  assert.match(context, /\("browser-key\.txt", browser_key\.as_str\(\)\)/);
+  assert.match(
+    context,
+    /if !browser_key\.is_empty\(\) \{\s*windows_setup::private_file\(&disc\.join\("browser-key\.txt"\), browser_key\.as_bytes\(\)\)/,
+  );
   assert.doesNotMatch(context, /\("[^"]*", [^)]*private/);
 });
