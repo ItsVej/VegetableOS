@@ -433,9 +433,9 @@ export function ApprovalScreen({
           {op.kind === "workspace-delete" && (
             <div>
               <p className="deletion-warning">
-                Permanently deletes workspace {visibleText(op.target, true)} on {machineName(op.node)}: its
-                VM, its /workspace disk and all its snapshots. This cannot be undone; snapshots and restore
-                cannot bring it back. Pushed code, sent messages and spend are not affected.
+                {op.parameters.windows === "true"
+                  ? `Permanently deletes Windows workspace ${visibleText(op.target, true)} on ${machineName(op.node)}, including its VM, data disk and all snapshots. This cannot be undone.`
+                  : `Permanently deletes workspace ${visibleText(op.target, true)} on ${machineName(op.node)}: its VM, its /workspace disk and all its snapshots. This cannot be undone; snapshots and restore cannot bring it back. Pushed code, sent messages and spend are not affected.`}
               </p>
               <p>
                 Size: {visibleText(op.parameters.size ?? "Unavailable", true)} · Created:{" "}
@@ -753,7 +753,7 @@ function ChangeParameters({
   const summarised: Record<string, string[]> = {
     publish: ["repo", "branch", "expected_head", "new_head"],
     egress: ["host", "port", "expiry"],
-    "workspace-delete": ["size", "created_at", "identity", "disk_identity"],
+    "workspace-delete": ["size", "created_at", "identity", "disk_identity", "windows"],
   };
   Object.entries(parameters).forEach(([key, raw]) => {
     if (kind === "thaw" && key === "epoch") return;

@@ -82,6 +82,7 @@ function stub(
               state,
               network_attached: options.networkedWindows ?? false,
               unattended: options.unattendedWindows,
+              delete_supported: true,
             },
           ],
           templates: {},
@@ -236,7 +237,10 @@ it("opens and starts the Windows workspace when Ubuntu has the same name", async
   expect(router.state.location.pathname).toBe("/workspaces/node-one/test/setup");
   const tabs = within(screen.getByRole("navigation", { name: "Workspace sections" }));
   expect(tabs.queryByRole("link", { name: "Instructions" })).toBeNull();
-  expect(tabs.queryByRole("link", { name: "Settings" })).toBeNull();
+  expect(tabs.getByRole("link", { name: "Settings" })).toHaveAttribute(
+    "href",
+    "/workspaces/node-one/test/settings?kind=windows",
+  );
   fireEvent.click(screen.getByRole("button", { name: "Start workspace test" }));
   expect(await screen.findByText("Workspace test started.")).toBeVisible();
   expect(fetch).toHaveBeenCalledWith(
@@ -248,6 +252,23 @@ it("opens and starts the Windows workspace when Ubuntu has the same name", async
   expect(screen.getAllByText("Not assigned")).toHaveLength(2);
   expect(screen.queryByLabelText("Allow internet")).toBeNull();
   expect(fetch.mock.calls.some(([url]) => url.endsWith("/network"))).toBe(false);
+});
+
+it("prepares deletion for Windows when Ubuntu has the same name", async () => {
+  const fetch = stub();
+  mount("/workspaces/node-one/test/setup?kind=windows");
+  fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: /Delete workspace/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Delete test" }));
+  expect(screen.getByText(/Windows VM, its data disk and all snapshots/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Type test to confirm"), { target: { value: "test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Prepare permanent deletion" }));
+  await waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith(
+      "/owner/nodes/node-one/workspace-delete",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ workspace: "test", windows: true }) }),
+    ),
+  );
 });
 
 it("shows the reserved address and owner access switches for a networked Windows workspace", async () => {

@@ -475,6 +475,8 @@
         "/run/vegetableos",
         "/var/lib/vegetableos",
         "/var/lib/vegetableos/authorization",
+        "/var/lib/vegetableos/windows-credentials",
+        "/etc/vegetableos/egress/workspaces/network",
         "/etc/vegetableos/egress/workspaces/t3-connect"
       ],
       "services": ["reload sshd.service", "restart vegetableos-workspace-routing.service"],

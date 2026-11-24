@@ -3,7 +3,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, request } from "@/lib/api";
 import { Button } from "./ui/button";
 
-export function WorkspaceDelete({ node, name }: { node: string; name: string }) {
+export function WorkspaceDelete({
+  node,
+  name,
+  windows = false,
+}: {
+  node: string;
+  name: string;
+  windows?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -26,7 +34,10 @@ export function WorkspaceDelete({ node, name }: { node: string; name: string }) 
     setMessage("");
     setFailed(false);
     try {
-      await request("POST", `/owner/nodes/${encodeURIComponent(node)}/workspace-delete`, { workspace: name });
+      await request("POST", `/owner/nodes/${encodeURIComponent(node)}/workspace-delete`, {
+        workspace: name,
+        ...(windows ? { windows: true } : {}),
+      });
       await client.invalidateQueries({ queryKey: ["approvals"] });
       setMessage("Review permanent deletion in Approvals and approve with your passkey.");
       close();
@@ -59,8 +70,9 @@ export function WorkspaceDelete({ node, name }: { node: string; name: string }) 
         <fieldset className="delete-confirm-box mt-3 p-4 border border-danger/40 bg-danger/5 dark:bg-danger/10 rounded-lg">
           <legend className="font-semibold text-danger">Confirm permanent deletion of {name}</legend>
           <p className="my-2 text-sm text-foreground">
-            Permanently deletes this VM, its /workspace disk and all snapshots. This cannot be undone. Restore
-            cannot bring it back. Pushed code, sent messages and spend are not affected.
+            {windows
+              ? "Permanently deletes this Windows VM, its data disk and all snapshots. This cannot be undone."
+              : "Permanently deletes this VM, its /workspace disk and all snapshots. This cannot be undone. Restore cannot bring it back. Pushed code, sent messages and spend are not affected."}
           </p>
           <label className="block my-2 text-sm font-medium">
             Type {name} to confirm{" "}

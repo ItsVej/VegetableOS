@@ -249,8 +249,11 @@ pub(crate) fn forwarding() -> Result<(bool, bool), String> {
     Ok((workspace, uplink))
 }
 pub(crate) fn forget(name: &str) -> Result<(), String> {
+    forget_for(name, false)
+}
+pub(crate) fn forget_for(name: &str, windows: bool) -> Result<(), String> {
     crate::workspace::validate_name(name)?;
-    let file = path(name);
+    let file = policy_path(name, windows);
     safe(&file)?;
     match fs::remove_file(file) {
         Ok(()) => Ok(()),

@@ -121,6 +121,12 @@ removes the setup disc and keeps the password in a root-only file for Canopy.
 Create workspaces from the sealed template. Keep any setup disc and live
 workspace disks out of template exports.
 
+In Canopy, open the Windows workspace and choose **Settings → Delete**,
+type its name, and approve the permanent deletion with your passkey under
+**Approvals**. This removes the VM, its data disk and their snapshots. If
+deletion stops partway through, open **Settings** again to prepare a fresh
+approval for the remaining cleanup.
+
 If you retire a Windows VM using Incus, record its `volatile.uuid` before
 deleting it. Once the VM is gone, delete its `win-setup-<uuid>` custom volume
 if present and remove `/var/lib/vegetableos/windows-credentials/<uuid>` on

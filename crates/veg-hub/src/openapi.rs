@@ -175,7 +175,7 @@ fn extend_paths(spec: &mut Value) {
     spec["paths"]["/owner/nodes/{node}/model-login/callback"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","required":["url"],"additionalProperties":false,"properties":{"url":{"type":"string","maxLength":4096}}}}}});
     spec["paths"]["/owner/nodes/{node}/model-route"]["post"]["responses"]["200"]["content"]["application/json"]
         ["schema"] = json!({"$ref":"#/components/schemas/Pending"});
-    spec["paths"]["/owner/nodes/{node}/workspace-delete"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["workspace"],"properties":{"workspace":{"type":"string"}}}}}});
+    spec["paths"]["/owner/nodes/{node}/workspace-delete"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["workspace"],"properties":{"workspace":{"type":"string"},"windows":{"type":"boolean","default":false}}}}}});
     spec["paths"]["/owner/nodes/{node}/workspace-delete"]["post"]["responses"]["200"]["content"] =
         json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
     let network = json!({"type":"object","additionalProperties":false,"required":["other_workspaces","local_network","internet"],"properties":{"other_workspaces":{"type":"boolean"},"local_network":{"type":"boolean"},"internet":{"type":"boolean"}}});

@@ -67,7 +67,7 @@ export function WorkspacePage({
   const navigate = useNavigate();
   const running = selected?.state === "Running";
   const connectsToT3 = !kind && running;
-  const sections = kind === "windows" ? tabs.filter(([id]) => id === "setup" || id === "network") : tabs;
+  const sections = kind === "windows" ? tabs.filter(([id]) => id !== "agent-context") : tabs;
   if (windows && kind === "windows" && !sections.some(([id]) => id === tab))
     return <Navigate to={tabPath("setup")} params={{ node, workspace: name }} search={{ kind }} replace />;
   return (
@@ -113,11 +113,11 @@ export function WorkspacePage({
                 {action.label}
               </Button>
             )}
-            {!kind && (
+            {(!kind || windows?.delete_supported) && (
               <Menu
                 label="More actions"
                 items={[
-                  ...(running
+                  ...(running && !kind
                     ? [
                         {
                           label: action.busy ? "Stopping…" : "Stop workspace",
@@ -134,6 +134,7 @@ export function WorkspacePage({
                       void navigate({
                         to: tabPath("settings"),
                         params: { node, workspace: name },
+                        search: kind ? { kind } : {},
                         hash: "danger-zone",
                       }),
                   },
