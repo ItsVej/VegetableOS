@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { SessionStatus } from "@/lib/terminal-session";
 import { normalizeHostKey } from "@/lib/terminal";
 import { Button } from "./ui/button";
@@ -41,6 +41,8 @@ export function WorkspaceTerminalTab({
   const [note, setNote] = useState("");
   const [hostKeyText, setHostKeyText] = useState("");
   const [hostKeyError, setHostKeyError] = useState(false);
+  const terminalAction = useRef<HTMLButtonElement>(null);
+  const returnFocus = useCallback(() => terminalAction.current?.focus(), []);
   const live = connection !== undefined && progress.status !== "closed";
 
   useEffect(() => {
@@ -76,7 +78,7 @@ export function WorkspaceTerminalTab({
           {isWindows
             ? "A PowerShell session in this Windows workspace, over SSH as veg."
             : "A shell inside this workspace, in your browser."}{" "}
-          Nothing connects until you choose Connect, and leaving this page ends the session.
+          Leaving this page ends the session.
         </p>
       </div>
       {!running && (
@@ -100,11 +102,11 @@ export function WorkspaceTerminalTab({
       )}
       <div className="terminal-bar">
         {live ? (
-          <Button type="button" variant="outline" onClick={disconnect}>
+          <Button ref={terminalAction} type="button" variant="outline" onClick={disconnect}>
             Disconnect
           </Button>
         ) : (
-          <Button type="button" disabled={!running} onClick={connect}>
+          <Button ref={terminalAction} type="button" disabled={!running} onClick={connect}>
             {connection ? "Connect again" : "Connect terminal"}
           </Button>
         )}
@@ -120,6 +122,7 @@ export function WorkspaceTerminalTab({
             workspace={name}
             windows={isWindows}
             {...(connection.hostKey ? { hostKey: connection.hostKey } : {})}
+            returnFocus={returnFocus}
             onStatus={(status, message) => setProgress({ status, ...(message ? { message } : {}) })}
           />
         </Suspense>

@@ -23,6 +23,7 @@ const xterm = vi.hoisted(() => {
     loadAddon() {}
     open() {}
     focus() {}
+    attachCustomKeyEventHandler() {}
     clearTextureAtlas() {}
     resize(cols: number, rows: number) {
       this.cols = cols;

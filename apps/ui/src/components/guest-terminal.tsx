@@ -40,12 +40,14 @@ export default function GuestTerminal({
   workspace,
   windows,
   hostKey,
+  returnFocus,
   onStatus,
 }: {
   node: string;
   workspace: string;
   windows: boolean;
   hostKey?: string;
+  returnFocus: () => void;
   onStatus: (status: SessionStatus, message?: string) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -67,6 +69,14 @@ export default function GuestTerminal({
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(element);
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.key !== "Escape" || !event.shiftKey) return true;
+      if (event.type === "keydown") {
+        event.preventDefault();
+        returnFocus();
+      }
+      return false;
+    });
     try {
       const webgl = new WebglAddon();
       webgl.onContextLoss(() => webgl.dispose());
@@ -134,13 +144,14 @@ export default function GuestTerminal({
       session.close();
       term.dispose();
     };
-  }, [node, workspace, windows, hostKey]);
+  }, [node, workspace, windows, hostKey, returnFocus]);
 
   return (
     <>
       <div className="guest-terminal-frame">
         <section className="guest-terminal" ref={host} aria-label="Workspace terminal" />
       </div>
+      <p className="terminal-status">Press Shift+Esc to move focus out of the terminal.</p>
       {notice && <p role="status">{notice}</p>}
     </>
   );

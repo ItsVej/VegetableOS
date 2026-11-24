@@ -10,7 +10,7 @@ export const POLL_INTERVAL_MS = 120;
 // Typed or pasted input waits here for the sequential poll. A paste beyond this is refused whole rather
 // than cut, so a command is never half-sent.
 export const MAX_BUFFERED_INPUT = 65536;
-const MAX_OUTPUT_HEX = 4 * 1024 * 1024;
+const MAX_OUTPUT_HEX = 2 * 65536;
 const MAX_MESSAGE = 300;
 
 export type ShellAction = "open" | "poll" | "close";

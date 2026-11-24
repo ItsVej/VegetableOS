@@ -15,7 +15,8 @@ use tokio::sync::Mutex;
 use veg_common::{identity, validation};
 
 const CHUNK: usize = 8192; // Hex-encoded bytes.
-const BUFFER: usize = 32768;
+const OUTPUT_BUFFER: usize = 2 * 65536;
+const INPUT_BUFFER: usize = 2 * 65536;
 const BROWSER_IDLE: Duration = Duration::from_secs(20);
 const START_TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_LIFETIME: Duration = Duration::from_secs(3600);
@@ -231,7 +232,7 @@ impl Shells {
             return Ok(response);
         }
         if let Some(input) = request.input.filter(|input| !input.is_empty()) {
-            if s.state != "open" || s.input.len() + input.len() > CHUNK {
+            if s.state != "open" || s.input.len() + input.len() > INPUT_BUFFER {
                 return Err((StatusCode::CONFLICT, "Terminal input buffer is busy"));
             }
             s.input.push_str(&input);
@@ -258,7 +259,7 @@ impl Shells {
                 _ => return Err((StatusCode::BAD_REQUEST, "Invalid terminal state")),
             };
             let output = report.output.unwrap_or_default();
-            if s.output.len() + output.len() > BUFFER {
+            if s.output.len() + output.len() > OUTPUT_BUFFER {
                 s.state = "closed";
                 s.message = Some("Terminal output buffer exceeded");
                 return Ok(Value::Null);
@@ -280,11 +281,15 @@ impl Shells {
         }
         let initial = s.state == "waiting";
         let (cols, rows) = s.size.unwrap_or((80, 24));
+        let input = s
+            .input
+            .drain(..s.input.len().min(CHUNK))
+            .collect::<String>();
         Ok(json!({
             "session": s.id, "name": s.name, "windows": s.windows,
             "start": initial,
             "host_key": initial.then_some(s.host_key.as_deref()).flatten(),
-            "input": if initial { String::new() } else { std::mem::take(&mut s.input) },
+            "input": input,
             "cols":cols, "rows":rows,
         }))
     }

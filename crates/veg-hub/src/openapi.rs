@@ -101,6 +101,7 @@ pub fn spec() -> Value {
     }
     spec["paths"]["/owner/metrics"]["get"]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"array","maxItems":16,"items":{"type":"object","required":["node","last_seen"],"properties":{"node":{"type":"string"},"last_seen":{"type":"integer"}}}}}});
     extend_paths(&mut spec);
+    shell_path(&mut spec);
     spec
 }
 fn extend_paths(spec: &mut Value) {
@@ -151,28 +152,6 @@ fn extend_paths(spec: &mut Value) {
     let github = &mut spec["paths"]["/owner/nodes/{node}/github-connect"]["post"];
     github["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["start","convert","prepare","status","bind","unbind"]},"workspace":{"type":"string"},"repository":{"type":"string"},"organization":{"type":"string","maxLength":39},"state":{"type":"string"},"code":{"type":"string"}}}}}});
     github["responses"]["200"]["content"]["application/json"]["schema"] = json!({"description":"Public manifest form, canonical pending operation, or redacted connection status. Never contains App credentials or tokens.","oneOf":[{"$ref":"#/components/schemas/Pending"},{"type":"object","required":["action","manifest"],"properties":{"action":{"type":"string"},"manifest":{"type":"object","additionalProperties":true}}},{"type":"object","required":["state","connection","reason"],"additionalProperties":true,"properties":{"state":{"type":"string"},"connection":{"type":"string"},"reason":{"type":"string"}}}]});
-    let shell = &mut spec["paths"]["/owner/nodes/{node}/workspaces/{name}/shell"]["post"];
-    shell["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{
-    "type":"object","additionalProperties":false,"required":["action","windows"],"properties":{
-        "action":{"enum":["open","poll","close"]},"windows":{"type":"boolean"},
-        "session":{"type":"string","pattern":"^[a-f0-9]{48}$"},
-        "host_key":{"type":"string","maxLength":512},
-        "input":{"type":"string","maxLength":8192,"pattern":"^([a-f0-9]{2})*$"},
-        "cols":{"type":"integer","minimum":1,"maximum":512},
-        "rows":{"type":"integer","minimum":1,"maximum":256}
-    }}}}});
-    shell["responses"]["200"]["content"]["application/json"]["schema"] = json!({
-    "type":"object","required":["state"],"properties":{
-        "session":{"type":"string"},"state":{"enum":["waiting","open","closed"]},
-        "output":{"type":"string","description":"Hex-encoded terminal bytes"},
-        "message":{"type":["string","null"]}
-    }});
-    shell["parameters"]
-        .as_array_mut()
-        .expect("path parameters")
-        .push(json!({
-            "name":"x-vegetableos-terminal","in":"header","required":true,"schema":{"const":"1"}
-        }));
     let path = "/owner/nodes/{node}/workspaces";
     spec["paths"][path]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["name"],"properties":{"whole_machine":{"type":"boolean","description":"Defaults to true when size_gib, vcpu and memory_gib are all omitted. The node computes fixed sizes and keeps host headroom."},"t3_connect":{"type":"boolean","default":true},"windows_license_reviewed":{"type":"boolean","description":"The owner reviewed and accepted the Windows license terms for this workspace."},"name":{"type":"string","pattern":"^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$"},"template":{"type":"string","description":"Defaults to the node's current template."},"size_gib":{"type":"integer","minimum":1,"maximum":1024},"vcpu":{"type":"integer","minimum":1,"maximum":64},"memory_gib":{"type":"integer","minimum":1,"maximum":256}}}}}});
     spec["paths"][path]["post"]["responses"]["200"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["status","workspace","t3_connect"],"properties":{"status":{"const":"created"},"workspace":{"type":"string"},"t3_connect":{"type":"boolean"}},"description":"Created directly for the signed-in owner session; the workspace is stopped until started."});
@@ -222,6 +201,29 @@ fn extend_paths(spec: &mut Value) {
     spec["paths"]["/owner/models"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
         ["properties"]["routing"] = json!({"$ref":"#/components/schemas/AccountRouting"});
     spec["paths"]["/owner/models/routing"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/AccountRouting"}}}});
+}
+fn shell_path(spec: &mut Value) {
+    let shell = &mut spec["paths"]["/owner/nodes/{node}/workspaces/{name}/shell"]["post"];
+    shell["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{
+    "type":"object","additionalProperties":false,"required":["action","windows"],"properties":{
+        "action":{"enum":["open","poll","close"]},"windows":{"type":"boolean"},
+        "session":{"type":"string","pattern":"^[a-f0-9]{48}$"},
+        "host_key":{"type":"string","maxLength":512},
+        "input":{"type":"string","maxLength":8192,"pattern":"^([a-f0-9]{2})*$"},
+        "cols":{"type":"integer","minimum":1,"maximum":512},
+        "rows":{"type":"integer","minimum":1,"maximum":256}
+    }}}}});
+    shell["responses"]["200"]["content"]["application/json"]["schema"] = json!({
+    "type":"object","required":["state"],"properties":{
+        "session":{"type":"string"},"state":{"enum":["waiting","open","closed"]},
+        "output":{"type":"string","description":"Hex-encoded terminal bytes"},
+        "message":{"type":["string","null"]}
+    }});
+    if let Some(parameters) = shell["parameters"].as_array_mut() {
+        parameters.push(json!({
+            "name":"x-vegetableos-terminal","in":"header","required":true,"schema":{"const":"1"}
+        }));
+    }
 }
 /// Fleet update progress: server-observed phases only.
 fn update_schemas(schemas: &mut Value) {

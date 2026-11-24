@@ -17,6 +17,7 @@ use std::{
 use veg_common::{identity, validation};
 
 const CHUNK: usize = 4096;
+const INPUT_BUFFER: usize = 65536;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,6 +47,7 @@ struct Terminal {
     master: File,
     child: Child,
     size: (u16, u16),
+    input: Vec<u8>,
 }
 
 impl Terminal {
@@ -73,6 +75,7 @@ impl Terminal {
             master,
             child,
             size,
+            input: Vec::new(),
         })
     }
 
@@ -102,9 +105,18 @@ impl Terminal {
             self.size = size;
         }
         let input = identity::unhex(&request.input)?;
-        self.master
-            .write_all(&input)
-            .map_err(|_| "terminal input unavailable")
+        if self.input.len() + input.len() > INPUT_BUFFER {
+            return Err("terminal input buffer exceeded");
+        }
+        self.input.extend_from_slice(&input);
+        if !self.input.is_empty() {
+            match self.master.write(&self.input) {
+                Ok(written) => self.input.drain(..written).for_each(drop),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => (),
+                Err(_) => return Err("terminal input unavailable"),
+            }
+        }
+        Ok(())
     }
 }
 
@@ -341,13 +353,13 @@ pub(crate) fn serve() {
                     }
                 } else {
                     active = None;
-                    if !request.start {
-                        pending = Some(closed(&request.session, "unavailable"));
-                    } else {
+                    if request.start {
                         match Active::start(&request) {
                             Ok(new) => active = Some(new),
                             Err(reason) => pending = Some(closed(&request.session, reason)),
                         }
+                    } else {
+                        pending = Some(closed(&request.session, "unavailable"));
                     }
                 }
             }
