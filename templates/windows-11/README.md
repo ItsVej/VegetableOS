@@ -41,33 +41,41 @@ The installer uses the USB bus so Windows Setup can read it with its USB
 storage driver. Open the builder's graphical console using a trusted Incus client connected
 to the node and a SPICE viewer. With a local graphical session, run
 `sudo incus console win11-image-builder --type=vga`. Install **Windows 11 Pro**
-on the VM system disk. Prepare the image in Audit Mode and configure Windows
-first-run setup for an offline VM using the supported Unattend settings for
-your Windows media. Keep personal accounts, files and reusable credentials
-out of the image. [Incus ISO boot guide](https://linuxcontainers.org/incus/docs/main/howto/instances_create/#launch-a-vm-that-boots-from-an-iso) ·
+on the VM system disk. Prepare the image in Audit Mode. Use English
+Windows 11 Pro x64 media for this recipe. Keep personal accounts, files and
+credentials out of the image. [Incus ISO boot guide](https://linuxcontainers.org/incus/docs/main/howto/instances_create/#launch-a-vm-that-boots-from-an-iso) ·
 [Microsoft Audit Mode](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/boot-windows-to-audit-mode-or-oobe?view=windows-11) ·
 [Microsoft first-run setup settings](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/automate-oobe?view=windows-11)
 
-Save your offline first-run answer file as `C:\Windows\System32\Sysprep\unattend.xml`
-in the builder. In elevated PowerShell, check `manage-bde -status C:` before
+Copy [reference-unattend.xml](reference-unattend.xml) to
+`C:\Windows\System32\Sysprep\reference-unattend.xml` in the builder. This file
+loads the network configuration and Windows account settings from the setup
+disc Canopy creates for each workspace. In elevated PowerShell, check
+`manage-bde -status C:` before
 capture. The reference system disk needs to be fully decrypted so a clone
 can boot using its own TPM. Run Sysprep to generalise and shut down the VM.
 [Microsoft Sysprep options](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/sysprep-command-line-options?view=windows-11)
 
 ```powershell
-$answerFile = "$env:WINDIR\System32\Sysprep\unattend.xml"
+$answerFile = "$env:WINDIR\System32\Sysprep\reference-unattend.xml"
 & "$env:WINDIR\System32\Sysprep\Sysprep.exe" /generalize /oobe /shutdown "/unattend:$answerFile"
 ```
 
 Once it stops, remove the installer and any separate data or driver disks
 you attached. Publish the stopped VM to the local Incus image store. Verify
 that the image is private and has the `windows-11-pro` alias, `os=Windows`,
-and `release=11-Pro`. Canopy looks for these exact values. The commands assume
+`release=11-Pro` and `vegetableos_setup=desktop-v1`. The setup property opts
+new workspaces into automated desktop setup. The commands assume
 the alias is free. If it already exists, inspect the image before making changes.
+When preparing a template for an existing node, publish it under a separate
+alias such as `windows-11-pro-unattended` until the node supports automated
+setup. After the update, keep the old image under a backup alias and point
+`windows-11-pro` to the new fingerprint. Workspaces already created from the
+old image keep their original setup flow.
 
 ```sh
 sudo incus config device remove win11-image-builder setup &&
-sudo incus publish win11-image-builder --alias windows-11-pro os=Windows release=11-Pro &&
+sudo incus publish win11-image-builder --alias windows-11-pro os=Windows release=11-Pro vegetableos_setup=desktop-v1 &&
 sudo incus image info windows-11-pro
 ```
 
@@ -100,23 +108,37 @@ reads the image from the selected node's local store.
    the private image. Set **Operating system** to **Windows 11 Pro**.
 2. Name the workspace and choose its CPU, memory and data disk size. Canopy
    creates the VM stopped, with its own system disk, data disk and virtual TPM.
-3. Open the Windows workspace, choose **Start**, and follow its **Set up**
-   instructions to open the Incus console and finish Windows first-run setup. Activate Windows with
-   your licence using a method supported for your edition and environment.
+3. Open the Windows workspace and choose **Start**. The first boot installs
+   the driver if needed and configures the reserved IPv4 address. Open the
+   Incus console from **Set up** and review the Windows license terms if
+   prompted. Windows signs in to the desktop once as `veg`. Use **Show
+   initial password** for later sign-ins. Activate Windows with your own
+   licence.
+
+Canopy generates a separate password for each workspace on its node.
+Windows signals its first sign-in over the private VM console. The node then
+removes the setup disc and keeps the password in a root-only file for Canopy.
+Create workspaces from the sealed template. Keep any setup disc and live
+workspace disks out of template exports.
+
+If you retire a Windows VM using Incus, record its `volatile.uuid` before
+deleting it. Once the VM is gone, delete its `win-setup-<uuid>` custom volume
+if present and remove `/var/lib/vegetableos/windows-credentials/<uuid>` on
+the node.
 
 Canopy attaches a filtered adapter and reserves a private IPv4 address when
 the Windows workspace starts. **The first start after a host upgrade also
 enables outbound internet and other-workspace access on older Windows VMs.
 LAN access starts enabled when the node has its protected appliance address
 list.** An already running Windows workspace needs a stop and start to attach
-its adapter. Open **Network** and follow
+its adapter. With an older image, open **Network** and follow
 **Configure IPv4 inside Windows** in the Incus console to set the reserved
 address, gateway and DNS. Canopy uses the same outbound internet, LAN and
 workspace policy controls as Ubuntu. Allowing LAN traffic requires the
 protected appliance address list. The guest has no dedicated public IP.
 
 The template can have the signed VirtIO NetKVM driver preinstalled. On a
-node that also needs to serve older Windows images, import a trusted
+node where the reference image lacks the driver, import a trusted
 VirtIO driver ISO into the `workspaces` pool as `win11-netkvm`.
 Before retiring the driver disc, stop each VM using it and remove its
 `netkvm` device in Incus. Canopy attaches this ISO read-only at startup. Select

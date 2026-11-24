@@ -104,6 +104,8 @@ pub fn spec() -> Value {
     spec
 }
 fn extend_paths(spec: &mut Value) {
+    spec["paths"]["/owner/nodes/{node}/workspaces/{name}/windows-initial-password"]["get"]["responses"]
+        ["200"] = json!({"description":"Owner-session-only initial Windows credential. Never cache or log.","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["username","password"],"properties":{"username":{"type":"string","const":"veg"},"password":{"type":"string","format":"password"}}}}}});
     let dismiss = &mut spec["paths"]["/owner/approvals/dismiss"]["post"];
     dismiss["summary"] = json!("Remove one request from the hub approval queue");
     dismiss["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"oneOf":[

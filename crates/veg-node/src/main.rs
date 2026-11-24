@@ -35,6 +35,7 @@ mod telemetry;
 mod template;
 mod updates;
 mod vsock;
+mod windows_setup;
 mod windows_workspace;
 mod workspace;
 mod workspace_access;
@@ -102,6 +103,10 @@ fn main() -> std::process::ExitCode {
         veg_node::recipe::stage(&args[1..])
     } else if args == ["runner-network"] {
         net::ensure_runner()
+    } else if let [command, name] = args.as_slice()
+        && command == "windows-setup-watch"
+    {
+        windows_setup::watch(name)
     } else if args == ["workspace-forwarding"] {
         if init::effective_uid().is_ok_and(|uid| uid.trim() == "0") {
             workspace_network::forwarding().map(|(workspace, uplink)| {

@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { request } from "@/lib/api";
 import { DesktopConnectionGuide } from "./desktop-connection-guide";
 import { useMachineNames } from "./vegetables";
 import { useWorkspace } from "./workspace-page";
@@ -36,7 +38,7 @@ function WindowsSetup({ node, name }: { node: string; name: string }) {
     <section className="panel" aria-labelledby="windows-setup-title">
       <div className="panel-head">
         <h2 id="windows-setup-title">Set up Windows 11</h2>
-        <p>Open the graphical Incus console to finish Windows setup and sign in.</p>
+        <p>Open the graphical Incus console to use the Windows desktop.</p>
       </div>
       {windows.state === "Stopped" && <p className="notice">Click Start above to power on the workspace.</p>}
       <h3>Open the Windows desktop</h3>
@@ -50,12 +52,67 @@ function WindowsSetup({ node, name }: { node: string; name: string }) {
       <pre>
         <code>{`incus console REMOTE:${name} --type=vga`}</code>
       </pre>
-      <h3>Finish first-run setup</h3>
-      <p>
-        Follow the Windows prompts if they appear. Sign in with your Windows account and activate your copy
-        using your own licence.
-      </p>
+      {windows.unattended ? (
+        <WindowsInitialPassword key={`${node}/${name}`} node={node} name={name} />
+      ) : (
+        <>
+          <h3>Finish first-run setup</h3>
+          <p>
+            Follow the Windows prompts if they appear. Sign in with your Windows account and activate Windows
+            using your own licence.
+          </p>
+        </>
+      )}
     </section>
+  );
+}
+
+function WindowsInitialPassword({ node, name }: { node: string; name: string }) {
+  const [password, setPassword] = useState<string>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+
+  async function reveal() {
+    setLoading(true);
+    setError(false);
+    try {
+      const result = (await request(
+        "GET",
+        `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(name)}/windows-initial-password`,
+      )) as { username?: string; password?: string };
+      if (result.username !== "veg" || typeof result.password !== "string") throw new Error();
+      setPassword(result.password);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <>
+      <h3>Windows sign-in</h3>
+      <p>
+        Windows sets up networking on first boot. Review the Windows license terms in the console if they
+        appear. Windows then signs in as <code>veg</code>. Use the generated password for later sign-ins.
+      </p>
+      {password ? (
+        <>
+          <p>
+            Initial password <code>{password}</code>
+          </p>
+          <button type="button" onClick={() => setPassword(undefined)}>
+            Hide password
+          </button>
+        </>
+      ) : (
+        <button type="button" disabled={loading} onClick={() => void reveal()}>
+          Show initial password
+        </button>
+      )}
+      {error && <p role="alert">Initial password unavailable. Start the workspace and try again.</p>}
+      <p>Activate Windows using your own licence.</p>
+    </>
   );
 }
 

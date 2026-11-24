@@ -44,6 +44,10 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/nodes/{node}/start-work"),
     ("post", "/owner/nodes/{node}/t3-connect"),
     ("get", "/owner/nodes/{node}/workspaces/{name}/network"),
+    (
+        "get",
+        "/owner/nodes/{node}/workspaces/{name}/windows-initial-password",
+    ),
     ("post", "/owner/nodes/{node}/workspaces/{name}/network"),
     ("post", "/owner/nodes/{node}/workspace-delete"),
     ("post", "/owner/nodes/{node}/workspaces"),
@@ -99,6 +103,9 @@ fn routes(inbox: Shared) -> Router {
             ("post", "/owner/nodes/{node}/model-key") => post(model_key),
             ("get", "/owner/instructions") => get(crate::instructions::read),
             ("get", "/owner/nodes/{node}/workspaces/{name}/skills") => get(workspace_skills),
+            ("get", "/owner/nodes/{node}/workspaces/{name}/windows-initial-password") => {
+                get(windows_initial_password)
+            }
             ("post", "/owner/instructions") => {
                 post(crate::instructions::edit).layer(DefaultBodyLimit::max(1024 * 1024))
             }
@@ -314,6 +321,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/ledgers"
             | "/owner/metrics"
             | "/owner/nodes/{node}/workspaces/{name}/network"
+            | "/owner/nodes/{node}/workspaces/{name}/windows-initial-password"
             | "/owner/nodes/{node}/workspaces/{name}/snapshots"
             | "/owner/nodes/{node}/metrics"
             | "/owner/nodes/{node}/workspaces/{workspace}/metrics"
@@ -2188,6 +2196,12 @@ async fn workspace_network_show(
     };
     node(s, n, vec![verb.into(), name]).await
 }
+async fn windows_initial_password(
+    State(s): State<Shared>,
+    Path((node_id, name)): Path<(String, String)>,
+) -> Result<Value> {
+    node(s, node_id, vec!["windows-initial-password".into(), name]).await
+}
 async fn workspace_network_set(
     State(s): State<Shared>,
     Path((n, name)): Path<(String, String)>,
@@ -2375,6 +2389,21 @@ mod models_tests {
 mod workspace_network_tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn windows_initial_password_requires_owner_session() {
+        let response = router_session(Arc::default(), "/unused".into(), 0)
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/owner/nodes/a/workspaces/win-example/windows-initial-password")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
     #[tokio::test]
     async fn network_mutation_pins_root_addresses_and_refuses_browser_overrides() {
         let dir = tempfile::tempdir().unwrap();

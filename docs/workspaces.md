@@ -724,6 +724,21 @@ Export a current signed-in browser cookie jar, including Access cookies, and kee
 it private on the owner's computer. Never copy it into a workspace. `show` includes
 the generated nftables JSON for inspection, without changing the host firewall.
 
+## Windows sign-in
+
+An unattended [Windows 11 Pro template](../templates/windows-11/README.md)
+creates a local `veg` administrator with a unique password for each VM.
+Windows signs in once during setup, after you review the Windows license
+terms if prompted. Reveal the initial password in the
+owner's **Set up** tab in Canopy for later sign-ins. Canopy shows the
+initial password even if you later change it inside Windows.
+
+The node keeps the credential in a root-only file keyed by the VM's UUID.
+It supplies the password to Windows on a private, read-only setup disc
+and removes that disc when the VM confirms its first sign-in. The
+password stays outside the shared template, workspace listing and
+workspace agent configuration.
+
 ## Use the whole machine
 
 Whole-machine allocation is the default. Canopy selects **Whole machine (recommended)** on an empty machine and keeps **Custom size** available. When the signed-in owner

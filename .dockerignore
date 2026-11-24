@@ -48,6 +48,11 @@ templates/ubuntu-26.04/*
 !templates/ubuntu-26.04/fleet-instructions.py
 !templates/ubuntu-26.04/mise-environment.py
 !templates/ubuntu-26.04/t3-service.env
+!templates/windows-11/
+templates/windows-11/*
+!templates/windows-11/desktop-unattend.xml
+!templates/windows-11/configure-network.ps1
+!templates/windows-11/finish-setup.ps1
 !recipes/
 recipes/*
 !recipes/codex/

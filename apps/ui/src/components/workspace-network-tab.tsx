@@ -32,7 +32,12 @@ export function WorkspaceNetworkTab({
           )}
         </>
       ) : (
-        <WorkspaceNetwork node={node} workspace={workspace} {...(kind ? { kind } : {})} />
+        <WorkspaceNetwork
+          node={node}
+          workspace={workspace}
+          unattended={windows?.unattended === true}
+          {...(kind ? { kind } : {})}
+        />
       )}
     </section>
   );

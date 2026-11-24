@@ -52,9 +52,10 @@ export type Setup = {
         cpus?: string | null;
         memory?: string | null;
         network_attached?: boolean | null;
+        unattended?: boolean | null;
       }[]
     | null;
-  windows_template?: { id: string; system_disk_gib: number } | null;
+  windows_template?: { id: string; system_disk_gib: number; unattended?: boolean } | null;
   workspace_listing?: "available" | "unavailable";
   workspace_status?: Step;
   chatgpt: Step & { managed_by_hub?: boolean };
@@ -657,7 +658,9 @@ export function StartWork({
             )}
             <p className="help">
               {windows
-                ? "This Windows workspace starts offline. Use the Incus console for Windows first-run setup."
+                ? windows.unattended
+                  ? "Windows configures networking and opens the desktop on first boot."
+                  : "Open the Incus console to finish Windows setup."
                 : "Internet, local network and SSH to your other workspaces are on by default. Change them later in the workspace’s Network tab."}
             </p>
             <p className="help">
