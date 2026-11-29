@@ -2169,6 +2169,11 @@ export interface paths {
                   x: number;
                   y: number;
                 }
+              | {
+                  button: number;
+                  dx: number;
+                  dy: number;
+                }
             )[];
             session?: string;
             windows: boolean;
@@ -2186,7 +2191,7 @@ export interface paths {
               /** @description Base64 PNG of the guest display */
               frame?: string | null;
               /** @enum {unknown} */
-              reason?: "frozen" | "stopped" | "busy" | "unavailable" | null;
+              reason?: "frozen" | "stopped" | "busy" | "console_busy" | "unavailable" | null;
               session?: string;
               /** @enum {unknown} */
               state: "waiting" | "open" | "closed";

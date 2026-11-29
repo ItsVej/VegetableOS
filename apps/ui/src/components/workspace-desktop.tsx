@@ -3,16 +3,19 @@ import { desktopChord } from "@/lib/desktop-input";
 import { Button } from "./ui/button";
 import { useWorkspace } from "./workspace-page";
 
-type Action = { keys: number[] } | { x: number; y: number; button: number };
+type Relative = { dx: number; dy: number; button: number };
+type Action = { keys: number[] } | { x: number; y: number; button: number } | Relative;
 type Status = "waiting" | "open" | "closed";
 type Reply = { state: Status; session?: string; frame?: string; reason?: keyof typeof closedReasons };
 const closedReasons = {
   frozen: "This machine is frozen. Thaw it before connecting.",
   stopped: "Start the workspace before opening its desktop.",
   busy: "Another workspace operation is running. Try again shortly.",
+  console_busy: "Another console viewer is connected. Close it before trying again.",
   unavailable: "The desktop is unavailable. Check that the machine is online and up to date.",
 };
 const inputLimit = 32;
+const clampMotion = (value: number) => Math.max(-2048, Math.min(2048, value));
 
 export function WorkspaceDesktopTab({
   node,
@@ -43,6 +46,7 @@ export function WorkspaceDesktopTab({
     let session: string | undefined;
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     let releasePoll: (() => void) | undefined;
+    const surface = display.current;
     input.current = [];
     bounds.current = { width: 0, height: 0 };
     const request = (action: "open" | "poll" | "close", events?: Action[]) =>
@@ -109,6 +113,7 @@ export function WorkspaceDesktopTab({
       clearTimeout(pollTimer);
       releasePoll?.();
       input.current = [];
+      if (surface && document.pointerLockElement === surface) document.exitPointerLock();
       close();
     };
   }, [connected, isWindows, name, node, running]);
@@ -125,6 +130,7 @@ export function WorkspaceDesktopTab({
   function keyDown(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.code === "Escape" && event.shiftKey) {
       event.preventDefault();
+      if (document.pointerLockElement === display.current) document.exitPointerLock();
       disconnect.current?.focus();
       return;
     }
@@ -137,15 +143,39 @@ export function WorkspaceDesktopTab({
   function pointerDown(event: PointerEvent<HTMLButtonElement>) {
     const { width, height } = bounds.current;
     const button = [1, 2, 3][event.button];
-    if (!width || !height || !button || !canvas.current) return;
+    const surface = display.current;
+    if (!width || !height || !button || !canvas.current || !surface) return;
+    surface.focus();
+    if (isWindows) {
+      if (document.pointerLockElement === surface) {
+        enqueue({ dx: 0, dy: 0, button });
+      } else if (button === 1 && typeof surface.requestPointerLock === "function") {
+        void Promise.resolve(surface.requestPointerLock()).catch(() => {
+          setMessage("This browser could not capture the mouse.");
+        });
+      }
+      return;
+    }
     const rect = canvas.current.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    display.current?.focus();
     enqueue({
       x: Math.max(0, Math.min(width - 1, Math.floor(((event.clientX - rect.x) / rect.width) * width))),
       y: Math.max(0, Math.min(height - 1, Math.floor(((event.clientY - rect.y) / rect.height) * height))),
       button,
     });
+  }
+  function pointerMove(event: PointerEvent<HTMLButtonElement>) {
+    if (!isWindows || document.pointerLockElement !== display.current) return;
+    const dx = Math.round(event.movementX);
+    const dy = Math.round(event.movementY);
+    if (!dx && !dy) return;
+    const last = input.current.at(-1);
+    if (last && "dx" in last && last.button === 0) {
+      last.dx = clampMotion(last.dx + dx);
+      last.dy = clampMotion(last.dy + dy);
+    } else {
+      enqueue({ dx: clampMotion(dx), dy: clampMotion(dy), button: 0 });
+    }
   }
 
   return (
@@ -191,7 +221,7 @@ export function WorkspaceDesktopTab({
             ? "Start the workspace to connect."
             : connected
               ? status === "open"
-                ? "Connected"
+                ? message || "Connected"
                 : "Connecting…"
               : message}
         </p>
@@ -206,11 +236,16 @@ export function WorkspaceDesktopTab({
             disabled={status !== "open"}
             onKeyDown={keyDown}
             onPointerDown={pointerDown}
+            onPointerMove={pointerMove}
             onContextMenu={(event) => event.preventDefault()}
           >
             <canvas ref={canvas} width={640} height={480} />
           </button>
-          <p className="terminal-status">Focus the screen to type. Press Shift+Esc to leave it.</p>
+          <p className="terminal-status">
+            {isWindows
+              ? "Click the screen to capture the mouse. Press Esc to release it."
+              : "Focus the screen to type. Press Shift+Esc to leave it."}
+          </p>
         </>
       )}
     </section>

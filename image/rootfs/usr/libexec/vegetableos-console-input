@@ -15,6 +15,7 @@ most 4096 bytes, followed by EOF. Each action is either
   {"x": 100, "y": 200, "button": 1}  an absolute click on display 0, in
                                      framebuffer pixels; button 1 left,
                                      2 middle, 3 right, 4 wheel up, 5 wheel down
+  {"dx": 10, "dy": -5, "button": 0}   a relative move, optionally a button tap
 Keys in a chord are pressed in order and released in reverse order. Every
 pressed key and button is released before the helper disconnects.
 
@@ -51,6 +52,7 @@ HOLD = 0.02  # between press and release
 GAP = 0.03  # between actions; 32 clicks take about 2.3 s
 SETTLE = 0.15  # lets QEMU drain the inputs socket before the main channel closes
 MOUSE_MODE_CLIENT = 2
+MOUSE_MODE_SERVER = 1
 POINTER_WAIT = 0.5  # for the server to grant absolute (client) mouse mode
 BUTTON_MASK = {1: 1, 2: 2, 3: 4, 4: 0, 5: 0}
 
@@ -171,8 +173,15 @@ def parse_actions(data):
             if not (integer(x, 0, MAX_COORDINATE) and integer(y, 0, MAX_COORDINATE) and integer(button, 1, 5)):
                 fail(EX_DATAERR, "invalid click")
             parsed.append(("click", (x, y, button)))
+        elif set(action) == {"dx", "dy", "button"}:
+            dx, dy, button = action["dx"], action["dy"], action["button"]
+            if not (integer(dx, -2048, 2048) and integer(dy, -2048, 2048) and integer(button, 0, 5)):
+                fail(EX_DATAERR, "invalid relative input")
+            parsed.append(("relative", (dx, dy, button)))
         else:
             fail(EX_DATAERR, "unknown action")
+    if {"click", "relative"} <= {kind for kind, _ in parsed}:
+        fail(EX_DATAERR, "mixed pointer modes")
     return parsed
 
 
@@ -265,7 +274,10 @@ class Console:
         # Session.connect and Channel.connect are SPICE methods; signals need GObject's.
         self.on = gobject.Object.connect
         self.actions, self.deadline = actions, deadline
-        self.needs_pointer = any(kind == "click" for kind, _ in actions)
+        self.pointer_mode = next(
+            (MOUSE_MODE_CLIENT if kind == "click" else MOUSE_MODE_SERVER for kind, _ in actions if kind != "keys"),
+            None,
+        )
         self.status = None
         self.main = self.inputs = None
         self.opened = set()
@@ -345,10 +357,10 @@ class Console:
     def maybe_start(self):
         if self.started or self.status is not None or not {self.main, self.inputs} <= self.opened:
             return
-        if self.needs_pointer and self.main.get_property("mouse-mode") != MOUSE_MODE_CLIENT:
+        if self.pointer_mode and self.main.get_property("mouse-mode") != self.pointer_mode:
             if not self.mode_requested:
                 self.mode_requested = True
-                self.main.request_mouse_mode(MOUSE_MODE_CLIENT)
+                self.main.request_mouse_mode(self.pointer_mode)
                 self.glib.timeout_add(int(POINTER_WAIT * 1000), self.no_pointer)
             return
         self.started = True
@@ -373,10 +385,18 @@ class Console:
                 self.inputs.key_press(code)
                 self.pressed.append(code)
             self.glib.timeout_add(int(HOLD * 1000), self.release_keys, index)
-        else:
+        elif kind == "click":
             x, y, button = value
             self.inputs.position(x, y, 0, self.buttons)
             self.glib.timeout_add(int(HOLD * 1000), self.press_button, index, button)
+        else:
+            dx, dy, button = value
+            if dx or dy:
+                self.inputs.motion(dx, dy, self.buttons)
+            if button:
+                self.glib.timeout_add(int(HOLD * 1000), self.press_button, index, button)
+            else:
+                self.glib.timeout_add(int(GAP * 1000), self.step, index + 1)
         return False
 
     @guarded

@@ -11,6 +11,7 @@ struct Session {
     uuid: String,
     last_capture: Option<Instant>,
     frame_digest: String,
+    size: (u16, u16),
 }
 
 fn input(instance: &str, windows: bool, events: &[Input]) -> Result<(), Closed> {
@@ -34,10 +35,11 @@ fn input(instance: &str, windows: bool, events: &[Input]) -> Result<(), Closed> 
         serde_json::to_writer(&mut input, events).is_ok() && input.write_all(b"\n").is_ok()
     });
     let status = process.wait().map_err(|_| Closed::Unavailable)?;
-    if !written || !status.success() {
-        return Err(Closed::Unavailable);
+    match status.code() {
+        Some(0) if written => Ok(()),
+        Some(75) => Err(Closed::ConsoleBusy),
+        _ => Err(Closed::Unavailable),
     }
-    Ok(())
 }
 
 fn step(
@@ -77,12 +79,18 @@ fn step(
         uuid: uuid.into(),
         last_capture: None,
         frame_digest: String::new(),
+        size: (0, 0),
     });
     if active.uuid != uuid {
         return Err(Closed::Stopped);
     }
     if !command.input.is_empty() {
-        if active.last_capture.is_none() {
+        let (width, height) = active.size;
+        if active.last_capture.is_none()
+            || command.input.iter().any(
+                |event| matches!(event, Input::Click { x, y, .. } if *x >= width || *y >= height),
+            )
+        {
             return Err(Closed::Unavailable);
         }
         input(&instance, command.windows, &command.input)?;
@@ -91,6 +99,7 @@ fn step(
         return Ok(None);
     }
     let png = crate::incus::console_image(&instance).map_err(|_| Closed::Unavailable)?;
+    active.size = desktop::png_size(&png).ok_or(Closed::Unavailable)?;
     active.last_capture = Some(Instant::now());
     let digest = veg_common::identity::digest_hex(&png);
     if active.frame_digest == digest {

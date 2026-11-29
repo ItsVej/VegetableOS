@@ -26,7 +26,7 @@ for cls, names in [
     (S.Session, ["open_fd", "disconnect"]),
     (S.Channel, ["open_fd", "flush_async", "flush_finish", "disconnect"]),
     (S.MainChannel, ["request_mouse_mode"]),
-    (S.InputsChannel, ["key_press", "key_release", "position", "button_press", "button_release"]),
+    (S.InputsChannel, ["key_press", "key_release", "position", "motion", "button_press", "button_release"]),
 ]:
     missing = [n for n in names if not hasattr(cls, n)]
     assert not missing, (cls, missing)
@@ -79,6 +79,7 @@ for _ in $(seq 50); do [ -S "$dir/qemu.spice" ] && break; sleep 0.1; done
 expect 0 '[{"keys":[42,30]},{"keys":[285,328]}]' ubuntu "$name"
 # No guest driver has made the tablet active, so the server refuses absolute mode.
 expect 69 '[{"x":10,"y":10,"button":1}]' ubuntu "$name"
+expect 0 '[{"dx":10,"dy":10,"button":0},{"dx":0,"dy":0,"button":1}]' ubuntu "$name"
 # Back-to-back requests must not see the previous one as another client.
 expect 0 "$key" ubuntu "$name"
 python3 -I - "$dir/qemu.spice" <<'PY' &

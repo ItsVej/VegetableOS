@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 use veg_common::{
-    desktop::{Closed, Command, Input, MAX_FRAME, MAX_INPUT, Report, valid_png},
+    desktop::{Closed, Command, Input, MAX_FRAME, MAX_INPUT, Report, png_size},
     identity,
 };
 
@@ -189,7 +189,10 @@ impl Desktops {
                 return Value::Null;
             }
             if let Some(frame) = report.frame.filter(|frame| {
-                frame.len() <= MAX_FRAME && STANDARD.decode(frame).is_ok_and(|png| valid_png(&png))
+                frame.len() <= MAX_FRAME
+                    && STANDARD
+                        .decode(frame)
+                        .is_ok_and(|png| png_size(&png).is_some())
             }) {
                 s.ready = true;
                 s.frame = Some(frame);

@@ -32,7 +32,7 @@ pub(crate) fn console_image(instance: &str) -> Result<Vec<u8>, String> {
         ))
         .output()
         .map_err(|_| "display unavailable")?;
-    if !result.status.success() || !veg_common::desktop::valid_png(&result.stdout) {
+    if !result.status.success() {
         return Err("display unavailable".into());
     }
     Ok(result.stdout)

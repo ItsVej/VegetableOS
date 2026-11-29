@@ -218,6 +218,11 @@ fn desktop_path(spec: &mut Value) {
                     "x":{"type":"integer","minimum":0,"maximum":4095},
                     "y":{"type":"integer","minimum":0,"maximum":4095},
                     "button":{"type":"integer","minimum":1,"maximum":5}
+                }},
+                {"type":"object","additionalProperties":false,"required":["dx","dy","button"],"properties":{
+                    "dx":{"type":"integer","minimum":-2048,"maximum":2048},
+                    "dy":{"type":"integer","minimum":-2048,"maximum":2048},
+                    "button":{"type":"integer","minimum":0,"maximum":5}
                 }}
             ]}}
         }
@@ -227,7 +232,7 @@ fn desktop_path(spec: &mut Value) {
             "state":{"enum":["waiting","open","closed"]},
             "session":{"type":"string"},
             "frame":{"type":["string","null"],"description":"Base64 PNG of the guest display"},
-            "reason":{"enum":["frozen","stopped","busy","unavailable",null]}
+            "reason":{"enum":["frozen","stopped","busy","console_busy","unavailable",null]}
         }
     });
     if let Some(parameters) = desktop["parameters"].as_array_mut() {

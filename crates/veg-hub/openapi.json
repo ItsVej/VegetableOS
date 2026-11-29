@@ -3009,6 +3009,28 @@
                           },
                           "required": ["x", "y", "button"],
                           "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "button": {
+                              "maximum": 5,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "dx": {
+                              "maximum": 2048,
+                              "minimum": -2048,
+                              "type": "integer"
+                            },
+                            "dy": {
+                              "maximum": 2048,
+                              "minimum": -2048,
+                              "type": "integer"
+                            }
+                          },
+                          "required": ["dx", "dy", "button"],
+                          "type": "object"
                         }
                       ]
                     },
@@ -3041,7 +3063,7 @@
                       "type": ["string", "null"]
                     },
                     "reason": {
-                      "enum": ["frozen", "stopped", "busy", "unavailable", null]
+                      "enum": ["frozen", "stopped", "busy", "console_busy", "unavailable", null]
                     },
                     "session": {
                       "type": "string"

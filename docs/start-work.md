@@ -22,10 +22,12 @@
 
 Open **Desktop** on a running Windows or Ubuntu workspace and select **Connect
 desktop** to view the VM console, type, and click. Windows also has a
-**Send Ctrl+Alt+Delete** action. The console works independently of guest SSH.
+**Send Ctrl+Alt+Delete** action. In Windows, click the screen once to capture the
+mouse and press Esc to release it. The console works independently of guest SSH.
 Ubuntu workspaces without a desktop environment show their console instead.
 Only a signed-in owner can connect, and each machine supports one desktop
-session at a time.
+session at a time. Close an open Incus graphical viewer before using desktop
+input in Canopy.
 
 ## Instructions and skills
 
