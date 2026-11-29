@@ -23,6 +23,8 @@ const closedReasons = {
 };
 const inputLimit = 32;
 const clampMotion = (value: number) => Math.max(-2048, Math.min(2048, value));
+// A route change can remount this component before the old session finishes closing.
+const closingByNode = new Map<string, Promise<void>>();
 
 export function WorkspaceDesktopTab({
   node,
@@ -46,7 +48,6 @@ export function WorkspaceDesktopTab({
   const disconnect = useRef<HTMLButtonElement>(null);
   const input = useRef<Action[]>([]);
   const bounds = useRef({ width: 0, height: 0 });
-  const closing = useRef(Promise.resolve());
 
   useEffect(() => {
     if (!connected || !running) return;
@@ -56,7 +57,7 @@ export function WorkspaceDesktopTab({
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     let releasePoll: (() => void) | undefined;
     const surface = display.current;
-    const previous = closing.current;
+    const previous = closingByNode.get(node);
     let pending: Action[] = [];
     input.current = [];
     bounds.current = { width: 0, height: 0 };
@@ -138,7 +139,10 @@ export function WorkspaceDesktopTab({
       releasePoll?.();
       input.current = [];
       if (surface && document.pointerLockElement === surface) document.exitPointerLock();
-      closing.current = Promise.all([task, close()]).then(() => undefined);
+      const closing = Promise.all([task, close()]).then(() => {
+        if (closingByNode.get(node) === closing) closingByNode.delete(node);
+      });
+      closingByNode.set(node, closing);
     };
   }, [connected, isWindows, name, node, running]);
 

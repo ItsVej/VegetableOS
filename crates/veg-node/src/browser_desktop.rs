@@ -56,10 +56,12 @@ fn step(command: &desktop::Command, session: &mut Option<Session>) -> Result<Fra
     if !capture_due && command.input.is_empty() {
         return Ok(Frame::Unchanged);
     }
+    // A stalled broker or nft probe must never hold the lifecycle lock.
+    crate::panic::allow_operations().map_err(|_| Closed::Frozen)?;
     let _lock = crate::workspace::operation_lock_within(Duration::from_millis(250))
         .map_err(|_| Closed::Busy)?;
     let (vm, _) = crate::incus::within(Duration::from_secs(2), || {
-        crate::browser_shell::instance(&command.name, command.windows)
+        crate::browser_shell::running_instance(&command.name, command.windows)
     })
     .map_err(|error| match error.as_str() {
         "frozen" => Closed::Frozen,
@@ -89,7 +91,7 @@ fn step(command: &desktop::Command, session: &mut Option<Session>) -> Result<Fra
         return Err(Closed::Stopped);
     }
     if !command.input.is_empty() {
-        crate::panic::allow_operations().map_err(|_| Closed::Frozen)?;
+        crate::panic::allow_narrowing().map_err(|_| Closed::Frozen)?;
         let (width, height) = active.size;
         if width != 0
             && height != 0
@@ -103,7 +105,7 @@ fn step(command: &desktop::Command, session: &mut Option<Session>) -> Result<Fra
     if !capture_due {
         return Ok(Frame::Unchanged);
     }
-    crate::panic::allow_operations().map_err(|_| Closed::Frozen)?;
+    crate::panic::allow_narrowing().map_err(|_| Closed::Frozen)?;
     let image = crate::incus::console_image(&instance).map_err(|_| Closed::Unavailable)?;
     active.last_capture = Some(Instant::now());
     let Some(png) = image else {

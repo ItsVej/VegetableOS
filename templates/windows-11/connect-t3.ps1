@@ -90,10 +90,12 @@ function Write-ServiceTask([string]$text) {
     }
 }
 
-function Test-Unattended {
+function Get-UnattendedTask {
     $xml = (& schtasks.exe /Query /TN $task /XML 2>$null) -join "`n"
-    $LASTEXITCODE -eq 0 -and $xml.Contains($unattended) -and $xml.Contains('<BootTrigger') -and
-        -not [regex]::Match($xml, '(?s)<Settings>.*?</Settings>').Value.Contains('<Enabled>false</Enabled>')
+    if ($LASTEXITCODE -eq 0 -and $xml.Contains($unattended) -and $xml.Contains('<BootTrigger') -and
+        -not [regex]::Match($xml, '(?s)<Settings>.*?</Settings>').Value.Contains('<Enabled>false</Enabled>')) {
+        $xml
+    }
 }
 
 # A newer T3 runtime from an in-app update counts; an older one waits for t3 up.
@@ -113,16 +115,9 @@ function Get-Connect {
     else { 'off' }
 }
 
-$previous = $null
-if (Test-Unattended) {
-    # A repeat sign-in leaves a working service and its agent turns running.
-    if ((Test-Pinned) -and (Get-Connect) -eq 'reachable') { exit 0 }
-    # t3 up may replace the unattended definition before the repair can finish.
-    try { $previous = [IO.File]::ReadAllText($unit) } catch {
-        [Console]::Error.WriteLine('Unexpected T3 service task')
-        exit 1
-    }
-}
+# Read the registered task. The on-disk XML may already have been replaced by an interrupted t3 up.
+$previous = Get-UnattendedTask
+if ($previous -and (Test-Pinned) -and (Get-Connect) -eq 'reachable') { exit 0 }
 
 function Restore-ServiceTask([string]$fallback) {
     $saved = if ($previous) { $previous } else { $fallback }
@@ -165,7 +160,7 @@ try {
 
 # T3's own restart stops its launcher, registers the unit file and runs the task.
 & $t3 service restart 2>$null | Out-Null
-if ($LASTEXITCODE -ne 0 -or -not (Test-Unattended)) {
+if ($LASTEXITCODE -ne 0 -or -not (Get-UnattendedTask)) {
     Restore-ServiceTask $original
     [Console]::Error.WriteLine('T3 service could not run without a desktop sign-in')
     exit 1
