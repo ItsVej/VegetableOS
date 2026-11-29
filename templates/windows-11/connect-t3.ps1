@@ -63,7 +63,8 @@ if ($Stage -eq 'login') {
     # Relay each line at once: Canopy shows the device link while T3 waits for approval.
     & $t3 connect login --headless | ForEach-Object { [Console]::Out.WriteLine($_); [Console]::Out.Flush() }
 } else {
-    # T3 registers its service as a task in the signed-in Windows session.
+    # OpenSSH can set USERDOMAIN to WORKGROUP, which Task Scheduler cannot resolve.
+    $env:USERDOMAIN, $env:USERNAME = [Security.Principal.WindowsIdentity]::GetCurrent().Name -split '\\', 2
     & $t3 up --connect --no-lan --yes | Out-Null
 }
 exit $LASTEXITCODE
