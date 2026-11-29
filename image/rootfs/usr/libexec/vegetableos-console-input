@@ -249,7 +249,8 @@ def connect_fd(path):
 def minimal_environment():
     # GLib, GIO and spice-glib read debug, module and plugin paths from the environment.
     os.environ.clear()
-    os.environ.update({"PATH": "/usr/bin:/usr/sbin", "LANG": "C.UTF-8"})
+    # The input channels use no GStreamer plugins. Avoid scanning or caching them.
+    os.environ.update({"PATH": "/usr/bin:/usr/sbin", "LANG": "C.UTF-8", "GST_PLUGIN_SYSTEM_PATH_1_0": ""})
 
 
 def guarded(callback):

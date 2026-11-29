@@ -50,7 +50,7 @@ test("Windows T3 service keeps running at boot without a desktop sign-in", () =>
   assert.ok(connect.includes("$desktop = '<LogonType>InteractiveToken</LogonType>'"));
   assert.ok(connect.includes("$unattended = '<LogonType>S4U</LogonType>'"));
   assert.match(connect, /<BootTrigger>`n\s+<Delay>PT30S<\/Delay>`n\s+<\/BootTrigger>/);
-  assert.ok(connect.includes("$text.Contains('<RunLevel>LeastPrivilege</RunLevel>')"));
+  assert.ok(connect.includes("$principal.RunLevel -in $null, 'LeastPrivilege'"));
   assert.ok(connect.includes("[IO.File]::WriteAllText($temporary, $text, [Text.Encoding]::Unicode)"));
   assert.ok(connect.includes("[IO.File]::Replace($temporary, $unit, [NullString]::Value)"));
   assert.match(connect, /Restore-ServiceTask \$original/);
@@ -66,7 +66,7 @@ test("Windows T3 service keeps running at boot without a desktop sign-in", () =>
   // A healthy repeat sign-in does not restart T3; success needs relay reachability.
   assert.match(
     connect,
-    /\$previous = Get-UnattendedTask\s+if \(\$previous -and \(Test-Pinned\) -and \(Get-Connect\) -eq 'reachable'\) \{ exit 0 \}[\s\S]*& \$t3 up/,
+    /\$previous = Get-UnattendedTask\s+if \(\$previous -and \(Test-Pinned \$previous\) -and \(Get-Connect\) -eq 'reachable'\) \{\s+\$saved = Get-Content -LiteralPath \$unit -Raw -ErrorAction SilentlyContinue\s+if \(-not \(Test-UnattendedTask \$saved\)\) \{\s+try \{ Write-ServiceTask \$previous \}/,
   );
   assert.match(connect, /connect status --json/);
   assert.match(connect, /\$status\.reachability\.status -eq 'reachable'/);

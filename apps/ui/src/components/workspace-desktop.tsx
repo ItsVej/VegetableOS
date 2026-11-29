@@ -61,19 +61,22 @@ export function WorkspaceDesktopTab({
     let pending: Action[] = [];
     input.current = [];
     bounds.current = { width: 0, height: 0 };
-    const request = (action: "open" | "poll" | "close", events?: Action[]) =>
-      fetch(path, {
+    const request = (action: "open" | "poll" | "close", events?: Action[]) => {
+      const timeout = AbortSignal.timeout(5_000);
+      return fetch(path, {
         method: "POST",
         cache: "no-store",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json", "x-vegetableos-desktop": "1" },
         body: JSON.stringify({ action, windows: isWindows, session, input: events }),
-        ...(action === "close" ? { keepalive: true } : action === "poll" ? { signal: abort.signal } : {}),
+        keepalive: action === "close",
+        signal: action === "poll" ? AbortSignal.any([abort.signal, timeout]) : timeout,
       }).then(async (response) => {
         if (response.status === 409) throw new Error("The desktop is busy. Try again shortly.");
         if (!response.ok) throw new Error(closedReasons.unavailable);
         return (await response.json()) as Reply;
       });
+    };
     const close = async () => {
       if (!session) return;
       const release = request("close");

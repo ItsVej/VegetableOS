@@ -90,18 +90,24 @@ function Write-ServiceTask([string]$text) {
     }
 }
 
+function Test-UnattendedTask([string]$text) {
+    try { $definition = ([xml]$text).Task } catch { return $false }
+    $principal = $definition.Principals.Principal
+    $boot = $definition.Triggers.BootTrigger
+    # Task Scheduler can omit the default RunLevel and Enabled values in its export.
+    $principal.LogonType -eq 'S4U' -and $principal.RunLevel -in $null, 'LeastPrivilege' -and
+        $null -ne $boot -and $boot.Enabled -ne 'false' -and $definition.Settings.Enabled -ne 'false'
+}
+
 function Get-UnattendedTask {
     $xml = (& schtasks.exe /Query /TN $task /XML 2>$null) -join "`n"
-    if ($LASTEXITCODE -eq 0 -and $xml.Contains($unattended) -and $xml.Contains('<BootTrigger') -and
-        -not [regex]::Match($xml, '(?s)<Settings>.*?</Settings>').Value.Contains('<Enabled>false</Enabled>')) {
-        $xml
-    }
+    if ($LASTEXITCODE -eq 0 -and (Test-UnattendedTask $xml)) { $xml }
 }
 
 # A newer T3 runtime from an in-app update counts; an older one waits for t3 up.
-function Test-Pinned {
+function Test-Pinned([string]$xml) {
     try {
-        $running = [regex]::Match([IO.File]::ReadAllText($unit), '\\runtime\\versions\\(\d+\.\d+\.\d+)\\t3\.exe').Groups[1].Value
+        $running = [regex]::Match($xml, '\\runtime\\versions\\(\d+\.\d+\.\d+)\\t3\.exe').Groups[1].Value
         [version]$running -ge [version]$pin.version
     } catch { $false }
 }
@@ -117,7 +123,16 @@ function Get-Connect {
 
 # Read the registered task. The on-disk XML may already have been replaced by an interrupted t3 up.
 $previous = Get-UnattendedTask
-if ($previous -and (Test-Pinned) -and (Get-Connect) -eq 'reachable') { exit 0 }
+if ($previous -and (Test-Pinned $previous) -and (Get-Connect) -eq 'reachable') {
+    $saved = Get-Content -LiteralPath $unit -Raw -ErrorAction SilentlyContinue
+    if (-not (Test-UnattendedTask $saved)) {
+        try { Write-ServiceTask $previous } catch {
+            [Console]::Error.WriteLine('Unexpected T3 service task')
+            exit 1
+        }
+    }
+    exit 0
+}
 
 function Restore-ServiceTask([string]$fallback) {
     $saved = if ($previous) { $previous } else { $fallback }
@@ -148,7 +163,7 @@ try {
     if (-not $text.Contains('<BootTrigger')) {
         $text = $text.Replace('  </Triggers>', "    <BootTrigger>`n      <Delay>PT30S</Delay>`n    </BootTrigger>`n  </Triggers>")
     }
-    if (-not ($text.Contains($unattended) -and $text.Contains('<BootTrigger') -and $text.Contains('<RunLevel>LeastPrivilege</RunLevel>'))) {
+    if (-not (Test-UnattendedTask $text)) {
         throw 'unexpected task'
     }
     if ($text -ne $original) { Write-ServiceTask $text }

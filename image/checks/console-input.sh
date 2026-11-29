@@ -7,6 +7,8 @@ helper=/usr/libexec/vegetableos-console-input
 name=ws-image-check-$(printf '%x' "$$")
 dir=/run/incus/$name
 work=$(mktemp -d)
+# The SPICE fixture can initialize GStreamer. Keep its cache inside the fixture.
+export GST_REGISTRY="$work/gstreamer-registry.bin"
 made_root=
 made_dir=
 [ -e /run/incus ] || made_root=1
