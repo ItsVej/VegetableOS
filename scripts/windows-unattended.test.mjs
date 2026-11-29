@@ -218,4 +218,5 @@ test("Windows vendor provisioning retries a broken Muse shim and publishes Grok 
     installer,
     /\$tool\.name -eq 'grok'[\s\S]*Set-ToolkitPath \$root \$scope @\(\$directory\) @\(\)[\s\S]*& \$powershell/,
   );
+  assert.match(installer, /\$tool\.name -eq 'agy'.*'--skip-path'.*\n.*-File \$script @vendorArguments/);
 });

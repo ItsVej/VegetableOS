@@ -148,7 +148,9 @@ function Install-VendorTool($tool) {
             if ($override) { $directory = $override }
             Set-ToolkitPath $root $scope @($directory) @()
         }
-        & $powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script | Out-Host
+        $vendorArguments = @()
+        if ($tool.name -eq 'agy') { $vendorArguments = @('--skip-path', '--skip-aliases') }
+        & $powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script @vendorArguments | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Vendor installer failed for $($tool.name)" }
         if (-not (Test-VendorTool $tool $executable)) { throw "Vendor installer did not publish $($tool.name)" }
     } finally {
