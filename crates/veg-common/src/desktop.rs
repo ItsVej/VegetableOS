@@ -49,6 +49,8 @@ pub struct Report {
     pub session: Option<String>,
     pub frame: Option<String>,
     pub closed: Option<Closed>,
+    #[serde(default)]
+    pub frame_too_large: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]

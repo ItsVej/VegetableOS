@@ -36,6 +36,7 @@ struct Session {
     seen: Instant,
     ready: bool,
     node_seen: Option<Instant>,
+    frame_too_large: bool,
     closed: Option<Closed>,
     frame: Option<String>,
 }
@@ -137,6 +138,7 @@ impl Desktops {
                     seen: now,
                     ready: false,
                     node_seen: None,
+                    frame_too_large: false,
                     closed: None,
                     frame: None,
                 },
@@ -151,7 +153,7 @@ impl Desktops {
         }) else {
             return Ok(json!({"state":"closed"}));
         };
-        let expired = if s.ready {
+        let expired = if s.ready || s.frame_too_large {
             s.node_seen
                 .is_none_or(|seen| seen.elapsed() >= Duration::from_secs(12))
         } else {
@@ -162,16 +164,17 @@ impl Desktops {
             self.0.remove(node);
             return Ok(json!({"state":"closed","reason":reason}));
         }
-        if !request.input.is_empty() {
-            if !s.ready || s.command.input.len() + request.input.len() > MAX_INPUT {
-                return Err((StatusCode::CONFLICT, "Desktop input is busy"));
-            }
+        let input_busy = !request.input.is_empty()
+            && (!s.ready || s.command.input.len() + request.input.len() > MAX_INPUT);
+        if !input_busy {
             s.command.input.extend(request.input);
         }
         s.seen = Instant::now();
         Ok(json!({
             "state": if s.ready { "open" } else { "waiting" },
             "frame": s.frame.take(),
+            "input_busy": input_busy,
+            "frame_too_large": s.frame_too_large,
         }))
     }
 
@@ -188,6 +191,12 @@ impl Desktops {
                 s.command.input.clear();
                 return Value::Null;
             }
+            if report.frame_too_large {
+                s.ready = false;
+                s.frame_too_large = true;
+                s.frame = None;
+                s.command.input.clear();
+            }
             if let Some(frame) = report.frame.filter(|frame| {
                 frame.len() <= MAX_FRAME
                     && STANDARD
@@ -195,6 +204,7 @@ impl Desktops {
                         .is_ok_and(|png| png_size(&png).is_some())
             }) {
                 s.ready = true;
+                s.frame_too_large = false;
                 s.frame = Some(frame);
             }
         }
@@ -230,7 +240,7 @@ mod tests {
                     Report {
                         session: Some(id.clone()),
                         frame: Some(frame.clone()),
-                        closed: None
+                        ..Default::default()
                     }
                 )
                 .is_null()
@@ -240,7 +250,7 @@ mod tests {
             Report {
                 session: Some(id.clone()),
                 frame: Some(frame.clone()),
-                closed: None,
+                ..Default::default()
             },
         );
         let poll = || {
@@ -261,5 +271,52 @@ mod tests {
             json!([{"keys":[30]}])
         );
         assert_eq!(desktops.node("node", Report::default())["input"], json!([]));
+
+        let batch = request(json!({
+            "action": "poll", "windows": true, "session": id,
+            "input": vec![json!({"keys":[30]}); MAX_INPUT],
+        }));
+        assert_eq!(
+            desktops
+                .browser("node", "demo".into(), "owner".into(), batch)
+                .unwrap()["input_busy"],
+            false
+        );
+        let busy = desktops
+            .browser("node", "demo".into(), "owner".into(), poll())
+            .unwrap();
+        assert_eq!(busy["state"], "open");
+        assert_eq!(busy["input_busy"], true);
+        let delivered = desktops.node("node", Report::default());
+        assert_eq!(delivered["input"].as_array().unwrap().len(), MAX_INPUT);
+
+        desktops.node(
+            "node",
+            Report {
+                session: Some(id.clone()),
+                frame_too_large: true,
+                ..Default::default()
+            },
+        );
+        let waiting = desktops
+            .browser("node", "demo".into(), "owner".into(), poll())
+            .unwrap();
+        assert_eq!(waiting["state"], "waiting");
+        assert_eq!(waiting["frame_too_large"], true);
+        assert_eq!(desktops.node("node", Report::default())["input"], json!([]));
+
+        desktops.node(
+            "node",
+            Report {
+                session: Some(id.clone()),
+                frame: Some(frame),
+                ..Default::default()
+            },
+        );
+        let restored = desktops
+            .browser("node", "demo".into(), "owner".into(), poll())
+            .unwrap();
+        assert_eq!(restored["state"], "open");
+        assert_eq!(restored["frame_too_large"], false);
     }
 }

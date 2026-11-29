@@ -4,15 +4,17 @@
 set -euo pipefail
 fail() { echo "console input check: $*" >&2; exit 1; }
 helper=/usr/libexec/vegetableos-console-input
-name=ws-image-check
+name=ws-image-check-$(printf '%x' "$$")
 dir=/run/incus/$name
 work=$(mktemp -d)
 made_root=
+made_dir=
 [ -e /run/incus ] || made_root=1
 cleanup() {
     [ -s "$work/qemu.pid" ] && kill "$(cat "$work/qemu.pid")" 2>/dev/null || :
-    rm -rf "$work" "$dir"
-    [ -z "$made_root" ] || rm -rf /run/incus
+    rm -rf "$work"
+    [ -z "$made_dir" ] || rm -rf "$dir"
+    [ -z "$made_root" ] || rmdir /run/incus 2>/dev/null || :
 }
 trap cleanup EXIT
 
@@ -71,6 +73,7 @@ expect 69 "$key" windows absent
 # The image's QEMU, shaped like an Incus VM console, paused before firmware runs.
 mkdir -p /run/incus
 mkdir -m 0700 "$dir"
+made_dir=1
 qemu-system-x86_64 -machine q35 -accel tcg -m 64 -nodefaults -no-user-config -S \
     -display none -device virtio-vga -device virtio-keyboard-pci -device virtio-tablet-pci \
     -spice "unix=on,addr=$dir/qemu.spice,disable-ticketing=on" \

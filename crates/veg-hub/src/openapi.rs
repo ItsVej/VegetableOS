@@ -232,6 +232,8 @@ fn desktop_path(spec: &mut Value) {
             "state":{"enum":["waiting","open","closed"]},
             "session":{"type":"string"},
             "frame":{"type":["string","null"],"description":"Base64 PNG of the guest display"},
+            "input_busy":{"type":"boolean","description":"The submitted input was not accepted and can be retried"},
+            "frame_too_large":{"type":"boolean","description":"The current frame exceeded the transport limit"},
             "reason":{"enum":["frozen","stopped","busy","console_busy","unavailable",null]}
         }
     });

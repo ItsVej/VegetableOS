@@ -14,6 +14,12 @@ struct Session {
     size: (u16, u16),
 }
 
+enum Frame {
+    Unchanged,
+    Png(String),
+    TooLarge,
+}
+
 fn input(instance: &str, windows: bool, events: &[Input]) -> Result<(), Closed> {
     let mut process = Command::new("/usr/bin/timeout")
         .env_clear()
@@ -42,26 +48,24 @@ fn input(instance: &str, windows: bool, events: &[Input]) -> Result<(), Closed> 
     }
 }
 
-fn step(
-    command: &desktop::Command,
-    session: &mut Option<Session>,
-) -> Result<Option<String>, Closed> {
+fn step(command: &desktop::Command, session: &mut Option<Session>) -> Result<Frame, Closed> {
     let capture_due = session
         .as_ref()
         .and_then(|active| active.last_capture)
         .is_none_or(|last| last.elapsed() >= Duration::from_millis(650));
     if !capture_due && command.input.is_empty() {
-        return Ok(None);
+        return Ok(Frame::Unchanged);
     }
     let _lock = crate::workspace::operation_lock_within(Duration::from_millis(250))
         .map_err(|_| Closed::Busy)?;
-    let (vm, _) = crate::browser_shell::instance(&command.name, command.windows).map_err(
-        |error| match error.as_str() {
-            "frozen" => Closed::Frozen,
-            "workspace not running" => Closed::Stopped,
-            _ => Closed::Unavailable,
-        },
-    )?;
+    let (vm, _) = crate::incus::within(Duration::from_secs(2), || {
+        crate::browser_shell::instance(&command.name, command.windows)
+    })
+    .map_err(|error| match error.as_str() {
+        "frozen" => Closed::Frozen,
+        "workspace not running" => Closed::Stopped,
+        _ => Closed::Unavailable,
+    })?;
     let instance = if command.windows {
         command.name.clone()
     } else {
@@ -85,28 +89,35 @@ fn step(
         return Err(Closed::Stopped);
     }
     if !command.input.is_empty() {
+        crate::panic::allow_operations().map_err(|_| Closed::Frozen)?;
         let (width, height) = active.size;
-        if active.last_capture.is_none()
-            || command.input.iter().any(
+        if width != 0
+            && height != 0
+            && !command.input.iter().any(
                 |event| matches!(event, Input::Click { x, y, .. } if *x >= width || *y >= height),
             )
         {
-            return Err(Closed::Unavailable);
+            input(&instance, command.windows, &command.input)?;
         }
-        input(&instance, command.windows, &command.input)?;
     }
     if !capture_due {
-        return Ok(None);
+        return Ok(Frame::Unchanged);
     }
-    let png = crate::incus::console_image(&instance).map_err(|_| Closed::Unavailable)?;
-    active.size = desktop::png_size(&png).ok_or(Closed::Unavailable)?;
+    crate::panic::allow_operations().map_err(|_| Closed::Frozen)?;
+    let image = crate::incus::console_image(&instance).map_err(|_| Closed::Unavailable)?;
     active.last_capture = Some(Instant::now());
+    let Some(png) = image else {
+        active.frame_digest.clear();
+        active.size = (0, 0);
+        return Ok(Frame::TooLarge);
+    };
+    active.size = desktop::png_size(&png).ok_or(Closed::Unavailable)?;
     let digest = veg_common::identity::digest_hex(&png);
     if active.frame_digest == digest {
-        return Ok(None);
+        return Ok(Frame::Unchanged);
     }
     active.frame_digest = digest;
-    Ok(Some(openssl::base64::encode_block(&png)))
+    Ok(Frame::Png(openssl::base64::encode_block(&png)))
 }
 
 pub(crate) fn serve() {
@@ -129,16 +140,19 @@ pub(crate) fn serve() {
             {
                 session = None;
             }
-            let (frame, closed) = match step(&command, &mut session) {
-                Ok(frame) => (frame, None),
+            let (frame, frame_too_large, closed) = match step(&command, &mut session) {
+                Ok(Frame::Unchanged) => (None, false, None),
+                Ok(Frame::Png(png)) => (Some(png), false, None),
+                Ok(Frame::TooLarge) => (None, true, None),
                 Err(reason) => {
                     session = None;
-                    (None, Some(reason))
+                    (None, false, Some(reason))
                 }
             };
             Report {
                 session: Some(command.session),
                 frame,
+                frame_too_large,
                 closed,
             }
         } else {

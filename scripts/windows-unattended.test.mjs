@@ -53,7 +53,7 @@ test("Windows T3 service keeps running at boot without a desktop sign-in", () =>
   assert.ok(connect.includes("$text.Contains('<RunLevel>LeastPrivilege</RunLevel>')"));
   assert.ok(connect.includes("[IO.File]::WriteAllText($temporary, $text, [Text.Encoding]::Unicode)"));
   assert.ok(connect.includes("[IO.File]::Replace($temporary, $unit, [NullString]::Value)"));
-  assert.match(connect, /Write-ServiceTask \$original/);
+  assert.match(connect, /Restore-ServiceTask \$original/);
   assert.match(
     connect,
     /& \$t3 service restart 2>\$null \| Out-Null\s+if \(\$LASTEXITCODE -ne 0 -or -not \(Test-Unattended\)\)/,
@@ -66,7 +66,7 @@ test("Windows T3 service keeps running at boot without a desktop sign-in", () =>
   // A healthy repeat sign-in does not restart T3; success needs relay reachability.
   assert.match(
     connect,
-    /if \(\(Test-Unattended\) -and \(Test-Pinned\) -and \(Get-Connect\) -eq 'reachable'\) \{ exit 0 \}\s+(#[^\n]*\n\s*)*& \$t3 up/,
+    /if \(Test-Unattended\) \{[\s\S]*if \(\(Test-Pinned\) -and \(Get-Connect\) -eq 'reachable'\) \{ exit 0 \}[\s\S]*\$previous = \[IO\.File\]::ReadAllText\(\$unit\)[\s\S]*& \$t3 up/,
   );
   assert.match(connect, /connect status --json/);
   assert.match(connect, /\$status\.reachability\.status -eq 'reachable'/);

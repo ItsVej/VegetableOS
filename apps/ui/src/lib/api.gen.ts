@@ -2190,6 +2190,10 @@ export interface paths {
             "application/json": {
               /** @description Base64 PNG of the guest display */
               frame?: string | null;
+              /** @description The current frame exceeded the transport limit */
+              frame_too_large?: boolean;
+              /** @description The submitted input was not accepted and can be retried */
+              input_busy?: boolean;
               /** @enum {unknown} */
               reason?: "frozen" | "stopped" | "busy" | "console_busy" | "unavailable" | null;
               session?: string;

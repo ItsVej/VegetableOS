@@ -6,7 +6,14 @@ import { useWorkspace } from "./workspace-page";
 type Relative = { dx: number; dy: number; button: number };
 type Action = { keys: number[] } | { x: number; y: number; button: number } | Relative;
 type Status = "waiting" | "open" | "closed";
-type Reply = { state: Status; session?: string; frame?: string; reason?: keyof typeof closedReasons };
+type Reply = {
+  state: Status;
+  session?: string;
+  frame?: string;
+  input_busy?: boolean;
+  frame_too_large?: boolean;
+  reason?: keyof typeof closedReasons;
+};
 const closedReasons = {
   frozen: "This machine is frozen. Thaw it before connecting.",
   stopped: "Start the workspace before opening its desktop.",
@@ -33,11 +40,13 @@ export function WorkspaceDesktopTab({
   const [connected, setConnected] = useState(false);
   const [status, setStatus] = useState<Status>("closed");
   const [message, setMessage] = useState("");
+  const [frameTooLarge, setFrameTooLarge] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const display = useRef<HTMLButtonElement>(null);
   const disconnect = useRef<HTMLButtonElement>(null);
   const input = useRef<Action[]>([]);
   const bounds = useRef({ width: 0, height: 0 });
+  const closing = useRef(Promise.resolve());
 
   useEffect(() => {
     if (!connected || !running) return;
@@ -47,6 +56,8 @@ export function WorkspaceDesktopTab({
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     let releasePoll: (() => void) | undefined;
     const surface = display.current;
+    const previous = closing.current;
+    let pending: Action[] = [];
     input.current = [];
     bounds.current = { width: 0, height: 0 };
     const request = (action: "open" | "poll" | "close", events?: Action[]) =>
@@ -62,20 +73,31 @@ export function WorkspaceDesktopTab({
         if (!response.ok) throw new Error(closedReasons.unavailable);
         return (await response.json()) as Reply;
       });
-    const close = () => {
-      if (session) {
-        void request("close").catch(() => undefined);
-        session = undefined;
-      }
+    const close = async () => {
+      if (!session) return;
+      const release = request("close");
+      session = undefined;
+      await release.catch(() => undefined);
     };
     async function run() {
       try {
+        await previous;
+        if (abort.signal.aborted) return;
         let reply = await request("open");
         session = reply.session;
         while (!abort.signal.aborted) {
           if (reply.state === "closed")
             throw new Error((reply.reason && closedReasons[reply.reason]) ?? "The desktop session ended.");
           if (!session) throw new Error(closedReasons.unavailable);
+          if (!reply.input_busy) pending = [];
+          if (reply.frame_too_large) {
+            input.current = [];
+            pending = [];
+            const screen = canvas.current;
+            if (screen) screen.getContext("2d")?.clearRect(0, 0, screen.width, screen.height);
+            bounds.current = { width: 0, height: 0 };
+            if (surface && document.pointerLockElement === surface) document.exitPointerLock();
+          }
           if (reply.frame) {
             const bytes = Uint8Array.from(atob(reply.frame), (byte) => byte.charCodeAt(0));
             const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
@@ -89,13 +111,15 @@ export function WorkspaceDesktopTab({
             bitmap.close();
           }
           if (abort.signal.aborted) break;
+          setFrameTooLarge(reply.frame_too_large === true);
           setStatus(reply.state);
           await new Promise<void>((resolve) => {
             releasePoll = resolve;
             pollTimer = setTimeout(resolve, 240);
           });
           if (abort.signal.aborted) break;
-          reply = await request("poll", input.current.splice(0, inputLimit));
+          if (reply.state === "open" && !pending.length) pending = input.current.splice(0, inputLimit);
+          reply = await request("poll", reply.state === "open" ? pending : []);
         }
       } catch (error) {
         if (!abort.signal.aborted) {
@@ -104,17 +128,17 @@ export function WorkspaceDesktopTab({
           setMessage(error instanceof Error ? error.message : closedReasons.unavailable);
         }
       } finally {
-        close();
+        await close();
       }
     }
-    void run();
+    const task = run();
     return () => {
       abort.abort();
       clearTimeout(pollTimer);
       releasePoll?.();
       input.current = [];
       if (surface && document.pointerLockElement === surface) document.exitPointerLock();
-      close();
+      closing.current = Promise.all([task, close()]).then(() => undefined);
     };
   }, [connected, isWindows, name, node, running]);
 
@@ -137,7 +161,7 @@ export function WorkspaceDesktopTab({
     const keys = desktopChord(event);
     if (keys) {
       event.preventDefault();
-      enqueue({ keys });
+      if (!event.repeat) enqueue({ keys });
     }
   }
   function pointerDown(event: PointerEvent<HTMLButtonElement>) {
@@ -204,6 +228,7 @@ export function WorkspaceDesktopTab({
             disabled={!running}
             onClick={() => {
               setMessage("");
+              setFrameTooLarge(false);
               setStatus("waiting");
               setConnected(true);
             }}
@@ -220,9 +245,11 @@ export function WorkspaceDesktopTab({
           {!running
             ? "Start the workspace to connect."
             : connected
-              ? status === "open"
-                ? message || "Connected"
-                : "Connecting…"
+              ? frameTooLarge
+                ? "Screen image is too large. Lower the resolution in the workspace."
+                : status === "open"
+                  ? message || "Connected"
+                  : "Connecting…"
               : message}
         </p>
       </div>

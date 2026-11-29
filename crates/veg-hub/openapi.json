@@ -3062,6 +3062,14 @@
                       "description": "Base64 PNG of the guest display",
                       "type": ["string", "null"]
                     },
+                    "frame_too_large": {
+                      "description": "The current frame exceeded the transport limit",
+                      "type": "boolean"
+                    },
+                    "input_busy": {
+                      "description": "The submitted input was not accepted and can be retried",
+                      "type": "boolean"
+                    },
                     "reason": {
                       "enum": ["frozen", "stopped", "busy", "console_busy", "unavailable", null]
                     },

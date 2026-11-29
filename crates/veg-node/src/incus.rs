@@ -2,7 +2,12 @@
 //! no remote, TCP transport, trust password, socket option or guest exposure.
 //! curl is already in the Fedora host: reuse its HTTP framing and deadlines.
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{collections::BTreeMap, process::Command};
+use std::{
+    cell::Cell,
+    collections::BTreeMap,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 #[cfg(test)]
 type TestApi = Box<dyn FnMut(&str, &str) -> Result<Option<serde_json::Value>, String>>;
@@ -11,7 +16,44 @@ thread_local! { pub(crate) static TEST_API: std::cell::RefCell<Option<TestApi>> 
 
 const SOCKET: &str = "/run/incus/unix.socket";
 
-pub(crate) fn console_image(instance: &str) -> Result<Vec<u8>, String> {
+thread_local! {
+    static REQUEST_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+// The desktop validates several Incus resources while holding the lifecycle lock.
+// Apply one budget to all of those requests, leaving other Incus callers alone.
+pub(crate) fn within<T>(duration: Duration, read: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Instant>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REQUEST_DEADLINE.set(self.0);
+        }
+    }
+    let deadline = Instant::now() + duration;
+    let previous = REQUEST_DEADLINE.get();
+    REQUEST_DEADLINE.set(Some(previous.map_or(deadline, |outer| outer.min(deadline))));
+    let _restore = Restore(previous);
+    read()
+}
+
+#[test]
+fn expired_incus_request_budget_fails_before_using_the_socket() {
+    within(Duration::ZERO, || {
+        assert_eq!(
+            raw("GET", "/", None).unwrap_err(),
+            "Incus request deadline exceeded"
+        );
+        within(Duration::from_secs(1), || {
+            assert_eq!(
+                raw("GET", "/", None).unwrap_err(),
+                "Incus request deadline exceeded"
+            );
+        });
+    });
+    assert!(REQUEST_DEADLINE.get().is_none());
+}
+
+pub(crate) fn console_image(instance: &str) -> Result<Option<Vec<u8>>, String> {
     let result = Command::new("/usr/bin/curl")
         .args([
             "-q",
@@ -32,10 +74,11 @@ pub(crate) fn console_image(instance: &str) -> Result<Vec<u8>, String> {
         ))
         .output()
         .map_err(|_| "display unavailable")?;
-    if !result.status.success() {
-        return Err("display unavailable".into());
+    match result.status.code() {
+        Some(0) => Ok(Some(result.stdout)),
+        Some(63) => Ok(None), // curl's file-size limit protects the frame transport.
+        _ => Err("display unavailable".into()),
     }
-    Ok(result.stdout)
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,6 +146,17 @@ fn decode<T: DeserializeOwned>(body: &[u8], missing_ok: bool) -> Result<Option<T
 }
 
 fn raw(method: &str, path: &str, body: Option<&serde_json::Value>) -> Result<Vec<u8>, String> {
+    let timeout = if let Some(deadline) = REQUEST_DEADLINE.get() {
+        let remaining = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis();
+        if remaining == 0 {
+            return Err("Incus request deadline exceeded".into());
+        }
+        format!("{}.{:03}", remaining / 1000, remaining % 1000)
+    } else {
+        "330".into()
+    };
     let mut command = Command::new("/usr/bin/curl");
     // -q MUST be first: never load root's curlrc, proxy, redirect or auth config.
     command.args([
@@ -118,7 +172,7 @@ fn raw(method: &str, path: &str, body: Option<&serde_json::Value>) -> Result<Vec
         "--connect-timeout",
         "3",
         "--max-time",
-        "330",
+        &timeout,
         "--max-filesize",
         "1048576",
         "--unix-socket",

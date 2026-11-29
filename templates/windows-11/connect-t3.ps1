@@ -80,7 +80,11 @@ function Write-ServiceTask([string]$text) {
     $temporary = "$unit.$([guid]::NewGuid()).tmp"
     try {
         [IO.File]::WriteAllText($temporary, $text, [Text.Encoding]::Unicode)
-        [IO.File]::Replace($temporary, $unit, [NullString]::Value)
+        if ([IO.File]::Exists($unit)) {
+            [IO.File]::Replace($temporary, $unit, [NullString]::Value)
+        } else {
+            [IO.File]::Move($temporary, $unit)
+        }
     } finally {
         Remove-Item -LiteralPath $temporary -ErrorAction SilentlyContinue
     }
@@ -109,17 +113,39 @@ function Get-Connect {
     else { 'off' }
 }
 
-# A repeat sign-in leaves a working service and its agent turns running.
-if ((Test-Unattended) -and (Test-Pinned) -and (Get-Connect) -eq 'reachable') { exit 0 }
+$previous = $null
+if (Test-Unattended) {
+    # A repeat sign-in leaves a working service and its agent turns running.
+    if ((Test-Pinned) -and (Get-Connect) -eq 'reachable') { exit 0 }
+    # t3 up may replace the unattended definition before the repair can finish.
+    try { $previous = [IO.File]::ReadAllText($unit) } catch {
+        [Console]::Error.WriteLine('Unexpected T3 service task')
+        exit 1
+    }
+}
+
+function Restore-ServiceTask([string]$fallback) {
+    $saved = if ($previous) { $previous } else { $fallback }
+    if ($saved) {
+        Write-ServiceTask $saved
+        & $t3 service restart 2>$null | Out-Null
+    }
+}
 
 # T3 cannot start its desktop-session task while Windows is signed out, so this
 # can fail after it has provisioned T3 Connect. The steps below start it instead.
 & $t3 up --connect --no-lan --yes | Out-Null
 $up = $LASTEXITCODE
 $failed = if ($up) { $up } else { 1 }
-if (-not (Test-Path -LiteralPath $unit -PathType Leaf)) { exit $failed }
+if (-not (Test-Path -LiteralPath $unit -PathType Leaf)) {
+    Restore-ServiceTask
+    exit $failed
+}
 # A relay failure leaves T3 Connect off; restarting the service cannot help.
-if ($up -and (Get-Connect) -eq 'off') { exit $up }
+if ($up -and (Get-Connect) -eq 'off') {
+    Restore-ServiceTask
+    exit $up
+}
 
 try {
     $original = [IO.File]::ReadAllText($unit)
@@ -132,6 +158,7 @@ try {
     }
     if ($text -ne $original) { Write-ServiceTask $text }
 } catch {
+    Restore-ServiceTask
     [Console]::Error.WriteLine('Unexpected T3 service task')
     exit 1
 }
@@ -139,8 +166,7 @@ try {
 # T3's own restart stops its launcher, registers the unit file and runs the task.
 & $t3 service restart 2>$null | Out-Null
 if ($LASTEXITCODE -ne 0 -or -not (Test-Unattended)) {
-    Write-ServiceTask $original
-    & $t3 service restart 2>$null | Out-Null
+    Restore-ServiceTask $original
     [Console]::Error.WriteLine('T3 service could not run without a desktop sign-in')
     exit 1
 }
