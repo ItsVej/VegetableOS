@@ -14,4 +14,5 @@ $logon = New-ScheduledTaskTrigger -AtLogOn -User $user
 $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName 'VegetableOS workspace context' -Principal $principal -Action $action -Trigger $logon, $repeat -Force | Out-Null
-& (Join-Path $root 'sync-context.ps1')
+& (Join-Path $root 'sync-context.ps1') -InstructionsOnly
+Start-ScheduledTask -TaskName 'VegetableOS workspace context' -ErrorAction SilentlyContinue

@@ -41,6 +41,7 @@ COPY templates/ubuntu-26.04/t3-login.sh templates/ubuntu-26.04/t3-login.sh
 COPY templates/ubuntu-26.04/t3-service.env templates/ubuntu-26.04/t3-service.env
 COPY templates/windows-11/desktop-unattend.xml templates/windows-11/configure-network.ps1 templates/windows-11/finish-setup.ps1 templates/windows-11/connect-t3.ps1 templates/windows-11/tools.json templates/windows-11/
 COPY templates/windows-11/enable-context.ps1 templates/windows-11/install-context.ps1 templates/windows-11/sync-context.ps1 templates/windows-11/
+COPY templates/windows-11/install-tools.ps1 templates/windows-11/check-tools.ps1 templates/windows-11/
 COPY templates/windows-11/enable-ssh.ps1 templates/windows-11/configure-access.ps1 templates/windows-11/check-access.ps1 templates/windows-11/ssh-directory.ps1 templates/windows-11/
 COPY deploy/workspace-clis/ deploy/workspace-clis/
 COPY recipes/codex/codex.toml recipes/codex/codex-launch.py recipes/codex/
@@ -73,6 +74,12 @@ ADD --checksum=sha256:10c8eb4cb3b761d9bf59ea828444c2dab36c900b7d69a69e08814b2869
     https://github.com/starship/starship/releases/download/v1.27.0/starship-x86_64-unknown-linux-musl.tar.gz \
     /starship.tar.gz
 
+# Same mise release as the Ubuntu workspace toolkit.
+FROM scratch AS mise
+ADD --checksum=sha256:a30829390543f76ae33143b6d7e1945f33cc31b776bbfe7aedc2e192dc1b2f7a \
+    https://github.com/jdx/mise/releases/download/v2026.10.22/mise-v2026.10.22-linux-x64-musl.tar.xz \
+    /mise.tar.xz
+
 # CLIProxyAPI v8.0.48 static no-plugin release (MIT); verified once locally.
 FROM scratch AS cliproxyapi
 ADD --checksum=sha256:fb3bada1cdd05a8ef84b9f3b777c1019092c87def6405d057fbe1b2be9def22f \
@@ -99,6 +106,7 @@ FROM quay.io/fedora/fedora-bootc:44@sha256:21be546e96dd831f5c92ecd0c84ea54205b26
 LABEL org.opencontainers.image.version="0.1.0-beta"
 RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     --mount=type=bind,from=starship,target=/mnt/starship \
+    --mount=type=bind,from=mise,target=/mnt/mise \
     --mount=type=bind,source=image/restore-caps.sh,target=/mnt/restore-caps.sh \
     # Native VM support is explicit: Incus's weak dependencies must not decide it.
     dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
@@ -123,6 +131,9 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     && sh /mnt/restore-caps.sh \
     && tar -xzf /mnt/starship/starship.tar.gz -C /usr/bin starship \
     && chmod 0755 /usr/bin/starship \
+    && tar -xJf /mnt/mise/mise.tar.xz -C /usr/bin --strip-components=2 mise/bin/mise \
+    && mkdir -p /usr/share/licenses/mise \
+    && tar -xJf /mnt/mise/mise.tar.xz -C /usr/share/licenses/mise --strip-components=1 mise/LICENSE \
     && rm -f /usr/lib/ostree/prepare-root.conf \
     # Composefs does not consume the base's embedded OSTree repository. Its old
     # hardlinked files would otherwise survive package removal and regeneration.

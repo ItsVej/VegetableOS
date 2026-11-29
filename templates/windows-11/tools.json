@@ -9,18 +9,18 @@
   },
   {
     "name": "codex",
-    "version": "0.166.0",
+    "version": "0.171.0",
     "license": "Apache-2.0",
-    "url": "https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-x86_64-pc-windows-msvc.exe.zip",
-    "sha256": "bf67d9662ed539f305849b74ad6420cc7b23aa2be07753710ca3db9134a0246d",
+    "url": "https://github.com/openai/codex/releases/download/rust-v0.171.0/codex-x86_64-pc-windows-msvc.exe.zip",
+    "sha256": "3db356dcd1efdd946741fa7c543d772522777332a996322d325918d04ca01820",
     "entry": "codex-x86_64-pc-windows-msvc.exe"
   },
   {
     "name": "opencode",
-    "version": "2.2.5",
+    "version": "2.3.2",
     "license": "MIT",
-    "url": "https://github.com/anomalyco/opencode/releases/download/v2.2.5/opencode-windows-x64-baseline.zip",
-    "sha256": "3acca208ad79add59aed13d07b7e08ddf24e0adbbb7f44a9131408d7b3ca67cd",
+    "url": "https://github.com/anomalyco/opencode/releases/download/v2.3.2/opencode-windows-x64-baseline.zip",
+    "sha256": "8dcfe392a79412bf908de4c0cf5338c52589147eff54f1a46c25fb24a94708e7",
     "entry": "opencode.exe"
   },
   {
@@ -38,5 +38,345 @@
     "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.11/t3-0.1.11-win32-x64.zip",
     "sha256": "02c92be05c4007339119c39cfc7db06335ee17563dd17c4ada72bcc43cba9d34",
     "entry": "t3-0.1.11-win32-x64/t3.exe"
+  },
+  {
+    "name": "age",
+    "version": "1.2.1",
+    "license": "BSD-3-Clause",
+    "url": "https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-windows-amd64.zip",
+    "sha256": "46db0db71f146061f7c8fffa912cb806aef1bc8450e27a3abc1744f0591b89fb",
+    "entry": "age/age.exe"
+  },
+  {
+    "name": "ast-grep",
+    "version": "0.38.7",
+    "license": "MIT",
+    "url": "https://github.com/ast-grep/ast-grep/releases/download/0.38.7/app-x86_64-pc-windows-msvc.zip",
+    "sha256": "6d1ceae2574e96ab9acd9bc767075303fd6d8036bce6f0cce8d607cacde86d4a",
+    "entry": "ast-grep.exe"
+  },
+  {
+    "name": "bat",
+    "version": "0.25.0",
+    "license": "MIT OR Apache-2.0",
+    "url": "https://github.com/sharkdp/bat/releases/download/v0.25.0/bat-v0.25.0-x86_64-pc-windows-msvc.zip",
+    "sha256": "1d5ced071ba9c765e16f4065877c178cefcfd2fe9581e9ddc92af265b73991bd",
+    "entry": "bat-v0.25.0-x86_64-pc-windows-msvc/bat.exe"
+  },
+  {
+    "name": "bun",
+    "version": "1.4.4",
+    "license": "MIT",
+    "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-x64-baseline.zip",
+    "sha256": "0f20ce6674d4f2dbcc8c5d59fdf99f7ba45f8c3b367e0f5781cbfa30a1c78d99",
+    "entry": "bun-windows-x64-baseline/bun.exe"
+  },
+  {
+    "name": "docker",
+    "version": "29.1.3",
+    "license": "Apache-2.0",
+    "url": "https://download.docker.com/win/static/stable/x86_64/docker-29.1.3.zip",
+    "sha256": "5bf2350fad1265f30bbabb990d707fcd1ca4a9fb2ddc49ae7ebee8fa2e1103a7",
+    "entry": "docker/docker.exe"
+  },
+  {
+    "name": "docker-buildx",
+    "version": "0.30.1",
+    "license": "Apache-2.0",
+    "url": "https://github.com/docker/buildx/releases/download/v0.30.1/buildx-v0.30.1.windows-amd64.exe",
+    "sha256": "3c48e2da717c55518cf22a5b372f48f54cf3a58c9fae675b818a3311775e1b71",
+    "entry": "buildx-v0.30.1.windows-amd64.exe",
+    "versionArgs": ["version"]
+  },
+  {
+    "name": "docker-compose",
+    "version": "2.40.3",
+    "license": "Apache-2.0",
+    "url": "https://github.com/docker/compose/releases/download/v2.40.3/docker-compose-windows-x86_64.exe",
+    "sha256": "4c864dd7f879dd40366e087e68a8a02cbcf018be0128867b13369898e67e1532",
+    "entry": "docker-compose-windows-x86_64.exe",
+    "versionArgs": ["version"]
+  },
+  {
+    "name": "dotnet",
+    "version": "10.0.113",
+    "license": "MIT",
+    "url": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.113/dotnet-sdk-10.0.113-win-x64.zip",
+    "sha256": "c8bfe2893933b21a21807d678d2ab878c9bec1e98ca5f0d3216982018862c08c",
+    "entry": "dotnet.exe"
+  },
+  {
+    "name": "duckdb",
+    "version": "1.3.2",
+    "license": "MIT",
+    "url": "https://github.com/duckdb/duckdb/releases/download/v1.3.2/duckdb_cli-windows-amd64.zip",
+    "sha256": "0f20f96cc83540817e9e42f88d1f62e5452a9a2b4fcdef7f97cfc94a971d313f",
+    "entry": "duckdb.exe"
+  },
+  {
+    "name": "eza",
+    "version": "0.23.4",
+    "license": "MIT",
+    "url": "https://github.com/eza-community/eza/releases/download/v0.23.4/eza.exe_x86_64-pc-windows-gnu.zip",
+    "sha256": "05677fd7c2d1b69ce71df53db74c29f6331ea0b2be5aa3a0fce6976200ee06fc",
+    "entry": "eza.exe"
+  },
+  {
+    "name": "fd",
+    "version": "10.3.0",
+    "license": "MIT OR Apache-2.0",
+    "url": "https://github.com/sharkdp/fd/releases/download/v10.3.0/fd-v10.3.0-x86_64-pc-windows-msvc.zip",
+    "sha256": "318aa2a6fa664325933e81fda60d523fff29444129e91ebf0726b5b3bcd8b059",
+    "entry": "fd-v10.3.0-x86_64-pc-windows-msvc/fd.exe"
+  },
+  {
+    "name": "fzf",
+    "version": "0.67.0",
+    "license": "MIT",
+    "url": "https://github.com/junegunn/fzf/releases/download/v0.67.0/fzf-0.67.0-windows_amd64.zip",
+    "sha256": "cad95326ed416d14226a03425513b049f5bc9a41f30a355e5fe204a29e666867",
+    "entry": "fzf.exe"
+  },
+  {
+    "name": "gh",
+    "version": "2.46.0",
+    "license": "MIT",
+    "url": "https://github.com/cli/cli/releases/download/v2.46.0/gh_2.46.0_windows_amd64.zip",
+    "sha256": "d623c4b209e8c1457c9a585676200918069d7b506d45c2456bfb8cd8b34d152e",
+    "entry": "bin/gh.exe"
+  },
+  {
+    "name": "gitleaks",
+    "version": "8.30.1",
+    "license": "MIT",
+    "url": "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip",
+    "sha256": "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e",
+    "entry": "gitleaks.exe",
+    "versionArgs": ["version"]
+  },
+  {
+    "name": "helm",
+    "version": "4.3.0",
+    "license": "Apache-2.0",
+    "url": "https://get.helm.sh/helm-v4.3.0-windows-amd64.zip",
+    "sha256": "304ea163cce4d9ad14e189c01846c6a34de9cfdfe48536ae54b2e8ba7884e67c",
+    "entry": "windows-amd64/helm.exe",
+    "versionArgs": ["version", "--short"]
+  },
+  {
+    "name": "hyperfine",
+    "version": "1.19.0",
+    "license": "MIT OR Apache-2.0",
+    "url": "https://github.com/sharkdp/hyperfine/releases/download/v1.19.0/hyperfine-v1.19.0-x86_64-pc-windows-msvc.zip",
+    "sha256": "3e488eea6d930f54a43b1b2c8c01226286c7c01b5ba7211d7beb9029918a616c",
+    "entry": "hyperfine-v1.19.0-x86_64-pc-windows-msvc/hyperfine.exe"
+  },
+  {
+    "name": "jq",
+    "version": "1.8.1",
+    "license": "MIT",
+    "url": "https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-windows-amd64.exe",
+    "sha256": "23cb60a1354eed6bcc8d9b9735e8c7b388cd1fdcb75726b93bc299ef22dd9334",
+    "entry": "jq-windows-amd64.exe"
+  },
+  {
+    "name": "kubeconform",
+    "version": "0.7.0",
+    "license": "Apache-2.0",
+    "url": "https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-windows-amd64.zip",
+    "sha256": "9cb75551d81c909c2241ab383ced2be68363b5bfb15fd989badcc5a63bea5d7e",
+    "entry": "kubeconform.exe"
+  },
+  {
+    "name": "kubectl",
+    "version": "1.37.1",
+    "license": "Apache-2.0",
+    "url": "https://dl.k8s.io/release/v1.37.1/bin/windows/amd64/kubectl.exe",
+    "sha256": "14b93c4916a6f37a06fbc1f46b0a1d2404c4f9741be09f00d6caf8af3b05f1d3",
+    "entry": "kubectl.exe",
+    "versionArgs": ["version", "--client"]
+  },
+  {
+    "name": "llama-cli",
+    "version": "8681",
+    "license": "MIT",
+    "url": "https://github.com/ggml-org/llama.cpp/releases/download/b8681/llama-b8681-bin-win-cpu-x64.zip",
+    "sha256": "368f20840dffed4e347f61a7c5bc467c1aa2e9cebbdf1410185fb996a5a42b78",
+    "entry": "llama-cli.exe",
+    "versionArgs": ["--version"]
+  },
+  {
+    "name": "mise",
+    "version": "2026.10.22",
+    "license": "MIT",
+    "url": "https://github.com/jdx/mise/releases/download/v2026.10.22/mise-v2026.10.22-windows-x64.zip",
+    "sha256": "d17239513ad4821fc73ce8c5aa9dc6a239652a59cb76fa3f003d3e6c67833b4d",
+    "entry": "mise/bin/mise.exe",
+    "companions": ["mise-shim.exe"]
+  },
+  {
+    "name": "node",
+    "version": "24.19.0",
+    "license": "MIT",
+    "url": "https://nodejs.org/dist/v24.19.0/node-v24.19.0-win-x64.zip",
+    "sha256": "57f71ab3652e797d84acddc79c81cc9ff1c6ddb2a1974cdb83f00fee9bff4c73",
+    "entry": "node-v24.19.0-win-x64/node.exe",
+    "companions": ["npm.cmd", "npx.cmd"]
+  },
+  {
+    "name": "pandoc",
+    "version": "3.7.0.2",
+    "license": "GPL-2.0-or-later",
+    "url": "https://github.com/jgm/pandoc/releases/download/3.7.0.2/pandoc-3.7.0.2-windows-x86_64.zip",
+    "sha256": "14fa62cf39c930958818ecead2a6afe93f6e640cb4f510ffe6f9b486dce0ba13",
+    "entry": "pandoc-3.7.0.2/pandoc.exe"
+  },
+  {
+    "name": "pnpm",
+    "version": "12.15.0",
+    "license": "MIT",
+    "url": "https://github.com/pnpm/pnpm/releases/download/v12.15.0/pnpm-win32-x64.zip",
+    "sha256": "84cf69db1be19e95bb4e5bef329291a046f2821b390d87e00f5690809d8a2ed7",
+    "entry": "pnpm.exe"
+  },
+  {
+    "name": "python",
+    "version": "3.14.4",
+    "license": "Python-2.0",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20260414/cpython-3.14.4%2B20260414-x86_64-pc-windows-msvc-install_only.tar.gz",
+    "sha256": "9647bb46d3c236e34c1c11bbb7113444d9711811f0d11c39956168807a955b1a",
+    "entry": "python/python.exe"
+  },
+  {
+    "name": "rg",
+    "version": "15.1.0",
+    "license": "MIT OR Unlicense",
+    "url": "https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/ripgrep-15.1.0-x86_64-pc-windows-msvc.zip",
+    "sha256": "124510b94b6baa3380d051fdf4650eaa80a302c876d611e9dba0b2e18d87493a",
+    "entry": "ripgrep-15.1.0-x86_64-pc-windows-msvc/rg.exe"
+  },
+  {
+    "name": "ruff",
+    "version": "0.17.2",
+    "license": "MIT",
+    "url": "https://github.com/astral-sh/ruff/releases/download/0.17.2/ruff-x86_64-pc-windows-msvc.zip",
+    "sha256": "6f4de58abd7c8de2e8702a89fc0f221e6ca858ad23e25c658c707d83a48c79a0",
+    "entry": "ruff.exe"
+  },
+  {
+    "name": "rustup-init",
+    "version": "1.27.1",
+    "license": "MIT OR Apache-2.0",
+    "url": "https://static.rust-lang.org/rustup/archive/1.27.1/x86_64-pc-windows-msvc/rustup-init.exe",
+    "sha256": "193d6c727e18734edbf7303180657e96e9d5a08432002b4e6c5bbe77c60cb3e8",
+    "entry": "rustup-init.exe",
+    "toolchain": "1.98.0"
+  },
+  {
+    "name": "sccache",
+    "version": "0.13.0",
+    "license": "Apache-2.0",
+    "url": "https://github.com/mozilla/sccache/releases/download/v0.13.0/sccache-v0.13.0-x86_64-pc-windows-msvc.zip",
+    "sha256": "4f9fc88248fad928bc3dcc6340b0700f6a57df954390f623ab7935de5f1f85cf",
+    "entry": "sccache-v0.13.0-x86_64-pc-windows-msvc/sccache.exe"
+  },
+  {
+    "name": "sops",
+    "version": "3.13.3",
+    "license": "MPL-2.0",
+    "url": "https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.amd64.exe",
+    "sha256": "a4a9a398858fe8b2ef72d9686d930bf7c5cece9be74ad83ac3b53cfdd70e6b1c",
+    "entry": "sops-v3.13.3.amd64.exe"
+  },
+  {
+    "name": "sqlite3",
+    "version": "3.46.1",
+    "license": "blessing",
+    "url": "https://www.sqlite.org/2024/sqlite-tools-win-x64-3460100.zip",
+    "sha256": "c86c0fe0b0b46cfaac40812a26c958bbf2378b6ef9d784d6354d9f5bd66e566b",
+    "entry": "sqlite3.exe"
+  },
+  {
+    "name": "starship",
+    "version": "1.22.1",
+    "license": "ISC",
+    "url": "https://github.com/starship/starship/releases/download/v1.22.1/starship-x86_64-pc-windows-msvc.zip",
+    "sha256": "d7e7252c992c65130daebe3fb7a087a273f63dc54af7883e5dfc4616d034871a",
+    "entry": "starship.exe"
+  },
+  {
+    "name": "terraform",
+    "version": "1.15.9",
+    "license": "BUSL-1.1",
+    "url": "https://releases.hashicorp.com/terraform/1.15.9/terraform_1.15.9_windows_amd64.zip",
+    "sha256": "b0fcd57e2abd19fc6d8e64b86a22f5f3fb734b0407385553cdcffc64677f18b6",
+    "entry": "terraform.exe"
+  },
+  {
+    "name": "tofu",
+    "version": "1.13.2",
+    "license": "MPL-2.0",
+    "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.2/tofu_1.13.2_windows_amd64.zip",
+    "sha256": "88b5cbb12e3a7402b0b1fe148790477fb6193cd8201864fa7fb0bd8e6417ee0e",
+    "entry": "tofu.exe",
+    "versionArgs": ["version"]
+  },
+  {
+    "name": "trivy",
+    "version": "0.76.1",
+    "license": "Apache-2.0",
+    "url": "https://github.com/aquasecurity/trivy/releases/download/v0.76.1/trivy_0.76.1_windows-64bit.zip",
+    "sha256": "1051f49cb22d5284f43425f72aad9cda63ca12ceb92e7caa06903490c82dc9bf",
+    "entry": "trivy.exe"
+  },
+  {
+    "name": "uv",
+    "version": "0.13.5",
+    "license": "MIT OR Apache-2.0",
+    "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-pc-windows-msvc.zip",
+    "sha256": "a38b8d1902b7cfbc76b423ba1bb456f623f42064cdc72628b6075b89afd1019a",
+    "entry": "uv.exe",
+    "companions": ["uvx.exe"]
+  },
+  {
+    "name": "volta",
+    "version": "2.0.2",
+    "license": "BSD-2-Clause",
+    "url": "https://github.com/volta-cli/volta/releases/download/v2.0.2/volta-2.0.2-windows.zip",
+    "sha256": "d7678a485e2fc9b1a3f7e9da256d8b88a97d7e4c45e63701c4874f6c2a587e0f",
+    "entry": "volta.exe",
+    "companions": ["volta-shim.exe", "volta-migrate.exe"]
+  },
+  {
+    "name": "watchexec",
+    "version": "2.3.2",
+    "license": "Apache-2.0",
+    "url": "https://github.com/watchexec/watchexec/releases/download/v2.3.2/watchexec-2.3.2-x86_64-pc-windows-msvc.zip",
+    "sha256": "246f6b621414fe5b2b49652a2da279a9fc1de1f8de8e4c2d2067a663d7e671e5",
+    "entry": "watchexec-2.3.2-x86_64-pc-windows-msvc/watchexec.exe"
+  },
+  {
+    "name": "yq",
+    "version": "4.45.1",
+    "license": "MIT",
+    "url": "https://github.com/mikefarah/yq/releases/download/v4.45.1/yq_windows_amd64.exe",
+    "sha256": "cdb3ae5c37cbb1c62a119b2ecbb9fc5f6ffd3bd567c5571bd6cb128ee1cbfd4b",
+    "entry": "yq_windows_amd64.exe"
+  },
+  {
+    "name": "zoxide",
+    "version": "0.9.8",
+    "license": "MIT",
+    "url": "https://github.com/ajeetdsouza/zoxide/releases/download/v0.9.8/zoxide-0.9.8-x86_64-pc-windows-msvc.zip",
+    "sha256": "15dbd23ae3d98e2a745d0e8e3f0292402f0a2269b47519b81a6e994baca5db2b",
+    "entry": "zoxide.exe"
+  },
+  {
+    "name": "zstd",
+    "version": "1.5.7",
+    "license": "BSD-3-Clause OR GPL-2.0-only",
+    "url": "https://github.com/meta/zstd/releases/download/v1.5.7/zstd-v1.5.7-win64.zip",
+    "sha256": "acb4e8111511749dc7a3ebedca9b04190e37a17afeb73f55d4425dbf0b90fad9",
+    "entry": "zstd-v1.5.7-win64/zstd.exe"
   }
 ]

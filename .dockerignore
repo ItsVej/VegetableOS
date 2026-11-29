@@ -61,6 +61,8 @@ templates/windows-11/*
 !templates/windows-11/install-context.ps1
 !templates/windows-11/sync-context.ps1
 !templates/windows-11/connect-t3.ps1
+!templates/windows-11/install-tools.ps1
+!templates/windows-11/check-tools.ps1
 !templates/windows-11/tools.json
 !recipes/
 recipes/*

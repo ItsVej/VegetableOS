@@ -34,6 +34,8 @@ lsinitrd /usr/lib/modules/*/initramfs.img 2>/dev/null | grep -q '/vmd\.ko' || fa
 for bin in /usr/bin/starship /usr/bin/smokescreen /usr/bin/veg-install /usr/bin/veg-node /usr/lib/systemd/systemd-oomd; do
     [ -x "$bin" ] || fail "missing host executable: $bin"
 done
+/usr/bin/mise --version | grep -Eq '^2026[.]10[.]22 ' || fail 'pinned mise executable missing'
+[ -s /usr/share/licenses/mise/LICENSE ] || fail 'mise licence missing'
 if rpm -q bootupd; then fail 'bootupd is installed'; else [ "$?" -eq 1 ] || fail 'bootupd RPM query failed'; fi
 if rpm -q shim-x64; then fail 'shim-x64 is installed'; else [ "$?" -eq 1 ] || fail 'shim-x64 RPM query failed'; fi
 if rpm -q grub2-common; then fail 'grub2-common is installed'; else [ "$?" -eq 1 ] || fail 'grub2-common RPM query failed'; fi

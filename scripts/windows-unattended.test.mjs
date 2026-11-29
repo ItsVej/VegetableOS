@@ -155,3 +155,46 @@ test("Windows SSH uses the host key the node pinned and hands it over before the
   const context = readFileSync("crates/veg-node/src/windows_context.rs", "utf8");
   assert.doesNotMatch(context, /ssh_host_ed25519_key"/);
 });
+test("Windows provisioning installs the native development toolkit and mise", () => {
+  const tools = JSON.parse(readFileSync("templates/windows-11/tools.json", "utf8"));
+  for (const command of [
+    "mise",
+    "git",
+    "gh",
+    "codex",
+    "opencode",
+    "pi",
+    "t3",
+    "rg",
+    "fd",
+    "ast-grep",
+    "jq",
+    "yq",
+    "uv",
+    "ruff",
+    "node",
+    "pnpm",
+    "bun",
+    "dotnet",
+    "kubectl",
+    "helm",
+    "tofu",
+    "terraform",
+  ]) {
+    const entries = tools.filter(({ name }) => name === command);
+    assert.equal(entries.length, 1, command);
+    assert.match(entries[0].sha256, /^[a-f0-9]{64}$/, command);
+    assert.match(entries[0].url, /^https:\/\//, command);
+  }
+  assert.deepEqual(tools.find(({ name }) => name === "mise").companions, ["mise-shim.exe"]);
+  assert.deepEqual(tools.find(({ name }) => name === "uv").companions, ["uvx.exe"]);
+  assert.deepEqual(tools.find(({ name }) => name === "node").companions, ["npm.cmd", "npx.cmd"]);
+
+  const context = readFileSync("crates/veg-node/src/windows_context.rs", "utf8");
+  for (const file of ["install-tools.ps1", "tools.json", "check-tools.ps1"]) {
+    assert.ok(context.includes(`include_str!("../../../templates/windows-11/${file}")`), file);
+  }
+  const sync = readFileSync("templates/windows-11/sync-context.ps1", "utf8");
+  assert.match(sync, /& \(Join-Path \$drive 'install-tools.ps1'\) -CurrentUser/);
+  assert.match(readFileSync("image/checks/boot.sh", "utf8"), /mise --version/);
+});
