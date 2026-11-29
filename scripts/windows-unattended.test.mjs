@@ -229,3 +229,26 @@ test("Windows toolkit checks the application selected when multiple PATH entries
     }
   }
 });
+
+test("Windows toolkit passes version flags as whole PowerShell arguments", () => {
+  const checker = readFileSync("templates/windows-11/check-tools.ps1", "utf8");
+  assert.match(checker, /\$arguments = @\(if \(\$tool\.versionArgs\).*'--version' \}\)/);
+});
+
+test("Windows T3 gets the toolkit directories before the service starts", () => {
+  const connect = readFileSync("templates/windows-11/connect-t3.ps1", "utf8");
+  assert.match(
+    connect,
+    /Set-ToolkitPath \$root 'User' @\(Get-ToolkitDirectories \$root \$tools\)[\s\S]*& \$t3 up --connect --no-lan --yes/,
+  );
+});
+
+test("Windows first sign-in makes legacy toolkit paths fallbacks before starting the task", () => {
+  const enable = readFileSync("templates/windows-11/enable-context.ps1", "utf8");
+  const paths = readFileSync("templates/windows-11/tool-path.ps1", "utf8");
+  assert.match(enable, /IsInRole\([\s\S]*Move-LegacyToolkitPath[\s\S]*Start-ScheduledTask/);
+  assert.match(
+    paths,
+    /Set-ToolkitPath \$root 'User' \$legacy @\(\) -Append[\s\S]*SetEnvironmentVariable\('Path', \$kept, 'Machine'\)/,
+  );
+});

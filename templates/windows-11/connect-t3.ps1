@@ -13,7 +13,7 @@ VEGETABLEOS_TOOL_PATH
 # Git and T3 install for this user from the pinned upstream releases.
 $root = Join-Path $env:LOCALAPPDATA 'VegetableOS\Tools'
 New-Item -ItemType Directory -Path $root -Force | Out-Null
-$paths = foreach ($tool in @($tools | Where-Object { $_.name -in 'git', 't3' })) {
+foreach ($tool in @($tools | Where-Object { $_.name -in 'git', 't3' })) {
     $destination = Join-Path $root "$($tool.name)-$($tool.version)"
     $executable = Join-Path (Split-Path (Join-Path $destination $tool.entry)) "$($tool.name).exe"
     if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
@@ -51,10 +51,9 @@ $paths = foreach ($tool in @($tools | Where-Object { $_.name -in 'git', 't3' }))
             Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
-    Split-Path $executable
 }
-# The T3 service task starts from the user environment, so Git stays on its PATH.
-Set-ToolkitPath $root 'User' @($paths) @('git', 't3')
+# The service inherits this PATH even when the toolkit is still downloading.
+Set-ToolkitPath $root 'User' @(Get-ToolkitDirectories $root $tools) @('git', 't3')
 $pin = $tools | Where-Object name -eq 't3'
 $t3 = Join-Path (Split-Path (Join-Path (Join-Path $root "t3-$($pin.version)") $pin.entry)) 't3.exe'
 

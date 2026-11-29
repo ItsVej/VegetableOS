@@ -125,15 +125,10 @@ function Test-VendorTool($tool, [string]$Executable) {
 }
 
 function Install-VendorTool($tool) {
-    $executable = [Environment]::ExpandEnvironmentVariables($tool.command)
-    $override = $null
-    if ($tool.directoryOverride) {
-        $override = [Environment]::GetEnvironmentVariable($tool.directoryOverride)
-        if ($override) { $executable = Join-Path $override (Split-Path $executable -Leaf) }
-    }
+    $directory = Get-VendorToolDirectory $tool
+    $executable = Join-Path $directory (Split-Path $tool.command -Leaf)
     $existing = Get-Command (Split-Path $executable -Leaf) -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
     if ($existing -and (Test-VendorTool $tool $existing.Source)) { return (Split-Path $existing.Source) }
-    $directory = Split-Path $executable
     if (Test-VendorTool $tool $executable) { return $directory }
 
     $script = Join-Path $root "$($tool.name)-$([guid]::NewGuid()).ps1"
@@ -145,7 +140,6 @@ function Install-VendorTool($tool) {
         Invoke-WebRequest -UseBasicParsing -Uri $tool.installer -OutFile $script -TimeoutSec 90
         if ($tool.name -eq 'grok') {
             # Grok leaves User PATH alone when its install directory is already present.
-            if ($override) { $directory = $override }
             Set-ToolkitPath $root $scope @($directory) @()
         }
         $vendorArguments = @()
@@ -164,8 +158,7 @@ function Install-RustToolchain($tool, [string]$directory) {
     # Rustup's proxies and rustup settings belong to the account using Rust.
     # Windows PowerShell 5.1 can promote native stderr to terminating errors.
     $ErrorActionPreference = 'Continue'
-    $cargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
-    $bin = Join-Path $cargo 'bin'
+    $bin = Get-ToolkitCargoBin
     $rustup = Join-Path $bin 'rustup.exe'
     if (-not (Test-Path -LiteralPath $rustup -PathType Leaf)) {
         # Build Tools are a separate Microsoft component. Provisioning Rust is non-interactive.

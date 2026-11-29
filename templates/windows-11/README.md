@@ -253,6 +253,11 @@ separate scheduled task after first sign-in. The task retries missing releases
 and picks up new pins from the read-only VEGINSTR drive. Open a new shell after
 installing tools so it loads the updated user PATH.
 
+T3 Connect includes the toolkit directories when it starts its service. Tools
+become available to the running service as their installers finish. If a T3
+service from an earlier release is already running with the old PATH, run
+`t3 service restart` after toolkit setup to refresh its environment.
+
 For existing workspaces, run `enable-context.ps1` from VEGINSTR once to update
 the scheduled task. Run `install-tools.ps1 -CurrentUser` from the same drive
 for a foreground install. The manifest lists the coding agents, Git and GitHub
@@ -272,8 +277,9 @@ configured per workspace.
 
 Run `check-tools.ps1` as the workspace user to see which executables a fresh
 shell selects. If the previous Program Files install shadows the user toolkit,
-run `install-tools.ps1` from elevated PowerShell to update that copy, or remove
-the old VegetableOS entries from the system PATH. For offline use, provide the
+run `enable-context.ps1` from elevated PowerShell as `veg`. This moves the old
+toolkit directories to the end of the user's PATH and keeps their binaries
+available during installation. For offline use, provide the
 pinned files with `-AssetsDirectory` and their original filenames. Run
 `check-tools.ps1 -PortableOnly` for the Program Files or offline install.
 

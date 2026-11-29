@@ -5,7 +5,32 @@ function Publish-ToolkitDirectory([string]$Payload, [string]$Destination, [strin
     }
 }
 
-function Set-ToolkitPath([string]$Root, [string]$Scope, [string[]]$Paths, [string[]]$Installed) {
+function Get-VendorToolDirectory($Tool) {
+    if ($Tool.directoryOverride) {
+        $override = [Environment]::GetEnvironmentVariable($Tool.directoryOverride)
+        if ($override) { return $override }
+    }
+    Split-Path ([Environment]::ExpandEnvironmentVariables($Tool.command))
+}
+
+function Get-ToolkitCargoBin {
+    $cargo = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+    Join-Path $cargo 'bin'
+}
+
+function Get-ToolkitDirectories([string]$Root, $Tools) {
+    foreach ($tool in $Tools) {
+        if ($tool.installer) { Get-VendorToolDirectory $tool }
+        elseif ($tool.standalone) { Join-Path $Root 'bin' }
+        else {
+            $destination = Join-Path $Root "$($tool.name)-$($tool.version)"
+            Split-Path (Join-Path $destination $tool.entry)
+        }
+        if ($tool.toolchain) { Get-ToolkitCargoBin }
+    }
+}
+
+function Set-ToolkitPath([string]$Root, [string]$Scope, [string[]]$Paths, [string[]]$Installed, [switch]$Append) {
     $lock = $null
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     while (-not $lock) {
@@ -21,9 +46,11 @@ function Set-ToolkitPath([string]$Root, [string]$Scope, [string[]]$Paths, [strin
         $stale = if ($prefixes.Count) { '^(?:' + ($prefixes -join '|') + ')[0-9]' }
         $merge = {
             param($previous)
-            ($paths + @($previous -split ';' | Where-Object {
+            $kept = @($previous -split ';' | Where-Object {
                 $_ -and $_ -notin $paths -and (-not $stale -or $_ -notmatch $stale)
-            })) -join ';'
+            })
+            if ($Append) { ($kept + $paths) -join ';' }
+            else { ($paths + $kept) -join ';' }
         }
         $previous = [Environment]::GetEnvironmentVariable('Path', $Scope)
         $updated = & $merge $previous
@@ -32,4 +59,20 @@ function Set-ToolkitPath([string]$Root, [string]$Scope, [string[]]$Paths, [strin
     } finally {
         $lock.Dispose()
     }
+}
+
+function Move-LegacyToolkitPath {
+    $legacyRoot = Join-Path $env:ProgramFiles 'VegetableOS\Tools'
+    $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';'
+    $legacy = @($machine | Where-Object {
+        $_ -ieq $legacyRoot -or $_.StartsWith("$legacyRoot\", [StringComparison]::OrdinalIgnoreCase)
+    })
+    if (-not $legacy.Count) { return }
+
+    # Keep legacy binaries available until the user toolkit publishes its paths.
+    $root = Join-Path $env:LOCALAPPDATA 'VegetableOS\Tools'
+    New-Item -ItemType Directory -Path $root -Force | Out-Null
+    Set-ToolkitPath $root 'User' $legacy @() -Append
+    $kept = @($machine | Where-Object { $_ -notin $legacy }) -join ';'
+    [Environment]::SetEnvironmentVariable('Path', $kept, 'Machine')
 }

@@ -19,7 +19,7 @@ try {
                 (Get-FileHash -LiteralPath $exe.Source).Hash -eq (Get-FileHash -LiteralPath $expected).Hash) { continue }
             if ($exe.Source -ine $expected) { throw "Older managed $command is on PATH. Update its installation or remove its old PATH entry." }
         }
-        $arguments = if ($tool.versionArgs) { $tool.versionArgs } else { '--version' }
+        $arguments = @(if ($tool.versionArgs) { $tool.versionArgs } else { '--version' })
         & $exe.Source @arguments
         if ($LASTEXITCODE -ne 0) { throw "$($tool.name) did not start" }
         foreach ($companion in $tool.companions) {

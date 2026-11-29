@@ -8,7 +8,18 @@ $script = Join-Path $root 'sync-context.ps1'
 $powershell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $consoleHost = Join-Path $env:WINDIR 'System32\conhost.exe'
 $arguments = '--headless "{0}" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{1}"' -f $powershell, $script
-$user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$user = $identity.Name
+$session = [Security.Principal.WindowsPrincipal]::new($identity)
+if ($session.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    # First sign-in is elevated. Let the new user toolkit take precedence on PATH.
+    try {
+        . (Join-Path $PSScriptRoot 'tool-path.ps1')
+        Move-LegacyToolkitPath
+    } catch {
+        Write-Warning 'Could not move the legacy toolkit PATH. See Install tools in the Windows setup guide.'
+    }
+}
 $action = New-ScheduledTaskAction -Execute $consoleHost -Argument $arguments
 $logon = New-ScheduledTaskTrigger -AtLogOn -User $user
 $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
