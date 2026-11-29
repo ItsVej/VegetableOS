@@ -14,11 +14,12 @@ import { ActionMessages, useWorkspaceAction } from "./workspace-action";
 import { type NetworkPolicy, useWorkspaceNetwork } from "./workspace-network";
 import { StatusPill } from "./workspace-status";
 
-export type Tab = "setup" | "terminal" | "agent-context" | "network" | "settings";
+export type Tab = "setup" | "terminal" | "desktop" | "agent-context" | "network" | "settings";
 export type Workspace = NonNullable<Setup["workspaces"]>[number];
 export const tabs: [Tab, string][] = [
   ["setup", "Set up"],
   ["terminal", "Terminal"],
+  ["desktop", "Desktop"],
   ["agent-context", "Instructions"],
   ["network", "Network"],
   ["settings", "Settings"],

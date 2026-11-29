@@ -30,14 +30,47 @@ test("Windows setup applies networking before first sign-in and clears autologon
   assert.doesNotMatch(connect, /\$stage\s*=/i);
   assert.match(
     connect,
-    /\$env:USERDOMAIN, \$env:USERNAME = \[Security\.Principal\.WindowsIdentity\]::GetCurrent\(\)\.Name -split '\\\\', 2\s+& \$t3 up --connect --no-lan --yes \| Out-Null/,
+    /\$env:USERDOMAIN, \$env:USERNAME = \[Security\.Principal\.WindowsIdentity\]::GetCurrent\(\)\.Name -split '\\\\', 2[\s\S]*& \$t3 up --connect --no-lan --yes \| Out-Null/,
   );
+  assert.ok(connect.includes('$task = "t3code-$env:USERDOMAIN-$env:USERNAME"'));
+  assert.ok(connect.includes("Join-Path $env:LOCALAPPDATA 't3code\\t3code-task.xml'"));
+  assert.doesNotMatch(connect, /--lan\b(?!-)|--host|0\.0\.0\.0/);
   assert.ok(
     [...connect].every((c) => c.charCodeAt(0) < 128),
     "connect-t3.ps1 must stay ASCII",
   );
   assert.doesNotMatch(readFileSync("templates/windows-11/tools.json", "utf8"), /'@/);
   assert.doesNotMatch(answer, /AcceptEula|SkipMachineOOBE|SkipUserOOBE|ProductKey/);
+});
+
+test("Windows T3 service keeps running at boot without a desktop sign-in", () => {
+  const connect = readFileSync("templates/windows-11/connect-t3.ps1", "utf8");
+  // T3 keeps owning its task: VegetableOS edits T3's unit file and lets T3 register it.
+  assert.ok(connect.includes("$text = $original.Replace($desktop, $unattended)"));
+  assert.ok(connect.includes("$desktop = '<LogonType>InteractiveToken</LogonType>'"));
+  assert.ok(connect.includes("$unattended = '<LogonType>S4U</LogonType>'"));
+  assert.match(connect, /<BootTrigger>`n\s+<Delay>PT30S<\/Delay>`n\s+<\/BootTrigger>/);
+  assert.ok(connect.includes("$principal.RunLevel -in $null, 'LeastPrivilege'"));
+  assert.ok(connect.includes("[IO.File]::WriteAllText($temporary, $text, [Text.Encoding]::Unicode)"));
+  assert.ok(connect.includes("[IO.File]::Replace($temporary, $unit, [NullString]::Value)"));
+  assert.match(connect, /Restore-ServiceTask \$original/);
+  assert.match(
+    connect,
+    /& \$t3 service restart 2>\$null \| Out-Null\s+if \(\$LASTEXITCODE -ne 0 -or -not \(Get-UnattendedTask\)\)/,
+  );
+  // No second server task, stored password or autologon.
+  assert.doesNotMatch(
+    connect,
+    /Register-ScheduledTask|schtasks(\.exe)? \/Create|-Password|\/RP\b|AutoLogon|DefaultPassword/,
+  );
+  // A healthy repeat sign-in does not restart T3; success needs relay reachability.
+  assert.match(
+    connect,
+    /\$previous = Get-UnattendedTask\s+if \(\$previous -and \(Test-Pinned \$previous\) -and \(Get-Connect\) -eq 'reachable'\) \{\s+\$saved = Get-Content -LiteralPath \$unit -Raw -ErrorAction SilentlyContinue\s+if \(-not \(Test-UnattendedTask \$saved\)\) \{\s+try \{ Write-ServiceTask \$previous \}/,
+  );
+  assert.match(connect, /connect status --json/);
+  assert.match(connect, /\$status\.reachability\.status -eq 'reachable'/);
+  assert.doesNotMatch(connect, /(?:Disable|Unregister)-ScheduledTask/);
 });
 
 test("Windows context sync starts without an interactive terminal window", () => {

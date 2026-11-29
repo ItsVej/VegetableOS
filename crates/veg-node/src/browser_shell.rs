@@ -148,6 +148,14 @@ struct Session {
 pub(crate) fn instance(name: &str, windows: bool) -> Result<(Value, Option<String>), String> {
     crate::workspace::validate_name(name)?;
     crate::panic::allow_operations().map_err(|_| "frozen")?;
+    running_instance(name, windows)
+}
+
+/// The caller must authorize operations and validate the name before checking the VM.
+pub(crate) fn running_instance(
+    name: &str,
+    windows: bool,
+) -> Result<(Value, Option<String>), String> {
     let (vm, address) = if windows {
         let address =
             crate::windows_workspace::reserved_address(name)?.ok_or("no workspace address")?;

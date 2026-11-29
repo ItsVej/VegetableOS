@@ -289,6 +289,7 @@ pub(crate) fn serve() -> Result<(), String> {
     crate::panic::remove_task_templates()?;
     let mut agent = Agent::new();
     std::thread::spawn(crate::browser_shell::serve);
+    std::thread::spawn(crate::browser_desktop::serve);
     std::thread::spawn(|| {
         loop {
             let tasks =

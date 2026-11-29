@@ -189,6 +189,8 @@ virtual devices, not a host desktop. Keep them until Incus VM provisioning has
 its own integration coverage. Upstream's [packaging guidance](https://linuxcontainers.org/incus/docs/main/packaging/)
 requires the agent in the daemon's PATH; its [installation guidance](https://linuxcontainers.org/incus/docs/main/installing/)
 also lists the VM device dependencies.
+The Canopy desktop input helper uses Fedora's `spice-glib` and
+`python3-gobject-base` on the node. It connects to the VM's Unix socket.
 The `pciutils` package is explicit for `lspci` in the operator overview and hardware
 validation; it also brings back its required `pciutils-libs`. The `audit` package
 is explicit too: T11 carried audit libraries and journald's audit

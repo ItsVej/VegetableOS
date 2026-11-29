@@ -1534,7 +1534,9 @@ pub(crate) fn sanitise_t3_tail(bytes: &[u8]) -> String {
             | "Missing git executable"
             | "Missing t3 executable"
             | "Incomplete git installation; remove it and retry"
-            | "Incomplete t3 installation; remove it and retry") => Some(line),
+            | "Incomplete t3 installation; remove it and retry"
+            | "Unexpected T3 service task"
+            | "T3 service could not run without a desktop sign-in") => Some(line),
             "Permission denied" => Some("Permission denied"),
             "Connection refused" => Some("Connection refused"),
             "Incomplete T3 runtime exists; move it aside and retry" => {

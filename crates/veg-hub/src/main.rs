@@ -6,6 +6,7 @@ mod api;
 mod attention;
 mod authz;
 mod bootstrap;
+mod desktop;
 mod fleet_mcp;
 mod instructions;
 mod model_transport;

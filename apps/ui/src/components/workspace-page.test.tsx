@@ -111,13 +111,15 @@ it("opens Set up with the name, status, machine, summary rail and tab links", as
   expect(tabs.map((a) => a.textContent)).toEqual([
     "Set up",
     "Terminal",
+    "Desktop",
     "Instructions",
     "Network",
     "Settings",
   ]);
   expect(tabs[0]).toHaveAttribute("aria-current", "page");
   expect(tabs[1]).toHaveAttribute("href", "/workspaces/node-one/test/terminal");
-  expect(tabs[4]).toHaveAttribute("href", "/workspaces/node-one/test/settings");
+  expect(tabs[2]).toHaveAttribute("href", "/workspaces/node-one/test/desktop");
+  expect(tabs[5]).toHaveAttribute("href", "/workspaces/node-one/test/settings");
   expect(screen.getByRole("button", { name: "Allow T3 Connect" })).toBeVisible();
   expect(screen.getByText("veg workspace ssh-config test --write")).not.toBeVisible();
   fireEvent.click(screen.getByText("Connect over SSH instead"));

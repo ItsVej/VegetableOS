@@ -2,6 +2,7 @@
 mod admission;
 mod approve;
 mod bootstrap;
+mod browser_desktop;
 mod browser_shell;
 mod changes_runtime;
 mod changes_vm;

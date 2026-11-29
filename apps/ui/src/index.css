@@ -4069,6 +4069,28 @@ button[data-slot="button"][data-size="icon-lg"] {
 .terminal-setup ol {
   padding-left: 22px;
 }
+.workspace-display {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #101410;
+  cursor: crosshair;
+}
+
+.workspace-display canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.workspace-display:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
 .guest-terminal-frame {
   padding: 10px 6px 10px 12px;
   border-radius: 10px;
