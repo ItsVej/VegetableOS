@@ -23,6 +23,7 @@ use veg_common::{identity, tls::FleetTls};
 pub struct Inbox {
     pub(crate) relay: crate::aggregate::Relay,
     pub(crate) shells: crate::shell::Shells,
+    pub(crate) desktops: crate::desktop::Desktops,
     pub(crate) adoption: Option<crate::adopt::Shared>,
     pub(crate) monitoring: Option<Arc<std::sync::Mutex<crate::rollup::Store>>>,
     pub(crate) push: Option<Arc<crate::push::Push>>,
@@ -49,6 +50,10 @@ pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>
             .route("/nodes/{id}/telemetry", post(telemetry))
             .route("/nodes/{id}/control", post(control))
             .route("/nodes/{id}/shell", post(shell))
+            .route(
+                "/nodes/{id}/desktop",
+                post(desktop).layer(DefaultBodyLimit::max(veg_common::desktop::MAX_FRAME + 256)),
+            )
             .route("/nodes/{id}/workspace-ssh-key", post(workspace_ssh_key))
             .route(
                 "/nodes/{id}/ledger",
@@ -143,6 +148,17 @@ async fn shell(
         .node(&id, report)
         .map(axum::Json)
 }
+async fn desktop(
+    State(c): State<Connection>,
+    Path(id): Path<String>,
+    axum::Json(report): axum::Json<veg_common::desktop::Report>,
+) -> Result<axum::Json<serde_json::Value>, StatusCode> {
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(axum::Json(c.inbox.lock().await.desktops.node(&id, report)))
+}
+
 async fn control(
     State(c): State<Connection>,
     Path(id): Path<String>,
@@ -622,6 +638,28 @@ mod tests {
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
         }
     }
+    #[tokio::test]
+    async fn desktop_frames_require_the_matching_node_and_allow_a_display_payload() {
+        for (principal, expected) in [
+            (Principal::Node("a".into()), StatusCode::OK),
+            (Principal::Node("b".into()), StatusCode::FORBIDDEN),
+            (Principal::Owner, StatusCode::FORBIDDEN),
+        ] {
+            let inbox = Arc::default();
+            let body = serde_json::json!({"frame": "A".repeat(32 * 1024)}).to_string();
+            let reply = router(Listener::Node, principal, inbox)
+                .oneshot(
+                    Request::post("/nodes/a/desktop")
+                        .header("content-type", "application/json")
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(reply.status(), expected);
+        }
+    }
+
     #[tokio::test]
     async fn actual_routers_enforce_plane_and_node_binding() {
         for listener in [Listener::Node, Listener::Owner] {

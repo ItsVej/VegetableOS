@@ -201,6 +201,40 @@ fn extend_paths(spec: &mut Value) {
         ["properties"]["routing"] = json!({"$ref":"#/components/schemas/AccountRouting"});
     spec["paths"]["/owner/models/routing"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/AccountRouting"}}}});
     shell_path(spec);
+    desktop_path(spec);
+}
+fn desktop_path(spec: &mut Value) {
+    let desktop = &mut spec["paths"]["/owner/nodes/{node}/workspaces/{name}/desktop"]["post"];
+    desktop["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{
+        "type":"object","additionalProperties":false,"required":["action","windows"],"properties":{
+            "action":{"enum":["open","poll","close"]},
+            "windows":{"type":"boolean"},
+            "session":{"type":"string","pattern":"^[a-f0-9]{48}$"},
+            "input":{"type":"array","maxItems":32,"items":{"oneOf":[
+                {"type":"object","additionalProperties":false,"required":["keys"],"properties":{
+                    "keys":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"integer","minimum":1,"maximum":383}}
+                }},
+                {"type":"object","additionalProperties":false,"required":["x","y","button"],"properties":{
+                    "x":{"type":"integer","minimum":0,"maximum":4095},
+                    "y":{"type":"integer","minimum":0,"maximum":4095},
+                    "button":{"type":"integer","minimum":1,"maximum":5}
+                }}
+            ]}}
+        }
+    }}}});
+    desktop["responses"]["200"]["content"]["application/json"]["schema"] = json!({
+        "type":"object","required":["state"],"properties":{
+            "state":{"enum":["waiting","open","closed"]},
+            "session":{"type":"string"},
+            "frame":{"type":["string","null"],"description":"Base64 PNG of the guest display"},
+            "reason":{"enum":["frozen","stopped","busy","unavailable",null]}
+        }
+    });
+    if let Some(parameters) = desktop["parameters"].as_array_mut() {
+        parameters.push(json!({
+            "name":"x-vegetableos-desktop","in":"header","required":true,"schema":{"const":"1"}
+        }));
+    }
 }
 fn shell_path(spec: &mut Value) {
     let shell = &mut spec["paths"]["/owner/nodes/{node}/workspaces/{name}/shell"]["post"];

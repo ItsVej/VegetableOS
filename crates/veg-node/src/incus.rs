@@ -11,6 +11,33 @@ thread_local! { pub(crate) static TEST_API: std::cell::RefCell<Option<TestApi>> 
 
 const SOCKET: &str = "/run/incus/unix.socket";
 
+pub(crate) fn console_image(instance: &str) -> Result<Vec<u8>, String> {
+    let result = Command::new("/usr/bin/curl")
+        .args([
+            "-q",
+            "--fail",
+            "--silent",
+            "--noproxy",
+            "*",
+            "--proto",
+            "=http",
+            "--max-time",
+            "3",
+            "--max-filesize",
+        ])
+        .arg(veg_common::desktop::MAX_PNG.to_string())
+        .args(["--unix-socket", SOCKET])
+        .arg(format!(
+            "http://localhost/1.0/instances/{instance}/console?project=default&type=vga"
+        ))
+        .output()
+        .map_err(|_| "display unavailable")?;
+    if !result.status.success() || !veg_common::desktop::valid_png(&result.stdout) {
+        return Err("display unavailable".into());
+    }
+    Ok(result.stdout)
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Server {
     pub config: BTreeMap<String, serde_json::Value>,
