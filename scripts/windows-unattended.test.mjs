@@ -210,7 +210,7 @@ test("Windows vendor provisioning retries a broken Muse shim and publishes Grok 
   const installer = readFileSync("templates/windows-11/install-tools.ps1", "utf8");
   assert.match(
     installer,
-    /function Test-VendorTool[\s\S]*& \$Executable --version[\s\S]*\$LASTEXITCODE -eq 0/,
+    /function Test-VendorTool[\s\S]*& \$Executable --version[\s\S]*\$global:LASTEXITCODE -eq 0/,
   );
   assert.match(installer, /if \(\$existing -and \(Test-VendorTool \$tool \$existing\.Source\)\)/);
   assert.match(installer, /if \(-not \(Test-VendorTool \$tool \$executable\)\)/);

@@ -119,9 +119,9 @@ function Test-VendorTool($tool, [string]$Executable) {
 
     # Muse writes its shim before the launcher finishes installing the binary.
     $ErrorActionPreference = 'Continue'
-    $LASTEXITCODE = -1
+    $global:LASTEXITCODE = -1
     & $Executable --version 2>$null | Out-Null
-    $LASTEXITCODE -eq 0
+    $global:LASTEXITCODE -eq 0
 }
 
 function Install-VendorTool($tool) {
