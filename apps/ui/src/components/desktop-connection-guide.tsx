@@ -284,7 +284,7 @@ export function WindowsConnectionGuide({ node, workspaceName }: { node: string; 
           </span>
           <OpenT3Environment>
             {" "}
-            T3 runs while Windows is signed in as <code>veg</code>. After a reboot, sign in to Windows again.
+            Canopy sets up T3 to start when Windows boots, even while the desktop is signed out.
           </OpenT3Environment>
         </li>
       </ol>

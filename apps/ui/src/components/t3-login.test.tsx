@@ -157,7 +157,8 @@ it("points Windows failures at Windows sign-in and SSH setup, not the Ubuntu SSH
     "Windows is still setting up SSH",
   );
   const up = explainT3Failure("failed", "T3 up exited with code 1", true);
-  expect(up.body).toMatch(/sign in as veg/);
+  expect(up.body).toMatch(/nobody signed in to Windows/);
+  expect(up.body).toMatch(/If it keeps failing, .*sign in as veg/);
   for (const reason of ["T3 login exited with code 1", "something new"]) {
     const windows = explainT3Failure("failed", reason, true).body;
     expect(windows).toMatch(/Windows desktop/);

@@ -121,9 +121,26 @@ reads the image from the selected node's local store.
    Git and T3 Code from pinned upstream releases in the `veg` profile over the
    workspace's SSH connection, shows the T3 sign-in link and code, and starts
    T3's service. Keep internet access on in Canopy. Open the workspace from the
-   T3 app using the same account. T3's service runs in the signed-in Windows
-   session; locked sessions keep it running. After a reboot, sign in to Windows
-   again. Canopy's hub-backed model accounts are available in Ubuntu workspaces.
+   T3 app using the same account. Canopy's hub-backed model accounts are
+   available in Ubuntu workspaces.
+
+   T3's service keeps running when nobody is signed in to Windows, including
+   after a restart. `t3 up` registers T3's own scheduled task,
+   `t3code-<computer>-veg`, for a signed-in desktop. Canopy changes that task's
+   unit file, `%LOCALAPPDATA%\t3code\t3code-task.xml`, to an S4U logon with a
+   boot trigger, then runs `t3 service restart` so T3 registers and starts it.
+   S4U runs as `veg` with T3's least-privilege token. Windows stores no
+   password for it and the task gets no network share credentials. T3 still
+   binds only to loopback and is reached through T3 Connect. The task starts
+   30 seconds after boot and T3 starts it again each minute if it stops. Canopy
+   finishes only when `t3 connect status` reports the relay can reach T3.
+
+   T3's launcher keeps this logon when an in-app update changes the runtime
+   version. Running `t3 up`, `t3 update` or `t3 service install` yourself
+   restores T3's desktop-session task; choose **Sign in to T3 Connect** again to
+   change it back. A repeat sign-in that finds the service healthy leaves it
+   running. If Windows refuses the S4U task, Canopy restores the previous task
+   definition and reports that setup failed.
 
 Canopy generates a separate password for each workspace on its node.
 Windows signals its first sign-in over the private VM console. The node then

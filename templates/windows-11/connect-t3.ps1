@@ -62,9 +62,95 @@ $ErrorActionPreference = 'Continue'
 if ($Stage -eq 'login') {
     # Relay each line at once: Canopy shows the device link while T3 waits for approval.
     & $t3 connect login --headless | ForEach-Object { [Console]::Out.WriteLine($_); [Console]::Out.Flush() }
-} else {
-    # OpenSSH can set USERDOMAIN to WORKGROUP, which Task Scheduler cannot resolve.
-    $env:USERDOMAIN, $env:USERNAME = [Security.Principal.WindowsIdentity]::GetCurrent().Name -split '\\', 2
-    & $t3 up --connect --no-lan --yes | Out-Null
+    exit $LASTEXITCODE
 }
-exit $LASTEXITCODE
+
+# OpenSSH can set USERDOMAIN to WORKGROUP, which Task Scheduler cannot resolve.
+$env:USERDOMAIN, $env:USERNAME = [Security.Principal.WindowsIdentity]::GetCurrent().Name -split '\\', 2
+# T3 renders its service task for a signed-in desktop. Its launcher repoints and
+# re-registers this unit file on updates, so the S4U logon and boot trigger set
+# here persist. S4U keeps T3's least-privilege token and stores no password.
+$task = "t3code-$env:USERDOMAIN-$env:USERNAME"
+$unit = Join-Path $env:LOCALAPPDATA 't3code\t3code-task.xml'
+$desktop = '<LogonType>InteractiveToken</LogonType>'
+$unattended = '<LogonType>S4U</LogonType>'
+
+function Write-ServiceTask([string]$text) {
+    # Keep a complete UTF-16LE unit file if setup stops during the write.
+    $temporary = "$unit.$([guid]::NewGuid()).tmp"
+    try {
+        [IO.File]::WriteAllText($temporary, $text, [Text.Encoding]::Unicode)
+        [IO.File]::Replace($temporary, $unit, [NullString]::Value)
+    } finally {
+        Remove-Item -LiteralPath $temporary -ErrorAction SilentlyContinue
+    }
+}
+
+function Test-Unattended {
+    $xml = (& schtasks.exe /Query /TN $task /XML 2>$null) -join "`n"
+    $LASTEXITCODE -eq 0 -and $xml.Contains($unattended) -and $xml.Contains('<BootTrigger') -and
+        -not [regex]::Match($xml, '(?s)<Settings>.*?</Settings>').Value.Contains('<Enabled>false</Enabled>')
+}
+
+# A newer T3 runtime from an in-app update counts; an older one waits for t3 up.
+function Test-Pinned {
+    try {
+        $running = [regex]::Match([IO.File]::ReadAllText($unit), '\\runtime\\versions\\(\d+\.\d+\.\d+)\\t3\.exe').Groups[1].Value
+        [version]$running -ge [version]$pin.version
+    } catch { $false }
+}
+
+# T3 checks reachability through its relay account; nothing listens beyond loopback.
+function Get-Connect {
+    $out = (& $t3 connect status --json 2>$null) -join "`n"
+    try { $status = $out.Substring($out.IndexOf('{')) | ConvertFrom-Json } catch { return 'waiting' }
+    if ($status.reachability.status -eq 'reachable') { 'reachable' }
+    elseif ($status.desired -and $status.linkMode -eq 'managed') { 'waiting' }
+    else { 'off' }
+}
+
+# A repeat sign-in leaves a working service and its agent turns running.
+if ((Test-Unattended) -and (Test-Pinned) -and (Get-Connect) -eq 'reachable') { exit 0 }
+
+# T3 cannot start its desktop-session task while Windows is signed out, so this
+# can fail after it has provisioned T3 Connect. The steps below start it instead.
+& $t3 up --connect --no-lan --yes | Out-Null
+$up = $LASTEXITCODE
+$failed = if ($up) { $up } else { 1 }
+if (-not (Test-Path -LiteralPath $unit -PathType Leaf)) { exit $failed }
+# A relay failure leaves T3 Connect off; restarting the service cannot help.
+if ($up -and (Get-Connect) -eq 'off') { exit $up }
+
+try {
+    $original = [IO.File]::ReadAllText($unit)
+    $text = $original.Replace($desktop, $unattended)
+    if (-not $text.Contains('<BootTrigger')) {
+        $text = $text.Replace('  </Triggers>', "    <BootTrigger>`n      <Delay>PT30S</Delay>`n    </BootTrigger>`n  </Triggers>")
+    }
+    if (-not ($text.Contains($unattended) -and $text.Contains('<BootTrigger') -and $text.Contains('<RunLevel>LeastPrivilege</RunLevel>'))) {
+        throw 'unexpected task'
+    }
+    if ($text -ne $original) { Write-ServiceTask $text }
+} catch {
+    [Console]::Error.WriteLine('Unexpected T3 service task')
+    exit 1
+}
+
+# T3's own restart stops its launcher, registers the unit file and runs the task.
+& $t3 service restart 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0 -or -not (Test-Unattended)) {
+    Write-ServiceTask $original
+    & $t3 service restart 2>$null | Out-Null
+    [Console]::Error.WriteLine('T3 service could not run without a desktop sign-in')
+    exit 1
+}
+
+# The task also starts again each minute, so a slow first start still connects.
+$deadline = (Get-Date).AddMinutes(3)
+do {
+    $connect = Get-Connect
+    if ($connect -eq 'reachable') { exit 0 }
+    if ($connect -eq 'off') { break }
+    Start-Sleep -Seconds 5
+} while ((Get-Date) -lt $deadline)
+exit $failed

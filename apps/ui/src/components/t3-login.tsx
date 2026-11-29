@@ -21,7 +21,7 @@ export function explainT3Failure(state: string, reason?: string | null, windows 
   if (windows && r.startsWith("T3 up exited"))
     return {
       title: "Signed in, but T3 Connect didn’t start",
-      body: "T3 runs in the signed-in Windows session. Open the Windows desktop below, sign in as veg, then try again.",
+      body: "T3 runs in the background as veg, even after a restart with nobody signed in to Windows. Try again. If it keeps failing, open the Windows desktop below and sign in as veg; T3 then runs while that session stays signed in.",
     };
   if (r.includes("T3 Connect machines"))
     return {
