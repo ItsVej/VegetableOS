@@ -233,6 +233,10 @@ test("Windows toolkit checks the application selected when multiple PATH entries
 test("Windows toolkit passes version flags as whole PowerShell arguments", () => {
   const checker = readFileSync("templates/windows-11/check-tools.ps1", "utf8");
   assert.match(checker, /\$arguments = @\(if \(\$tool\.versionArgs\).*'--version' \}\)/);
+  assert.match(
+    checker,
+    /function Assert-ToolStarts[\s\S]*\$ErrorActionPreference = 'Continue'[\s\S]*& \$Executable @Arguments[\s\S]*\$global:LASTEXITCODE -ne 0/,
+  );
 });
 
 test("Windows T3 gets the toolkit directories before the service starts", () => {
