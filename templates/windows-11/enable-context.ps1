@@ -14,7 +14,6 @@ $logon = New-ScheduledTaskTrigger -AtLogOn -User $user
 $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName 'VegetableOS workspace context' -Principal $principal -Action $action -Trigger $logon, $repeat -Force | Out-Null
-& $script
 
 # Downloads and vendor installers have their own task so instructions can sync while they run.
 $toolkit = Join-Path $root 'sync-toolkit.ps1'
@@ -23,3 +22,4 @@ $action = New-ScheduledTaskAction -Execute $consoleHost -Argument $arguments
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName 'VegetableOS workspace toolkit' -Principal $principal -Action $action -Trigger $logon, $repeat -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName 'VegetableOS workspace toolkit' -ErrorAction SilentlyContinue
+& $script

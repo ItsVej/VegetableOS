@@ -3,6 +3,7 @@ param([string]$AssetsDirectory, [switch]$CurrentUser, [switch]$T3Only)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 . (Join-Path $PSScriptRoot 'tool-path.ps1')
 $tools = Get-Content (Join-Path $PSScriptRoot 'tools.json') -Raw | ConvertFrom-Json
 if ($T3Only) { $tools = $tools | Where-Object { $_.name -in 'git', 't3' } }
@@ -112,16 +113,28 @@ function Install-DockerPlugin($tool, [string]$source) {
     [IO.File]::WriteAllText($record, $tool.sha256)
 }
 
+function Test-VendorTool($tool, [string]$Executable) {
+    if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) { return $false }
+    if ($tool.name -ne 'muse') { return $true }
+
+    # Muse writes its shim before the launcher finishes installing the binary.
+    $ErrorActionPreference = 'Continue'
+    $LASTEXITCODE = -1
+    & $Executable --version 2>$null | Out-Null
+    $LASTEXITCODE -eq 0
+}
+
 function Install-VendorTool($tool) {
     $executable = [Environment]::ExpandEnvironmentVariables($tool.command)
+    $override = $null
     if ($tool.directoryOverride) {
         $override = [Environment]::GetEnvironmentVariable($tool.directoryOverride)
         if ($override) { $executable = Join-Path $override (Split-Path $executable -Leaf) }
     }
     $existing = Get-Command (Split-Path $executable -Leaf) -CommandType Application -ErrorAction SilentlyContinue
-    if ($existing) { return (Split-Path $existing.Source) }
+    if ($existing -and (Test-VendorTool $tool $existing.Source)) { return (Split-Path $existing.Source) }
     $directory = Split-Path $executable
-    if (Test-Path -LiteralPath $executable -PathType Leaf) { return $directory }
+    if (Test-VendorTool $tool $executable) { return $directory }
 
     $script = Join-Path $root "$($tool.name)-$([guid]::NewGuid()).ps1"
     $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -130,10 +143,14 @@ function Install-VendorTool($tool) {
         # The vendor owns installation and updates inside this workspace account.
         $env:MUSE_NO_MODIFY_PATH = '1'
         Invoke-WebRequest -UseBasicParsing -Uri $tool.installer -OutFile $script -TimeoutSec 90
-        & $powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script | Out-Host
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $executable -PathType Leaf)) {
-            throw "Vendor installer did not publish $($tool.name)"
+        if ($tool.name -eq 'grok') {
+            # Grok leaves User PATH alone when its install directory is already present.
+            if ($override) { $directory = $override }
+            Set-ToolkitPath $root $scope @($directory) @()
         }
+        & $powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Vendor installer failed for $($tool.name)" }
+        if (-not (Test-VendorTool $tool $executable)) { throw "Vendor installer did not publish $($tool.name)" }
     } finally {
         $env:MUSE_NO_MODIFY_PATH = $previous
         Remove-Item -LiteralPath $script -ErrorAction SilentlyContinue

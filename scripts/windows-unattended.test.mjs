@@ -78,6 +78,7 @@ test("Windows context sync starts without an interactive terminal window", () =>
   assert.match(enable, /conhost\.exe/);
   assert.match(enable, /--headless.*-NonInteractive/);
   assert.match(enable, /New-ScheduledTaskAction -Execute \$consoleHost/);
+  assert.match(enable, /Register-ScheduledTask -TaskName 'VegetableOS workspace toolkit'[\s\S]*\n& \$script/);
 });
 
 test("Windows browser shell key stays restricted to veg and keeps owner SSH unchanged", () => {
@@ -203,4 +204,18 @@ test("Windows provisioning installs the native development toolkit and mise", ()
   const sync = readFileSync("templates/windows-11/sync-toolkit.ps1", "utf8");
   assert.match(sync, /& \(Join-Path \$drive 'install-tools.ps1'\) -CurrentUser/);
   assert.match(readFileSync("image/checks/boot.sh", "utf8"), /mise --version/);
+});
+
+test("Windows vendor provisioning retries a broken Muse shim and publishes Grok PATH first", () => {
+  const installer = readFileSync("templates/windows-11/install-tools.ps1", "utf8");
+  assert.match(
+    installer,
+    /function Test-VendorTool[\s\S]*& \$Executable --version[\s\S]*\$LASTEXITCODE -eq 0/,
+  );
+  assert.match(installer, /if \(\$existing -and \(Test-VendorTool \$tool \$existing\.Source\)\)/);
+  assert.match(installer, /if \(-not \(Test-VendorTool \$tool \$executable\)\)/);
+  assert.match(
+    installer,
+    /\$tool\.name -eq 'grok'[\s\S]*Set-ToolkitPath \$root \$scope @\(\$directory\) @\(\)[\s\S]*& \$powershell/,
+  );
 });
