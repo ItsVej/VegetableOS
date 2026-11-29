@@ -19,6 +19,8 @@ const CHECK_SSH: &str = include_str!("../../../templates/windows-11/check-access
 const SSH_ACL: &str = include_str!("../../../templates/windows-11/ssh-directory.ps1");
 const INSTALL_TOOLS: &str = include_str!("../../../templates/windows-11/install-tools.ps1");
 const CHECK_TOOLS: &str = include_str!("../../../templates/windows-11/check-tools.ps1");
+const SYNC_TOOLKIT: &str = include_str!("../../../templates/windows-11/sync-toolkit.ps1");
+const TOOL_PATH: &str = include_str!("../../../templates/windows-11/tool-path.ps1");
 const TOOLS: &str = include_str!("../../../templates/windows-11/tools.json");
 /// Root-only directory documented for per-workspace Windows credentials.
 const CREDENTIALS: &str = "/var/lib/vegetableos/windows-credentials";
@@ -71,7 +73,7 @@ fn checked_volume(instance: &Value, path: &str, name: &str) -> Result<Option<Val
 
 fn revision(payload: &str, ssh: &str, owner_keys: &str, browser_key: &str) -> String {
     veg_common::identity::digest_hex(
-        format!("{payload}\n{INSTALL}\n{ENABLE}\n{SYNC}\n{SSH}\n{CONFIGURE_SSH}\n{CHECK_SSH}\n{SSH_ACL}\n{INSTALL_TOOLS}\n{CHECK_TOOLS}\n{TOOLS}\n{ssh}\n{owner_keys}\n{browser_key}").as_bytes(),
+        format!("{payload}\n{INSTALL}\n{ENABLE}\n{SYNC}\n{SSH}\n{CONFIGURE_SSH}\n{CHECK_SSH}\n{SSH_ACL}\n{INSTALL_TOOLS}\n{CHECK_TOOLS}\n{SYNC_TOOLKIT}\n{TOOL_PATH}\n{TOOLS}\n{ssh}\n{owner_keys}\n{browser_key}").as_bytes(),
     )
 }
 
@@ -165,6 +167,8 @@ fn build_context_disc(
         ("ssh-directory.ps1", SSH_ACL),
         ("install-tools.ps1", INSTALL_TOOLS),
         ("check-tools.ps1", CHECK_TOOLS),
+        ("sync-toolkit.ps1", SYNC_TOOLKIT),
+        ("tool-path.ps1", TOOL_PATH),
         ("tools.json", TOOLS),
         ("ssh.json", ssh),
         ("owner-keys.txt", owner_keys),

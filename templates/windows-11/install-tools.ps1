@@ -3,6 +3,7 @@ param([string]$AssetsDirectory, [switch]$CurrentUser, [switch]$T3Only)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+. (Join-Path $PSScriptRoot 'tool-path.ps1')
 $tools = Get-Content (Join-Path $PSScriptRoot 'tools.json') -Raw | ConvertFrom-Json
 if ($T3Only) { $tools = $tools | Where-Object { $_.name -in 'git', 't3' } }
 if ($CurrentUser) {
@@ -22,11 +23,13 @@ function Install-Tool($tool) {
     $destination = Join-Path $root "$($tool.name)-$($tool.version)"
     $executable = Join-Path (Split-Path (Join-Path $destination $tool.entry)) "$($tool.name).exe"
     if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
-        if (Test-Path -LiteralPath $destination) { throw "Incomplete installation at $destination" }
+        if ((Test-Path -LiteralPath $destination) -and -not (Test-Path -LiteralPath $executable -PathType Leaf)) {
+            throw "Incomplete installation at $destination"
+        }
         $stage = Join-Path $root ([guid]::NewGuid().ToString())
         New-Item -ItemType Directory -Path $stage | Out-Null
         try {
-            $asset = [IO.Path]::GetFileName(([uri]$tool.url).AbsolutePath)
+            $asset = [uri]::UnescapeDataString([IO.Path]::GetFileName(([uri]$tool.url).AbsolutePath))
             $download = Join-Path $stage $asset
             if ($AssetsDirectory) {
                 Copy-Item -LiteralPath (Join-Path $AssetsDirectory $asset) -Destination $download
@@ -64,12 +67,78 @@ function Install-Tool($tool) {
                     if (Test-Path -LiteralPath $wrapper -PathType Leaf) { Remove-Item -LiteralPath $wrapper }
                 }
             }
-            Move-Item -LiteralPath $payload -Destination $destination
+            Publish-ToolkitDirectory $payload $destination $executable
         } finally {
             Remove-Item -LiteralPath $stage -Recurse -Force
         }
     }
-    Split-Path $executable
+    $executable
+}
+
+function Publish-Executable([string]$Source, [string]$Destination) {
+    $changed = -not (Test-Path -LiteralPath $Destination) -or
+        (Get-FileHash -LiteralPath $Source).Hash -ne (Get-FileHash -LiteralPath $Destination).Hash
+    if (-not $changed) { return }
+    New-Item -ItemType Directory -Path (Split-Path $Destination) -Force | Out-Null
+    $temporary = "$Destination.$([guid]::NewGuid()).tmp"
+    try {
+        [IO.File]::Copy($Source, $temporary)
+        if ([IO.File]::Exists($Destination)) {
+            [IO.File]::Replace($temporary, $Destination, [NullString]::Value)
+        } else {
+            [IO.File]::Move($temporary, $Destination)
+        }
+    } finally {
+        Remove-Item -LiteralPath $temporary -ErrorAction SilentlyContinue
+    }
+}
+
+function Install-DockerPlugin($tool, [string]$source) {
+    $config = if (-not $CurrentUser) { Join-Path $env:ProgramFiles 'Docker' }
+        elseif ($env:DOCKER_CONFIG) { $env:DOCKER_CONFIG }
+        else { Join-Path $env:USERPROFILE '.docker' }
+    $plugins = Join-Path $config 'cli-plugins'
+    $target = Join-Path $plugins "$($tool.name).exe"
+    $record = Join-Path $root "$($tool.name).sha256"
+    if (Test-Path -LiteralPath $target) {
+        $current = (Get-FileHash -LiteralPath $target).Hash
+        if ($current -ine $tool.sha256 -and (-not (Test-Path -LiteralPath $record) -or
+            $current -ine (Get-Content -LiteralPath $record -Raw))) {
+            Write-Warning "Keeping the existing Docker plugin at $target"
+            return
+        }
+    }
+    Publish-Executable $source $target
+    [IO.File]::WriteAllText($record, $tool.sha256)
+}
+
+function Install-VendorTool($tool) {
+    $executable = [Environment]::ExpandEnvironmentVariables($tool.command)
+    if ($tool.directoryOverride) {
+        $override = [Environment]::GetEnvironmentVariable($tool.directoryOverride)
+        if ($override) { $executable = Join-Path $override (Split-Path $executable -Leaf) }
+    }
+    $existing = Get-Command (Split-Path $executable -Leaf) -CommandType Application -ErrorAction SilentlyContinue
+    if ($existing) { return (Split-Path $existing.Source) }
+    $directory = Split-Path $executable
+    if (Test-Path -LiteralPath $executable -PathType Leaf) { return $directory }
+
+    $script = Join-Path $root "$($tool.name)-$([guid]::NewGuid()).ps1"
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $previous = $env:MUSE_NO_MODIFY_PATH
+    try {
+        # The vendor owns installation and updates inside this workspace account.
+        $env:MUSE_NO_MODIFY_PATH = '1'
+        Invoke-WebRequest -UseBasicParsing -Uri $tool.installer -OutFile $script -TimeoutSec 90
+        & $powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script | Out-Host
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $executable -PathType Leaf)) {
+            throw "Vendor installer did not publish $($tool.name)"
+        }
+    } finally {
+        $env:MUSE_NO_MODIFY_PATH = $previous
+        Remove-Item -LiteralPath $script -ErrorAction SilentlyContinue
+    }
+    $directory
 }
 
 function Install-RustToolchain($tool, [string]$directory) {
@@ -105,10 +174,18 @@ function Install-RustToolchain($tool, [string]$directory) {
 $lock = [IO.File]::Open((Join-Path $root 'install.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
 try {
     $failed = @()
-    $paths = @(foreach ($tool in $tools) {
+    $installed = @()
+    $paths = @(foreach ($tool in $tools | Where-Object { -not $_.installer }) {
         try {
-            $directory = Install-Tool $tool
+            $exe = Install-Tool $tool
+            if ($tool.dockerPlugin) { Install-DockerPlugin $tool $exe }
+            $directory = Split-Path $exe
+            if ($tool.standalone) {
+                $directory = Join-Path $root 'bin'
+                Publish-Executable $exe (Join-Path $directory "$($tool.name).exe")
+            }
             $directory
+            $installed += $tool.name
             if ($tool.toolchain -and $CurrentUser -and -not $AssetsDirectory) {
                 Install-RustToolchain $tool $directory
             }
@@ -117,12 +194,16 @@ try {
             Write-Warning "$($tool.name): $($_.Exception.Message)"
         }
     })
-    $previousPath = [Environment]::GetEnvironmentVariable('Path', $scope)
-    $updatedPath = ($paths + @($previousPath -split ';' | Where-Object { $_ -and $_ -notin $paths })) -join ';'
-    if ($updatedPath -ne $previousPath) {
-        [Environment]::SetEnvironmentVariable('Path', $updatedPath, $scope)
+    Set-ToolkitPath $root $scope $paths $installed
+    if ($CurrentUser -and -not $AssetsDirectory) {
+        $vendorPaths = @(foreach ($tool in $tools | Where-Object { $_.installer }) {
+            try { Install-VendorTool $tool } catch {
+                $failed += $tool.name
+                Write-Warning "$($tool.name): $($_.Exception.Message)"
+            }
+        })
+        Set-ToolkitPath $root $scope ($paths + $vendorPaths) $installed
     }
-    $env:Path = ($paths + @($env:Path -split ';' | Where-Object { $_ -and $_ -notin $paths })) -join ';'
     if ($failed.Count) { throw "Could not install Windows tools: $($failed -join ', ')" }
 } finally {
     $lock.Dispose()

@@ -248,8 +248,8 @@ If the default execution policy blocks the reviewed local scripts, start a one-t
 
 ## Install tools
 
-New Windows workspaces install the pinned native toolkit for `veg` through the
-workspace context task after first sign-in. The task retries missing releases
+New Windows workspaces install the pinned native toolkit for `veg` through a
+separate scheduled task after first sign-in. The task retries missing releases
 and picks up new pins from the read-only VEGINSTR drive. Open a new shell after
 installing tools so it loads the updated user PATH.
 
@@ -257,20 +257,25 @@ For existing workspaces, run `enable-context.ps1` from VEGINSTR once to update
 the scheduled task. Run `install-tools.ps1 -CurrentUser` from the same drive
 for a foreground install. The manifest lists the coding agents, Git and GitHub
 CLI, search and shell utilities, mise, language runtimes, and infrastructure
-clients. Each archive or executable is downloaded in the guest and checked
-against its pinned SHA-256. [Windows toolkit manifest](tools.json)
+clients. Each pinned archive or executable is downloaded in the guest and
+checked against its SHA-256. Claude Code, Grok, Antigravity, and Muse use their
+native Windows installers and keep their vendor update mechanisms. These
+installers run only when the command is missing. [Windows toolkit manifest](tools.json)
 
 The per-user online installation also uses rustup to install Rust, Cargo,
 Clippy, rustfmt, and rust-analyzer. Linking MSVC binaries requires the Microsoft
-C++ Build Tools. Docker includes native clients for an owner-configured engine.
+C++ Build Tools. Docker includes native clients for an owner-configured engine
+and registers the Buildx and Compose plugins in Docker's plugin directory.
 The Linux container engine, Linux system utilities, and Ubuntu template-specific
 services remain available in Ubuntu workspaces. Provider authentication is
 configured per workspace.
 
-Run `check-tools.ps1` as the workspace user. An administrator can install
-portable tools in Program Files by omitting `-CurrentUser`. For offline use,
-provide the pinned files with `-AssetsDirectory`. Run `check-tools.ps1
--PortableOnly` for the Program Files or offline install.
+Run `check-tools.ps1` as the workspace user to see which executables a fresh
+shell selects. If the previous Program Files install shadows the user toolkit,
+run `install-tools.ps1` from elevated PowerShell to update that copy, or remove
+the old VegetableOS entries from the system PATH. For offline use, provide the
+pinned files with `-AssetsDirectory` and their original filenames. Run
+`check-tools.ps1 -PortableOnly` for the Program Files or offline install.
 
 ## Configure access on a manually networked VM
 

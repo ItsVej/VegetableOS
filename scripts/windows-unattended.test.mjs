@@ -194,7 +194,13 @@ test("Windows provisioning installs the native development toolkit and mise", ()
   for (const file of ["install-tools.ps1", "tools.json", "check-tools.ps1"]) {
     assert.ok(context.includes(`include_str!("../../../templates/windows-11/${file}")`), file);
   }
-  const sync = readFileSync("templates/windows-11/sync-context.ps1", "utf8");
+  for (const name of ["claude", "grok", "agy", "muse"]) {
+    assert.match(tools.find((tool) => tool.name === name)?.installer ?? "", /^https:\/\//, name);
+  }
+  for (const name of ["docker-buildx", "docker-compose"]) {
+    assert.equal(tools.find((tool) => tool.name === name)?.dockerPlugin, true, name);
+  }
+  const sync = readFileSync("templates/windows-11/sync-toolkit.ps1", "utf8");
   assert.match(sync, /& \(Join-Path \$drive 'install-tools.ps1'\) -CurrentUser/);
   assert.match(readFileSync("image/checks/boot.sh", "utf8"), /mise --version/);
 });
