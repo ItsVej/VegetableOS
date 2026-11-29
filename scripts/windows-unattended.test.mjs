@@ -220,3 +220,12 @@ test("Windows vendor provisioning retries a broken Muse shim and publishes Grok 
   );
   assert.match(installer, /\$tool\.name -eq 'agy'.*'--skip-path'.*\n.*-File \$script @vendorArguments/);
 });
+
+test("Windows toolkit checks the application selected when multiple PATH entries match", () => {
+  for (const script of ["check-tools.ps1", "install-tools.ps1"]) {
+    const source = readFileSync(`templates/windows-11/${script}`, "utf8");
+    for (const lookup of source.matchAll(/Get-Command[^\n]*-CommandType Application[^\n]*/g)) {
+      assert.match(lookup[0], /-TotalCount 1/);
+    }
+  }
+});

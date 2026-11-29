@@ -8,7 +8,7 @@ try {
     foreach ($tool in $tools) {
         if ($tool.installer -and $PortableOnly) { continue }
         $command = if ($tool.installer) { Split-Path $tool.command -Leaf } else { "$($tool.name).exe" }
-        $exe = Get-Command $command -CommandType Application
+        $exe = Get-Command $command -CommandType Application -TotalCount 1
         Write-Output "$($tool.name) resolves to $($exe.Source)"
         foreach ($root in $roots) {
             if ($tool.installer -or -not $exe.Source.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) { continue }
@@ -29,16 +29,16 @@ try {
         }
     }
     foreach ($plugin in 'buildx', 'compose') {
-        & (Get-Command docker.exe -CommandType Application).Source $plugin version
+        & (Get-Command docker.exe -CommandType Application -TotalCount 1).Source $plugin version
         if ($LASTEXITCODE -ne 0) { throw "Docker could not load its $plugin plugin" }
     }
     foreach ($command in 'npm.cmd', 'uvx.exe') {
-        & (Get-Command $command -CommandType Application).Source --version
+        & (Get-Command $command -CommandType Application -TotalCount 1).Source --version
         if ($LASTEXITCODE -ne 0) { throw "$command did not start" }
     }
     if (-not $PortableOnly) {
         $rust = $tools | Where-Object name -eq 'rustup-init'
-        $rustup = (Get-Command rustup.exe -CommandType Application).Source
+        $rustup = (Get-Command rustup.exe -CommandType Application -TotalCount 1).Source
         foreach ($command in 'rustc', 'cargo', 'cargo-clippy', 'rustfmt', 'rust-analyzer') {
             & $rustup run "$($rust.toolchain)-x86_64-pc-windows-msvc" $command --version
             if ($LASTEXITCODE -ne 0) { throw "$command did not start" }

@@ -131,7 +131,7 @@ function Install-VendorTool($tool) {
         $override = [Environment]::GetEnvironmentVariable($tool.directoryOverride)
         if ($override) { $executable = Join-Path $override (Split-Path $executable -Leaf) }
     }
-    $existing = Get-Command (Split-Path $executable -Leaf) -CommandType Application -ErrorAction SilentlyContinue
+    $existing = Get-Command (Split-Path $executable -Leaf) -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
     if ($existing -and (Test-VendorTool $tool $existing.Source)) { return (Split-Path $existing.Source) }
     $directory = Split-Path $executable
     if (Test-VendorTool $tool $executable) { return $directory }
