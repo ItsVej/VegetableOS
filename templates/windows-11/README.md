@@ -267,7 +267,8 @@ checked against its SHA-256. Claude Code, Grok, Antigravity, and Muse use their
 native Windows installers and keep their vendor update mechanisms. These
 installers run only when the command is missing. [Windows toolkit manifest](tools.json)
 
-The per-user online installation also uses rustup to install Rust, Cargo,
+The managed first sign-in installs the x64 Visual C++ Redistributable if the
+guest needs it. The per-user online installation also uses rustup to install Rust, Cargo,
 Clippy, rustfmt, and rust-analyzer. Linking MSVC binaries requires the Microsoft
 C++ Build Tools. Docker includes native clients for an owner-configured engine
 and registers the Buildx and Compose plugins in Docker's plugin directory.
@@ -276,12 +277,14 @@ services remain available in Ubuntu workspaces. Provider authentication is
 configured per workspace.
 
 Run `check-tools.ps1` as the workspace user to see which executables a fresh
-shell selects. If the previous Program Files install shadows the user toolkit,
-run `enable-context.ps1` from elevated PowerShell as `veg`. This moves the old
-toolkit directories to the end of the user's PATH and keeps their binaries
-available during installation. For offline use, provide the
-pinned files with `-AssetsDirectory` and their original filenames. Run
+shell selects. If an existing workspace needs the C++ runtime or its Program
+Files install shadows the user toolkit, run `enable-context.ps1 -PrepareToolkit`
+from elevated PowerShell as `veg`. This moves the old toolkit directories to the
+end of the user's PATH and keeps their binaries available during installation.
+For offline use, install the Visual C++ Redistributable and provide the pinned
+files with `-AssetsDirectory` and their original filenames. Run
 `check-tools.ps1 -PortableOnly` for the Program Files or offline install.
+[Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
 
 ## Configure access on a manually networked VM
 

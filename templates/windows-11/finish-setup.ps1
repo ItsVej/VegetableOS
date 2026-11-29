@@ -16,7 +16,7 @@ try {
     if ($context.Count -eq 1) {
         $drive = '{0}:\' -f $context[0].DriveLetter
         try {
-            & (Join-Path $drive 'enable-context.ps1')
+            & (Join-Path $drive 'enable-context.ps1') -PrepareToolkit
         } catch {
             Write-Warning 'Could not enable instructions and skills. See the Set up tab in Canopy.'
         }

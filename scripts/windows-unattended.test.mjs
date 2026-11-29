@@ -192,7 +192,7 @@ test("Windows provisioning installs the native development toolkit and mise", ()
   assert.deepEqual(tools.find(({ name }) => name === "node").companions, ["npm.cmd", "npx.cmd"]);
 
   const context = readFileSync("crates/veg-node/src/windows_context.rs", "utf8");
-  for (const file of ["install-tools.ps1", "tools.json", "check-tools.ps1"]) {
+  for (const file of ["install-tools.ps1", "tools.json", "check-tools.ps1", "prepare-toolkit.ps1"]) {
     assert.ok(context.includes(`include_str!("../../../templates/windows-11/${file}")`), file);
   }
   for (const name of ["claude", "grok", "agy", "muse"]) {
@@ -243,12 +243,19 @@ test("Windows T3 gets the toolkit directories before the service starts", () => 
   );
 });
 
-test("Windows first sign-in makes legacy toolkit paths fallbacks before starting the task", () => {
+test("Windows managed first sign-in opts in to machine toolkit preparation", () => {
+  const finish = readFileSync("templates/windows-11/finish-setup.ps1", "utf8");
   const enable = readFileSync("templates/windows-11/enable-context.ps1", "utf8");
-  const paths = readFileSync("templates/windows-11/tool-path.ps1", "utf8");
-  assert.match(enable, /IsInRole\([\s\S]*Move-LegacyToolkitPath[\s\S]*Start-ScheduledTask/);
+  const prepare = readFileSync("templates/windows-11/prepare-toolkit.ps1", "utf8");
+  assert.match(finish, /'enable-context.ps1'\) -PrepareToolkit/);
   assert.match(
-    paths,
-    /Set-ToolkitPath \$root 'User' \$legacy @\(\) -Append[\s\S]*SetEnvironmentVariable\('Path', \$kept, 'Machine'\)/,
+    enable,
+    /if \(\$PrepareToolkit\) \{\s+try \{\s+& \(Join-Path \$PSScriptRoot 'prepare-toolkit\.ps1'\)/,
   );
+  assert.match(prepare, /\$identity\.Name -ine "\$env:COMPUTERNAME\\veg"[\s\S]*IsInRole/);
+  assert.match(
+    prepare,
+    /DoNotExpandEnvironmentNames[\s\S]*GetValueKind\('Path'\)[\s\S]*SetValue\('Path', \(\$kept -join ';'\), \$kind\)[\s\S]*Set-ToolkitPath \$root 'User' \$legacy @\(\) -Append/,
+  );
+  assert.match(prepare, /Get-FileHash[\s\S]*SHA-256 mismatch[\s\S]*Start-Process[\s\S]*'\/norestart'/);
 });

@@ -60,19 +60,3 @@ function Set-ToolkitPath([string]$Root, [string]$Scope, [string[]]$Paths, [strin
         $lock.Dispose()
     }
 }
-
-function Move-LegacyToolkitPath {
-    $legacyRoot = Join-Path $env:ProgramFiles 'VegetableOS\Tools'
-    $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';'
-    $legacy = @($machine | Where-Object {
-        $_ -ieq $legacyRoot -or $_.StartsWith("$legacyRoot\", [StringComparison]::OrdinalIgnoreCase)
-    })
-    if (-not $legacy.Count) { return }
-
-    # Keep legacy binaries available until the user toolkit publishes its paths.
-    $root = Join-Path $env:LOCALAPPDATA 'VegetableOS\Tools'
-    New-Item -ItemType Directory -Path $root -Force | Out-Null
-    Set-ToolkitPath $root 'User' $legacy @() -Append
-    $kept = @($machine | Where-Object { $_ -notin $legacy }) -join ';'
-    [Environment]::SetEnvironmentVariable('Path', $kept, 'Machine')
-}

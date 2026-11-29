@@ -1,3 +1,4 @@
+param([switch]$PrepareToolkit)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:LOCALAPPDATA 'VegetableOS\Context'
 New-Item -ItemType Directory -Path $root -Force | Out-Null
@@ -8,18 +9,7 @@ $script = Join-Path $root 'sync-context.ps1'
 $powershell = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $consoleHost = Join-Path $env:WINDIR 'System32\conhost.exe'
 $arguments = '--headless "{0}" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{1}"' -f $powershell, $script
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-$user = $identity.Name
-$session = [Security.Principal.WindowsPrincipal]::new($identity)
-if ($session.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    # First sign-in is elevated. Let the new user toolkit take precedence on PATH.
-    try {
-        . (Join-Path $PSScriptRoot 'tool-path.ps1')
-        Move-LegacyToolkitPath
-    } catch {
-        Write-Warning 'Could not move the legacy toolkit PATH. See Install tools in the Windows setup guide.'
-    }
-}
+$user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 $action = New-ScheduledTaskAction -Execute $consoleHost -Argument $arguments
 $logon = New-ScheduledTaskTrigger -AtLogOn -User $user
 $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
@@ -33,4 +23,11 @@ $action = New-ScheduledTaskAction -Execute $consoleHost -Argument $arguments
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName 'VegetableOS workspace toolkit' -Principal $principal -Action $action -Trigger $logon, $repeat -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName 'VegetableOS workspace toolkit' -ErrorAction SilentlyContinue
+if ($PrepareToolkit) {
+    try {
+        & (Join-Path $PSScriptRoot 'prepare-toolkit.ps1')
+    } catch {
+        Write-Warning "Could not prepare the Windows toolkit. $($_.Exception.Message)"
+    }
+}
 & $script
