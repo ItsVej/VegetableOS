@@ -28,7 +28,10 @@ test("Windows setup applies networking before first sign-in and clears autologon
   // PowerShell names ignore case: reassigning $stage would break the validated $Stage.
   assert.equal(connect.match(/\$stage\b/gi)?.length, 2);
   assert.doesNotMatch(connect, /\$stage\s*=/i);
-  assert.match(connect, /up --connect --no-lan --yes \| Out-Null/);
+  assert.match(
+    connect,
+    /\$env:USERDOMAIN, \$env:USERNAME = \[Security\.Principal\.WindowsIdentity\]::GetCurrent\(\)\.Name -split '\\\\', 2\s+& \$t3 up --connect --no-lan --yes \| Out-Null/,
+  );
   assert.ok(
     [...connect].every((c) => c.charCodeAt(0) < 128),
     "connect-t3.ps1 must stay ASCII",
