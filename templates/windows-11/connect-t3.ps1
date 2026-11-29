@@ -8,14 +8,18 @@ $tools = @'
 VEGETABLEOS_TOOLS
 '@ | ConvertFrom-Json
 
+VEGETABLEOS_TOOL_PATH
+
 # Git and T3 install for this user from the pinned upstream releases.
 $root = Join-Path $env:LOCALAPPDATA 'VegetableOS\Tools'
 New-Item -ItemType Directory -Path $root -Force | Out-Null
-$paths = foreach ($tool in @($tools | Where-Object { $_.name -in 'git', 't3' })) {
+foreach ($tool in @($tools | Where-Object { $_.name -in 'git', 't3' })) {
     $destination = Join-Path $root "$($tool.name)-$($tool.version)"
     $executable = Join-Path (Split-Path (Join-Path $destination $tool.entry)) "$($tool.name).exe"
     if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) {
-        if (Test-Path -LiteralPath $destination) { throw "Incomplete $($tool.name) installation; remove it and retry" }
+        if ((Test-Path -LiteralPath $destination) -and -not (Test-Path -LiteralPath $executable -PathType Leaf)) {
+            throw "Incomplete $($tool.name) installation; remove it and retry"
+        }
         # PowerShell names ignore case, so this must not reuse the validated Stage name.
         $staging = Join-Path $root ([guid]::NewGuid().ToString())
         New-Item -ItemType Directory -Path $staging | Out-Null
@@ -42,18 +46,14 @@ $paths = foreach ($tool in @($tools | Where-Object { $_.name -in 'git', 't3' }))
             if ((Split-Path $entry -Leaf) -ne "$($tool.name).exe") {
                 Rename-Item -LiteralPath $entry -NewName "$($tool.name).exe"
             }
-            Move-Item -LiteralPath $payload -Destination $destination
+            Publish-ToolkitDirectory $payload $destination $executable
         } finally {
             Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
-    Split-Path $executable
 }
-# The T3 service task starts from the user environment, so Git stays on its PATH.
-$previous = [Environment]::GetEnvironmentVariable('Path', 'User')
-$updated = (@($paths) + @($previous -split ';' | Where-Object { $_ -and $_ -notin $paths })) -join ';'
-if ($updated -ne $previous) { [Environment]::SetEnvironmentVariable('Path', $updated, 'User') }
-$env:Path = (@($paths) + @($env:Path -split ';' | Where-Object { $_ -and $_ -notin $paths })) -join ';'
+# The service inherits this PATH even when the toolkit is still downloading.
+Set-ToolkitPath $root 'User' @(Get-ToolkitDirectories $root $tools) @('git', 't3')
 $pin = $tools | Where-Object name -eq 't3'
 $t3 = Join-Path (Split-Path (Join-Path (Join-Path $root "t3-$($pin.version)") $pin.entry)) 't3.exe'
 

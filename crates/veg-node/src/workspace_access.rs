@@ -558,10 +558,13 @@ fn t3_login_slot(workspace: &str) -> std::path::PathBuf {
 fn windows_t3_script() -> Result<String, String> {
     const SCRIPT: &str = include_str!("../../../templates/windows-11/connect-t3.ps1");
     const TOOLS: &str = include_str!("../../../templates/windows-11/tools.json");
-    if TOOLS.contains("'@") || !SCRIPT.is_ascii() || !TOOLS.is_ascii() {
+    const TOOL_PATH: &str = include_str!("../../../templates/windows-11/tool-path.ps1");
+    if TOOLS.contains("'@") || !SCRIPT.is_ascii() || !TOOLS.is_ascii() || !TOOL_PATH.is_ascii() {
         return Err("invalid Windows T3 script".into());
     }
-    Ok(SCRIPT.replacen("VEGETABLEOS_TOOLS", TOOLS.trim_end(), 1))
+    Ok(SCRIPT
+        .replacen("VEGETABLEOS_TOOLS", TOOLS.trim_end(), 1)
+        .replacen("VEGETABLEOS_TOOL_PATH", TOOL_PATH.trim_end(), 1))
 }
 
 /// Windows T3 Connect sign-in over the workspace's own SSH service as `veg`.
@@ -1092,6 +1095,7 @@ mod tests {
         let script = windows_t3_script().unwrap();
         assert!(script.starts_with('#'));
         assert!(!script.contains("VEGETABLEOS_TOOLS"));
+        assert!(!script.contains("VEGETABLEOS_TOOL_PATH"));
         let tools: Value =
             serde_json::from_str(include_str!("../../../templates/windows-11/tools.json")).unwrap();
         let t3 = tools

@@ -78,6 +78,7 @@ test("Windows context sync starts without an interactive terminal window", () =>
   assert.match(enable, /conhost\.exe/);
   assert.match(enable, /--headless.*-NonInteractive/);
   assert.match(enable, /New-ScheduledTaskAction -Execute \$consoleHost/);
+  assert.match(enable, /Register-ScheduledTask -TaskName 'VegetableOS workspace toolkit'[\s\S]*\n& \$script/);
 });
 
 test("Windows browser shell key stays restricted to veg and keeps owner SSH unchanged", () => {
@@ -154,4 +155,111 @@ test("Windows SSH uses the host key the node pinned and hands it over before the
   // VEGINSTR stays attached for the workspace's life and never carries a private key.
   const context = readFileSync("crates/veg-node/src/windows_context.rs", "utf8");
   assert.doesNotMatch(context, /ssh_host_ed25519_key"/);
+});
+test("Windows provisioning installs the native development toolkit and mise", () => {
+  const tools = JSON.parse(readFileSync("templates/windows-11/tools.json", "utf8"));
+  for (const command of [
+    "mise",
+    "git",
+    "gh",
+    "codex",
+    "opencode",
+    "pi",
+    "t3",
+    "rg",
+    "fd",
+    "ast-grep",
+    "jq",
+    "yq",
+    "uv",
+    "ruff",
+    "node",
+    "pnpm",
+    "bun",
+    "dotnet",
+    "kubectl",
+    "helm",
+    "tofu",
+    "terraform",
+  ]) {
+    const entries = tools.filter(({ name }) => name === command);
+    assert.equal(entries.length, 1, command);
+    assert.match(entries[0].sha256, /^[a-f0-9]{64}$/, command);
+    assert.match(entries[0].url, /^https:\/\//, command);
+  }
+  assert.deepEqual(tools.find(({ name }) => name === "mise").companions, ["mise-shim.exe"]);
+  assert.deepEqual(tools.find(({ name }) => name === "uv").companions, ["uvx.exe"]);
+  assert.deepEqual(tools.find(({ name }) => name === "node").companions, ["npm.cmd", "npx.cmd"]);
+
+  const context = readFileSync("crates/veg-node/src/windows_context.rs", "utf8");
+  for (const file of ["install-tools.ps1", "tools.json", "check-tools.ps1", "prepare-toolkit.ps1"]) {
+    assert.ok(context.includes(`include_str!("../../../templates/windows-11/${file}")`), file);
+  }
+  for (const name of ["claude", "grok", "agy", "muse"]) {
+    assert.match(tools.find((tool) => tool.name === name)?.installer ?? "", /^https:\/\//, name);
+  }
+  for (const name of ["docker-buildx", "docker-compose"]) {
+    assert.equal(tools.find((tool) => tool.name === name)?.dockerPlugin, true, name);
+  }
+  const sync = readFileSync("templates/windows-11/sync-toolkit.ps1", "utf8");
+  assert.match(sync, /& \(Join-Path \$drive 'install-tools.ps1'\) -CurrentUser/);
+  assert.match(readFileSync("image/checks/boot.sh", "utf8"), /mise --version/);
+});
+
+test("Windows vendor provisioning retries a broken Muse shim and publishes Grok PATH first", () => {
+  const installer = readFileSync("templates/windows-11/install-tools.ps1", "utf8");
+  assert.match(
+    installer,
+    /function Test-VendorTool[\s\S]*& \$Executable --version[\s\S]*\$global:LASTEXITCODE -eq 0/,
+  );
+  assert.match(installer, /if \(\$existing -and \(Test-VendorTool \$tool \$existing\.Source\)\)/);
+  assert.match(installer, /if \(-not \(Test-VendorTool \$tool \$executable\)\)/);
+  assert.match(
+    installer,
+    /\$tool\.name -eq 'grok'[\s\S]*Set-ToolkitPath \$root \$scope @\(\$directory\) @\(\)[\s\S]*& \$powershell/,
+  );
+  assert.match(installer, /\$tool\.name -eq 'agy'.*'--skip-path'.*\n.*-File \$script @vendorArguments/);
+});
+
+test("Windows toolkit checks the application selected when multiple PATH entries match", () => {
+  for (const script of ["check-tools.ps1", "install-tools.ps1"]) {
+    const source = readFileSync(`templates/windows-11/${script}`, "utf8");
+    for (const lookup of source.matchAll(/Get-Command[^\n]*-CommandType Application[^\n]*/g)) {
+      assert.match(lookup[0], /-TotalCount 1/);
+    }
+  }
+});
+
+test("Windows toolkit passes version flags as whole PowerShell arguments", () => {
+  const checker = readFileSync("templates/windows-11/check-tools.ps1", "utf8");
+  assert.match(checker, /\$arguments = @\(if \(\$tool\.versionArgs\).*'--version' \}\)/);
+  assert.match(
+    checker,
+    /function Assert-ToolStarts[\s\S]*\$ErrorActionPreference = 'Continue'[\s\S]*& \$Executable @Arguments[\s\S]*\$global:LASTEXITCODE -ne 0/,
+  );
+});
+
+test("Windows T3 gets the toolkit directories before the service starts", () => {
+  const connect = readFileSync("templates/windows-11/connect-t3.ps1", "utf8");
+  assert.match(
+    connect,
+    /Set-ToolkitPath \$root 'User' @\(Get-ToolkitDirectories \$root \$tools\)[\s\S]*& \$t3 up --connect --no-lan --yes/,
+  );
+});
+
+test("Windows managed first sign-in opts in to machine toolkit preparation", () => {
+  const finish = readFileSync("templates/windows-11/finish-setup.ps1", "utf8");
+  const enable = readFileSync("templates/windows-11/enable-context.ps1", "utf8");
+  const prepare = readFileSync("templates/windows-11/prepare-toolkit.ps1", "utf8");
+  assert.match(finish, /'enable-context.ps1'\) -PrepareToolkit/);
+  assert.match(
+    enable,
+    /if \(\$PrepareToolkit\) \{\s+try \{\s+& \(Join-Path \$PSScriptRoot 'prepare-toolkit\.ps1'\)/,
+  );
+  assert.match(prepare, /\$identity\.Name -ine "\$env:COMPUTERNAME\\veg"[\s\S]*IsInRole/);
+  assert.match(
+    prepare,
+    /DoNotExpandEnvironmentNames[\s\S]*Set-ToolkitPath \$root 'User' \$legacy @\(\) -Append[\s\S]*SetValue\('Path', \(\$kept -join ';'\), \$registry.GetValueKind\('Path'\)\)[\s\S]*::SendMessageTimeout/,
+  );
+  assert.match(prepare, /Get-FileHash[\s\S]*SHA-256 mismatch[\s\S]*Start-Process[\s\S]*'\/norestart'/);
 });

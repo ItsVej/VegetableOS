@@ -486,7 +486,12 @@ containment remains #VOBP2T9; the runtime listener gate is a #VOBP2T6 preconditi
 ## SSH overview and operator kit (#VOBP1T13)
 
 The host includes Fedora 44’s `tmux btop jq ripgrep fd-find bat eza fish fastfetch
-fzf zoxide atuin` (`fd-find` provides `fd`), plus the pinned Starship binary.
+fzf zoxide atuin` (`fd-find` provides `fd`), plus pinned Starship and mise binaries.
+
+Mise uses the same `2026.10.22` release as the Ubuntu toolkit and Windows guest
+installer. The host build checks the official Linux x64 musl archive's SHA-256,
+installs `mise` and its MIT licence, and checks the version during the image
+build. Projects continue to select their own runtimes and tasks.
 Packages use the same no-weak-dependencies/no-docs DNF options as the rest of the
 host. The owner uses fish with system-wide interactive initialisation; root’s
 login shell is unchanged. See the decision 55 operator-shell notes below.

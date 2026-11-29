@@ -1,7 +1,8 @@
+param([switch]$PrepareToolkit)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:LOCALAPPDATA 'VegetableOS\Context'
 New-Item -ItemType Directory -Path $root -Force | Out-Null
-foreach ($file in 'install-context.ps1', 'sync-context.ps1') {
+foreach ($file in 'install-context.ps1', 'sync-context.ps1', 'sync-toolkit.ps1') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $root -Force
 }
 $script = Join-Path $root 'sync-context.ps1'
@@ -14,4 +15,19 @@ $logon = New-ScheduledTaskTrigger -AtLogOn -User $user
 $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName 'VegetableOS workspace context' -Principal $principal -Action $action -Trigger $logon, $repeat -Force | Out-Null
-& (Join-Path $root 'sync-context.ps1')
+
+# Downloads and vendor installers have their own task so instructions can sync while they run.
+$toolkit = Join-Path $root 'sync-toolkit.ps1'
+$arguments = '--headless "{0}" -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "{1}"' -f $powershell, $toolkit
+$action = New-ScheduledTaskAction -Execute $consoleHost -Argument $arguments
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName 'VegetableOS workspace toolkit' -Principal $principal -Action $action -Trigger $logon, $repeat -Settings $settings -Force | Out-Null
+Start-ScheduledTask -TaskName 'VegetableOS workspace toolkit' -ErrorAction SilentlyContinue
+if ($PrepareToolkit) {
+    try {
+        & (Join-Path $PSScriptRoot 'prepare-toolkit.ps1')
+    } catch {
+        Write-Warning "Could not prepare the Windows toolkit. $($_.Exception.Message)"
+    }
+}
+& $script

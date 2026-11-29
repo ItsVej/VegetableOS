@@ -248,9 +248,43 @@ If the default execution policy blocks the reviewed local scripts, start a one-t
 
 ## Install tools
 
-Run `install-tools.ps1` to install Git for Windows (MinGit), Codex, OpenCode, Pi, and T3 Code from the pinned upstream releases. For an offline guest, stage the ZIPs named in [tools.json](tools.json) and pass `-AssetsDirectory`. The installer verifies each SHA-256 before extraction and puts the executables on the machine PATH. Sign out and back in if an existing session still has the old PATH.
+New Windows workspaces install the pinned native toolkit for `veg` through a
+separate scheduled task after first sign-in. The task retries missing releases
+and picks up new pins from the read-only VEGINSTR drive. Open a new shell after
+installing tools so it loads the updated user PATH.
 
-Wait for `VEGETABLEOS WINDOWS TOOLS INSTALLED` before checking tools. Run `check-tools.ps1` in a new PowerShell session as the workspace user. For this pilot the tools live in Program Files and updates require an administrator. Configure provider authentication for each workspace separately.
+T3 Connect includes the toolkit directories when it starts its service. Tools
+become available to the running service as their installers finish. If a T3
+service from an earlier release is already running with the old PATH, run
+`t3 service restart` after toolkit setup to refresh its environment.
+
+For existing workspaces, run `enable-context.ps1` from VEGINSTR once to update
+the scheduled task. Run `install-tools.ps1 -CurrentUser` from the same drive
+for a foreground install. The manifest lists the coding agents, Git and GitHub
+CLI, search and shell utilities, mise, language runtimes, and infrastructure
+clients. Each pinned archive or executable is downloaded in the guest and
+checked against its SHA-256. Claude Code, Grok, Antigravity, and Muse use their
+native Windows installers and keep their vendor update mechanisms. These
+installers run only when the command is missing. [Windows toolkit manifest](tools.json)
+
+The managed first sign-in installs the x64 Visual C++ Redistributable if the
+guest needs it. The per-user online installation also uses rustup to install Rust, Cargo,
+Clippy, rustfmt, and rust-analyzer. Linking MSVC binaries requires the Microsoft
+C++ Build Tools. Docker includes native clients for an owner-configured engine
+and registers the Buildx and Compose plugins in Docker's plugin directory.
+The Linux container engine, Linux system utilities, and Ubuntu template-specific
+services remain available in Ubuntu workspaces. Provider authentication is
+configured per workspace.
+
+Run `check-tools.ps1` as the workspace user to see which executables a fresh
+shell selects. If an existing workspace needs the C++ runtime or its Program
+Files install shadows the user toolkit, run `enable-context.ps1 -PrepareToolkit`
+from elevated PowerShell as `veg`. This moves the old toolkit directories to the
+end of the user's PATH and keeps their binaries available during installation.
+For offline use, install the Visual C++ Redistributable and provide the pinned
+files with `-AssetsDirectory` and their original filenames. Run
+`check-tools.ps1 -PortableOnly` for the Program Files or offline install.
+[Microsoft Visual C++ Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)
 
 ## Configure access on a manually networked VM
 
