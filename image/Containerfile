@@ -105,6 +105,8 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
       incus incus-client incus-agent qemu-kvm-core qemu-img edk2-ovmf swtpm xorriso \
       qemu-audio-spice qemu-char-spice qemu-device-display-virtio-gpu \
       qemu-device-display-virtio-vga qemu-device-usb-redirect \
+      # Canopy's console input helper is a local SPICE client on the Incus VM socket.
+      spice-glib python3-gobject-base \
       tmux btop ripgrep fd-find bat eza fish fastfetch fzf zoxide atuin sudo shadow-utils \
       git-core openssl lvm2 e2fsprogs nftables podman openssh-server jq pciutils dracut-live systemd-boot-unsigned audit \
       NetworkManager-wifi wpa_supplicant wireless-regdb \
@@ -216,6 +218,7 @@ RUN set -eu; \
     sh /tmp/checks/firstboot.sh; \
     sh /tmp/checks/owner.sh; \
     sh /tmp/checks/template.sh; \
+    bash /tmp/checks/console-input.sh; \
     rm -rf /tmp/checks; \
     bootc container lint --fatal-warnings
 
