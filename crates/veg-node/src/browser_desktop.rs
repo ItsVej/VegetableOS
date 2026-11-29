@@ -48,7 +48,31 @@ fn input(instance: &str, windows: bool, events: &[Input]) -> Result<(), Closed> 
     }
 }
 
-fn step(command: &desktop::Command, session: &mut Option<Session>) -> Result<Frame, Closed> {
+fn running_uuid(command: &desktop::Command, instance: &str) -> Result<String, Closed> {
+    let (vm, _) = crate::incus::within(Duration::from_secs(2), || {
+        crate::browser_shell::running_instance(&command.name, command.windows)
+    })
+    .map_err(|error| match error.as_str() {
+        "frozen" => Closed::Frozen,
+        "workspace not running" => Closed::Stopped,
+        _ => Closed::Unavailable,
+    })?;
+    if vm["type"] != "virtual-machine" || vm["name"] != instance {
+        return Err(Closed::Unavailable);
+    }
+    vm["config"]["volatile.uuid"]
+        .as_str()
+        .filter(|id| veg_common::validation::valid_uuid(id))
+        .map(str::to_owned)
+        .ok_or(Closed::Unavailable)
+}
+
+fn step(
+    command: &desktop::Command,
+    session: &mut Option<Session>,
+    probe: impl Fn(&desktop::Command, &str) -> Result<String, Closed>,
+    capture: impl FnOnce(&str) -> Result<Option<Vec<u8>>, String>,
+) -> Result<Frame, Closed> {
     let capture_due = session
         .as_ref()
         .and_then(|active| active.last_capture)
@@ -58,31 +82,23 @@ fn step(command: &desktop::Command, session: &mut Option<Session>) -> Result<Fra
     }
     // A stalled broker or nft probe must never hold the lifecycle lock.
     crate::panic::allow_operations().map_err(|_| Closed::Frozen)?;
-    let _lock = crate::workspace::operation_lock_within(Duration::from_millis(250))
-        .map_err(|_| Closed::Busy)?;
-    let (vm, _) = crate::incus::within(Duration::from_secs(2), || {
-        crate::browser_shell::running_instance(&command.name, command.windows)
-    })
-    .map_err(|error| match error.as_str() {
-        "frozen" => Closed::Frozen,
-        "workspace not running" => Closed::Stopped,
-        _ => Closed::Unavailable,
-    })?;
+    let input_lock = if command.input.is_empty() {
+        None
+    } else {
+        Some(
+            crate::workspace::operation_lock_within(Duration::from_millis(250))
+                .map_err(|_| Closed::Busy)?,
+        )
+    };
     let instance = if command.windows {
         command.name.clone()
     } else {
         format!("ws-{}", command.name)
     };
-    if vm["type"] != "virtual-machine" || vm["name"] != instance {
-        return Err(Closed::Unavailable);
-    }
-    let uuid = vm["config"]["volatile.uuid"]
-        .as_str()
-        .filter(|id| veg_common::validation::valid_uuid(id))
-        .ok_or(Closed::Unavailable)?;
+    let uuid = probe(command, &instance)?;
     let active = session.get_or_insert_with(|| Session {
         id: command.session.clone(),
-        uuid: uuid.into(),
+        uuid: uuid.clone(),
         last_capture: None,
         frame_digest: String::new(),
         size: (0, 0),
@@ -102,11 +118,18 @@ fn step(command: &desktop::Command, session: &mut Option<Session>) -> Result<Fra
             input(&instance, command.windows, &command.input)?;
         }
     }
+    drop(input_lock);
     if !capture_due {
         return Ok(Frame::Unchanged);
     }
     crate::panic::allow_narrowing().map_err(|_| Closed::Frozen)?;
-    let image = crate::incus::console_image(&instance).map_err(|_| Closed::Unavailable)?;
+    let image = capture(&instance).map_err(|_| Closed::Unavailable)?;
+    // A lifecycle operation can replace a VM while Incus takes its screenshot.
+    // Verify the identity before the frame can leave this node.
+    if probe(command, &instance)? != active.uuid {
+        return Err(Closed::Stopped);
+    }
+    crate::panic::allow_narrowing().map_err(|_| Closed::Frozen)?;
     active.last_capture = Some(Instant::now());
     let Some(png) = image else {
         active.frame_digest.clear();
@@ -142,7 +165,12 @@ pub(crate) fn serve() {
             {
                 session = None;
             }
-            let (frame, frame_too_large, closed) = match step(&command, &mut session) {
+            let (frame, frame_too_large, closed) = match step(
+                &command,
+                &mut session,
+                running_uuid,
+                crate::incus::console_image,
+            ) {
                 Ok(Frame::Unchanged) => (None, false, None),
                 Ok(Frame::Png(png)) => (Some(png), false, None),
                 Ok(Frame::TooLarge) => (None, true, None),
@@ -167,4 +195,34 @@ pub(crate) fn serve() {
             Duration::from_secs(2)
         });
     }
+}
+
+#[test]
+fn captures_without_blocking_lifecycle_and_discards_frames_after_replacement() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|p| *p.borrow_mut() = Some(root.path().into()));
+    let command = desktop::Command {
+        session: "session".into(),
+        name: "demo".into(),
+        windows: false,
+        input: Vec::new(),
+    };
+    let replaced = std::cell::Cell::new(false);
+    let mut session = None;
+    let mut acquired = false;
+    let result = step(
+        &command,
+        &mut session,
+        |_, _| Ok(if replaced.get() { "next" } else { "original" }.into()),
+        |_| {
+            acquired = crate::workspace::operation_lock().is_ok();
+            replaced.set(true);
+            Ok(Some(
+                b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01".to_vec(),
+            ))
+        },
+    );
+    crate::panic::TEST_ROOT.with(|p| *p.borrow_mut() = None);
+    assert!(acquired);
+    assert!(matches!(result, Err(Closed::Stopped)));
 }
