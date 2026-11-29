@@ -22,15 +22,19 @@ try {
     if ($legacy.Count) {
         $root = Join-Path $env:LOCALAPPDATA 'VegetableOS\Tools'
         New-Item -ItemType Directory -Path $root -Force | Out-Null
-        $kind = $registry.GetValueKind('Path')
-        $registry.SetValue('Path', ($kept -join ';'), $kind)
-        try {
-            # Appending fallbacks broadcasts the PATH change and keeps old binaries usable.
-            Set-ToolkitPath $root 'User' $legacy @() -Append
-        } catch {
-            $registry.SetValue('Path', $raw, $kind)
-            throw
+        if (-not ('VegetableOS.EnvironmentChange' -as [type])) {
+            Add-Type -Namespace VegetableOS -Name EnvironmentChange -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, string lParam,
+    uint flags, uint milliseconds, out IntPtr result);
+'@
         }
+        # Publish fallbacks first so an interrupted setup never loses the old paths.
+        Set-ToolkitPath $root 'User' $legacy @() -Append
+        $registry.SetValue('Path', ($kept -join ';'), $registry.GetValueKind('Path'))
+        $result = [IntPtr]::Zero
+        [VegetableOS.EnvironmentChange]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [IntPtr]::Zero,
+            'Environment', 2, 1000, [ref]$result) | Out-Null
     }
 } finally {
     $registry.Dispose()

@@ -255,7 +255,7 @@ test("Windows managed first sign-in opts in to machine toolkit preparation", () 
   assert.match(prepare, /\$identity\.Name -ine "\$env:COMPUTERNAME\\veg"[\s\S]*IsInRole/);
   assert.match(
     prepare,
-    /DoNotExpandEnvironmentNames[\s\S]*GetValueKind\('Path'\)[\s\S]*SetValue\('Path', \(\$kept -join ';'\), \$kind\)[\s\S]*Set-ToolkitPath \$root 'User' \$legacy @\(\) -Append/,
+    /DoNotExpandEnvironmentNames[\s\S]*Set-ToolkitPath \$root 'User' \$legacy @\(\) -Append[\s\S]*SetValue\('Path', \(\$kept -join ';'\), \$registry.GetValueKind\('Path'\)\)[\s\S]*::SendMessageTimeout/,
   );
   assert.match(prepare, /Get-FileHash[\s\S]*SHA-256 mismatch[\s\S]*Start-Process[\s\S]*'\/norestart'/);
 });
