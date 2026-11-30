@@ -191,6 +191,18 @@ requires the agent in the daemon's PATH; its [installation guidance](https://lin
 also lists the VM device dependencies.
 The Canopy desktop input helper uses Fedora's `spice-glib` and
 `python3-gobject-base` on the node. It connects to the VM's Unix socket.
+
+The image rebuilds Fedora's Incus 6.23-3 source RPM with
+[a patch](incus-windows-restart.patch) for managed Windows workspaces. When
+Windows requests a restart, Incus starts a fresh QEMU process to avoid a hang
+in Windows Boot Manager during a warm reset. The existing VM marker scopes
+this behavior to VegetableOS Windows workspaces. Incus takes the workspace
+lock and checks for panic containment and owner stop requests before resuming
+the guest. The host image owns this behavior, so existing workspaces still
+start after a host rollback. When updating Incus, update the source RPM pin
+and boot check together and verify repeated guest restarts with Secure Boot
+and TPM enabled.
+
 The `pciutils` package is explicit for `lspci` in the operator overview and hardware
 validation; it also brings back its required `pciutils-libs`. The `audit` package
 is explicit too: T11 carried audit libraries and journald's audit

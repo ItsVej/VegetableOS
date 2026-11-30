@@ -1,0 +1,512 @@
+--- a/internal/server/instance/drivers/driver_qemu.go
++++ b/internal/server/instance/drivers/driver_qemu.go
+@@ -28,6 +28,7 @@
+ 	"sort"
+ 	"strconv"
+ 	"strings"
++	"sync"
+ 	"time"
+ 	"unsafe"
+ 
+@@ -64,6 +65,7 @@
+ 	"github.com/lxc/incus/v6/internal/server/instance/instancetype"
+ 	"github.com/lxc/incus/v6/internal/server/instance/operationlock"
+ 	"github.com/lxc/incus/v6/internal/server/lifecycle"
++	"github.com/lxc/incus/v6/internal/server/locking"
+ 	"github.com/lxc/incus/v6/internal/server/metrics"
+ 	localMigration "github.com/lxc/incus/v6/internal/server/migration"
+ 	"github.com/lxc/incus/v6/internal/server/network"
+@@ -373,7 +375,7 @@
+ 
+ // qmpConnect connects to the QMP monitor.
+ func (d *qemu) qmpConnect() (*qmp.Monitor, error) {
+-	return qmp.Connect(d.monitorPath(), qemuSerialChardevName, d.getMonitorEventHandler(), d.QMPLogFilePath(), qemuDetachDisk(d.state, d.id))
++	return qmp.Connect(d.monitorPath(), qemuSerialChardevName, d.getMonitorEventHandler(), d.QMPLogFilePath(), qemuDetachDisk(d.state, d.id), d.isVegetableOSWindows())
+ }
+ 
+ // getAgentClient returns the current agent client handle.
+@@ -553,7 +555,8 @@
+ 				d.logger.Debug("Instance stopped", logger.Ctx{"target": target, "reason": data["reason"]})
+ 			}
+ 
+-			err = d.onStop(target)
++			originPID, _ := data[qmp.GuestResetOriginPID].(int)
++			err = d.onStop(target, originPID)
+ 			if err != nil {
+ 				d.logger.Error("Failed to cleanly stop instance", logger.Ctx{"err": err})
+ 				return
+@@ -706,15 +709,177 @@
+ 	return true
+ }
+ 
++func (d *qemu) isVegetableOSWindows() bool {
++	return d.localConfig["user.vegetableos.windows-pilot"] == "true" &&
++		d.expandedConfig["image.os"] == "Windows"
++}
++
++// A panic must either see the restarted VM or prevent it from starting.
++func vegetableOSRestartGuard(name string) (*os.File, error) {
++	lock, err := os.OpenFile("/run/vegetableos/workspace.lock", os.O_WRONLY|os.O_CREATE|unix.O_NOFOLLOW, 0600)
++	if err != nil {
++		return nil, err
++	}
++
++	// Node operations can be waiting on Incus while holding this lock.
++	deadline := time.Now().Add(15 * time.Second)
++	for {
++		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
++		if err == nil || !errors.Is(err, unix.EWOULDBLOCK) || !time.Now().Before(deadline) {
++			break
++		}
++
++		time.Sleep(200 * time.Millisecond)
++	}
++
++	if err == nil {
++		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++		defer cancel()
++		cmd := exec.CommandContext(ctx, "/usr/bin/veg-node", "incus-guest-restart-check", name)
++		cmd.Stderr = os.Stderr
++		err = cmd.Run()
++	}
++
++	if err != nil {
++		_ = lock.Close()
++		return nil, err
++	}
++
++	return lock, nil
++}
++
++// QEMU is paused until admission succeeds. Release the lock after QEMU acknowledges cont.
++func vegetableOSGuardedStart(monitor *qmp.Monitor, pid int, name string) error {
++	lock, err := vegetableOSRestartGuard(name)
++	if err != nil {
++		return fmt.Errorf("VegetableOS Windows restart refused: %w", err)
++	}
++
++	defer lock.Close()
++
++	proc, err := os.FindProcess(pid)
++	if err != nil {
++		return err
++	}
++
++	defer proc.Release()
++
++	started := make(chan error, 1)
++	go func() {
++		started <- monitor.Start()
++	}()
++
++	select {
++	case err = <-started:
++		if err == nil {
++			return nil
++		}
++	case <-time.After(5 * time.Second):
++		err = errors.New("Timed out resuming restarted Windows VM")
++	}
++
++	// A lost reply could mean cont ran. Kill QEMU before releasing the lock.
++	killErr := proc.Kill()
++	if killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
++		err = errors.Join(err, killErr)
++	}
++
++	return err
++}
++
++// Keeping this operation distinct prevents ordinary starts from inheriting it.
++const vegetableOSGuestRestart operationlock.Action = "vegetableos-guest-restart"
++
++// Take responsibility for the reset, or finish an already pending owner's stop.
++func (d *qemu) windowsRestartOperation() (*operationlock.InstanceOperation, bool) {
++	for {
++		op := operationlock.Get(d.Project().Name, d.Name())
++		owned := op == nil
++		if owned {
++			var err error
++			op, err = operationlock.Create(d.Project().Name, d.Name(), d.op, vegetableOSGuestRestart, false, false)
++			if err != nil {
++				// Another operation acquired the lock first.
++				continue
++			}
++		} else if op.Action() == operationlock.ActionStart {
++			return nil, false
++		} else if !op.ActionMatch(operationlock.ActionStop, operationlock.ActionRestart, operationlock.ActionRestore, operationlock.ActionMigrate) {
++			_ = op.Wait(context.Background())
++			continue
++		}
++
++		if owned {
++			op.SetInstanceInitiated(true)
++		}
++
++		return op, owned
++	}
++}
++
++// Serialize file and device cleanup with creation of a new managed Windows QEMU.
++func (d *qemu) windowsLaunchLock() (func(), error) {
++	unlock, err := locking.Lock(context.Background(), "vegetableos-windows:"+project.Instance(d.Project().Name, d.Name()))
++	if err != nil {
++		return nil, err
++	}
++
++	return sync.OnceFunc(unlock), nil
++}
++
+ // onStop is run when the instance stops.
+-func (d *qemu) onStop(target string) error {
++func (d *qemu) onStop(target string, originPID int) error {
+ 	d.logger.Debug("onStop hook started", logger.Ctx{"target": target})
+ 	defer d.logger.Debug("onStop hook finished", logger.Ctx{"target": target})
+ 
+-	// Create/pick up operation.
+-	op, err := d.onStopOperationSetup(target)
+-	if err != nil {
+-		return err
++	managedWindows := d.isVegetableOSWindows()
++	guestReset := target == "reboot" && managedWindows
++	windowsRestart := guestReset
++	var op *operationlock.InstanceOperation
++	var err error
++	if windowsRestart {
++		op, windowsRestart = d.windowsRestartOperation()
++		if op == nil {
++			d.logger.Debug("Ignoring a Windows reset from a previous launch")
++			return nil
++		}
++
++		if !windowsRestart {
++			// An owner operation has taken responsibility for the next power state.
++			target = "stop"
++		}
++	} else {
++		op, err = d.onStopOperationSetup(target)
++		if err != nil {
++			return err
++		}
++	}
++
++	release := func() {}
++	if managedWindows {
++		unlock, err := d.windowsLaunchLock()
++		if err != nil {
++			if windowsRestart {
++				op.Done(err)
++			}
++
++			return err
++		}
++
++		release = unlock
++		defer release()
++	}
++
++	if guestReset {
++		pidFile, err := os.ReadFile(d.pidFilePath())
++		if originPID <= 0 || err != nil || strings.TrimSpace(string(pidFile)) != strconv.Itoa(originPID) {
++			if windowsRestart {
++				op.Done(nil)
++			}
++
++			d.logger.Debug("Ignoring a Windows reset from a previous launch")
++			return nil
++		}
+ 	}
+ 
+ 	// Unlock on return
+@@ -726,7 +891,7 @@
+ 	}
+ 
+ 	// If QEMU is still running, stop it (handles reboot).
+-	monitor, err := qmp.Connect(d.monitorPath(), qemuSerialChardevName, nil, d.QMPLogFilePath(), qemuDetachDisk(d.state, d.id))
++	monitor, err := qmp.Connect(d.monitorPath(), qemuSerialChardevName, nil, d.QMPLogFilePath(), qemuDetachDisk(d.state, d.id), false)
+ 	if err == nil {
+ 		_ = monitor.Quit()
+ 	}
+@@ -801,9 +966,16 @@
+ 		d.state.Events.SendLifecycle(d.project.Name, lifecycle.InstanceAgentStopped.Event(d, nil))
+ 	}
+ 
++	// A restart needs the same launch lock before creating its replacement QEMU.
++	release()
++
+ 	// Reboot the instance.
+ 	if target == "reboot" || autoRestart {
+-		err = d.Start(false)
++		if windowsRestart {
++			err = d.start(false, op, true)
++		} else {
++			err = d.Start(false)
++		}
+ 		if err != nil {
+ 			op.Done(err)
+ 			return err
+@@ -1343,7 +1515,7 @@
+ 
+ // Start starts the instance.
+ func (d *qemu) Start(stateful bool) error {
+-	return d.start(stateful, nil)
++	return d.start(stateful, nil, false)
+ }
+ 
+ // runStartupScriptlet runs startup scriptlets at config, early, pre-start and post-start stages.
+@@ -1402,10 +1574,17 @@
+ }
+ 
+ // start starts the instance and can use an existing InstanceOperation lock.
+-func (d *qemu) start(stateful bool, op *operationlock.InstanceOperation) error {
++func (d *qemu) start(stateful bool, op *operationlock.InstanceOperation, windowsRestart bool) error {
+ 	d.logger.Debug("Start started", logger.Ctx{"stateful": stateful})
+ 	defer d.logger.Debug("Start finished", logger.Ctx{"stateful": stateful})
+ 
++	var startupDone chan struct{}
++	if d.isVegetableOSWindows() {
++		startupDone = make(chan struct{})
++		// Other startup cleanup and operation completion run before this closes.
++		defer close(startupDone)
++	}
++
+ 	// Check that we are startable before creating an operation lock.
+ 	// Must happen before creating operation Start lock to avoid the status check returning Stopped due to the
+ 	// existence of a Start operation lock.
+@@ -1429,6 +1608,23 @@
+ 
+ 	defer op.Done(err)
+ 
++	release := func() {}
++	if startupDone != nil {
++		unlock, err := d.windowsLaunchLock()
++		if err != nil {
++			op.Done(err)
++			return err
++		}
++
++		release = unlock
++		defer release()
++
++		// An overlapping owner operation may have completed while we waited.
++		if operationlock.Get(d.Project().Name, d.Name()) != op {
++			return errors.New("Windows start operation changed while waiting for the launch lock")
++		}
++	}
++
+ 	// Assign NUMA node(s) if needed.
+ 	if d.expandedConfig["limits.cpu.nodes"] == "balanced" {
+ 		err := d.balanceNUMANodes()
+@@ -2222,6 +2418,13 @@
+ 		"panic":    "exit-failure",
+ 	}
+ 
++	// Avoid a Windows Boot Manager hang after a warm reset. Incus handles the
++	// resulting SHUTDOWN with reason guest-reset by starting a fresh QEMU process.
++	if startupDone != nil {
++		monitor.DeferGuestReset(startupDone)
++		actions["reboot"] = "shutdown"
++	}
++
+ 	err = monitor.SetAction(actions)
+ 	if err != nil {
+ 		op.Done(err)
+@@ -2256,7 +2459,11 @@
+ 	}
+ 
+ 	// Start the VM.
+-	err = monitor.Start()
++	if windowsRestart {
++		err = vegetableOSGuardedStart(monitor, pid, d.Name())
++	} else {
++		err = monitor.Start()
++	}
+ 	if err != nil {
+ 		err = fmt.Errorf("Failed starting VM: %w", err)
+ 		op.Done(err)
+@@ -2286,6 +2493,8 @@
+ 	}
+ 
+ 	reverter.Success()
++	// A failed post-start hook can invoke Stop, which also needs this lock.
++	release()
+ 
+ 	// Post-start startup hook
+ 	err = d.startupHook(monitor, "post-start")
+@@ -5820,7 +6029,7 @@
+ 		}
+ 
+ 		// Wait for QEMU process to exit and perform device cleanup.
+-		err = d.onStop("stop")
++		err = d.onStop("stop", 0)
+ 		if err != nil {
+ 			op.Done(err)
+ 			return err
+@@ -8964,7 +9173,7 @@
+ 			// starting from the migrated state file or migration state connection.
+ 			d.stateful = true
+ 
+-			err = d.start(true, args.InstanceOperation)
++			err = d.start(true, args.InstanceOperation, false)
+ 			if err != nil {
+ 				return err
+ 			}
+@@ -10328,7 +10537,7 @@
+ 
+ 		// Try and connect to QMP socket until cancelled.
+ 		for {
+-			monitor, err = qmp.Connect(monitorPath.Name(), qemuSerialChardevName, nil, "", d.detachDisk)
++			monitor, err = qmp.Connect(monitorPath.Name(), qemuSerialChardevName, nil, "", d.detachDisk, false)
+ 			// QMP successfully connected or we have been cancelled.
+ 			if err == nil || ctx.Err() != nil {
+ 				break
+--- a/internal/server/instance/drivers/qmp/monitor.go
++++ b/internal/server/instance/drivers/qmp/monitor.go
+@@ -10,8 +10,11 @@
+ 	"slices"
+ 	"strings"
+ 	"sync"
++	"sync/atomic"
+ 	"time"
+ 
++	"golang.org/x/sys/unix"
++
+ 	"github.com/lxc/incus/v6/shared/logger"
+ 	"github.com/lxc/incus/v6/shared/util"
+ )
+@@ -39,6 +42,9 @@
+ // EventVMShutdownReasonDisconnect is used as the reason when the shutdown event is triggered by a QMP disconnect.
+ var EventVMShutdownReasonDisconnect = "disconnect"
+ 
++// GuestResetOriginPID is added to managed guest-reset events by the monitor.
++const GuestResetOriginPID = "guest_reset_origin_pid"
++
+ // EventDiskEjected is used to indicate that a disk device was ejected by the guest.
+ var EventDiskEjected = "DEVICE_TRAY_MOVED"
+ 
+@@ -61,6 +67,8 @@
+ 	serialCharDev  string
+ 	initialized    bool
+ 	detachDisk     func(name string) error
++	guestResetWait atomic.Pointer[<-chan struct{}]
++	guestResetPID  int
+ }
+ 
+ // start handles the background goroutines for event handling and monitoring the ringbuffer.
+@@ -104,6 +112,8 @@
+ 		// Initial read from the ringbuffer.
+ 		go checkBuffer()
+ 
++		deferredGuestReset := false
++
+ 		for {
+ 			// Wait for an event, disconnection or timeout.
+ 			select {
+@@ -128,21 +138,36 @@
+ 				}
+ 
+ 				// Deliver non-empty events to the event handler.
+-				if m.eventHandler != nil && e.Event != "" {
++				if handler := m.eventHandler; handler != nil && e.Event != "" {
+ 					if e.Event == EventVMShutdown {
+ 						// Prefer shutdown event generated by QEMU (contains useful info)
+ 						// and prevent duplicate shutdown event when monitor disconnects.
+ 						m.initialized = false
++						if m.guestResetPID > 0 && e.Data["reason"] == "guest-reset" {
++							if deferredGuestReset {
++								continue
++							}
++
++							deferredGuestReset = true
++							e.Data[GuestResetOriginPID] = m.guestResetPID
++							if ready := m.guestResetWait.Load(); ready != nil {
++								go func() {
++									<-*ready
++									handler(e.Event, e.Data)
++								}()
++								continue
++							}
++						}
+ 					}
+ 
+-					go m.eventHandler(e.Event, e.Data)
++					go handler(e.Event, e.Data)
+ 				}
+ 
+ 				// Event channel is closed, lets disconnect.
+ 				if !more {
+ 					// If disconnection happened unexpectedly then send shutdown event if
+ 					// enabled so that VM devices can be cleaned up on the host.
+-					if m.initialized && m.eventHandler != nil {
++					if !deferredGuestReset && m.initialized && m.eventHandler != nil {
+ 						go m.eventHandler(EventVMShutdown, map[string]any{"reason": EventVMShutdownReasonDisconnect})
+ 					}
+ 
+@@ -286,8 +311,30 @@
+ 	return m.RunJSON(request, resp, logCommand, id)
+ }
+ 
++func peerPID(conn *net.UnixConn) (int, error) {
++	raw, err := conn.SyscallConn()
++	if err != nil {
++		return 0, err
++	}
++
++	var peer *unix.Ucred
++	var peerErr error
++	err = raw.Control(func(fd uintptr) {
++		peer, peerErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
++	})
++	if err != nil {
++		return 0, err
++	}
++
++	if peerErr != nil {
++		return 0, peerErr
++	}
++
++	return int(peer.Pid), nil
++}
++
+ // Connect creates or retrieves an existing QMP monitor for the path.
+-func Connect(path string, serialCharDev string, eventHandler func(name string, data map[string]any), logFile string, detachDisk func(name string) error) (*Monitor, error) {
++func Connect(path string, serialCharDev string, eventHandler func(name string, data map[string]any), logFile string, detachDisk func(name string) error, guestReset bool) (*Monitor, error) {
+ 	monitorsLock.Lock()
+ 	defer monitorsLock.Unlock()
+ 
+@@ -309,6 +356,15 @@
+ 		return nil, err
+ 	}
+ 
++	guestResetPID := 0
++	if guestReset {
++		guestResetPID, err = peerPID(uc)
++		if err != nil {
++			_ = uc.Close()
++			return nil, err
++		}
++	}
++
+ 	qmpConn := &qemuMachineProtocol{uc: uc}
+ 	if logFile != "" && util.PathExists(filepath.Dir(logFile)) {
+ 		qlog, err := newQmpLog(logFile)
+@@ -344,6 +400,7 @@
+ 	monitor.eventHandler = eventHandler
+ 	monitor.serialCharDev = serialCharDev
+ 	monitor.detachDisk = detachDisk
++	monitor.guestResetPID = guestResetPID
+ 
+ 	// Default to generating a shutdown event when the monitor disconnects so that devices can be
+ 	// cleaned up. This will be disabled after a shutdown event is received from QEMU itself to avoid
+@@ -396,6 +453,11 @@
+ 	return m.chDisconnect, nil
+ }
+ 
++// DeferGuestReset waits for startup before handling a guest reset delivered as a shutdown.
++func (m *Monitor) DeferGuestReset(until <-chan struct{}) {
++	m.guestResetWait.Store(&until)
++}
++
+ // SetInitialized enables or disables the on disconnect event.
+ func (m *Monitor) SetInitialized(enable bool) {
+ 	m.initialized = enable

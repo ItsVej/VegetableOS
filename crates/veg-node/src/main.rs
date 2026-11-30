@@ -129,6 +129,14 @@ fn main() -> std::process::ExitCode {
         net::incus_boot()
     } else if args == ["incus-fence"] {
         net::incus_fence()
+    } else if let [command, name] = args.as_slice()
+        && command == "incus-guest-restart-check"
+    {
+        if init::effective_uid().is_ok_and(|uid| uid.trim() == "0") {
+            windows_workspace::guest_restart_check(name)
+        } else {
+            Err("Incus guest restart check requires effective uid 0".into())
+        }
     } else if args == ["monitoring"] {
         monitoring::run()
     } else if args == ["tenant-socket"] {

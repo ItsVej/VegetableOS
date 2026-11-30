@@ -276,8 +276,14 @@ pub(crate) fn lifecycle(start: bool, name: &str) -> Result<Value, String> {
             crate::vsock::check()?;
         }
         match (start, instance["status_code"].as_u64()) {
-            (true, Some(103)) => return Ok("already_running"),
-            (false, Some(102)) => return Ok("ok"),
+            (true, Some(103)) => {
+                stop_requested(name, false)?;
+                return Ok("already_running");
+            }
+            (false, Some(102)) => {
+                stop_requested(name, true)?;
+                return Ok("ok");
+            }
             (true, Some(102)) | (false, Some(103)) => (),
             _ => return Ok("busy"),
         }
@@ -362,6 +368,7 @@ pub(crate) fn set_state(name: &str, start: bool) -> Result<(), String> {
     if start {
         crate::panic::allow_operations()?;
     }
+    stop_requested(name, !start)?;
     let action = if start { "start" } else { "stop" };
     api(
         "PUT",
@@ -369,6 +376,35 @@ pub(crate) fn set_state(name: &str, start: bool) -> Result<(), String> {
         Some(&json!({"action":action,"timeout":60,"force":false,"stateful":false})),
         false,
     )?;
+    Ok(())
+}
+
+fn stop_request_path(name: &str) -> Result<std::path::PathBuf, String> {
+    workspace::validate_name(name)?;
+    Ok(workspace::runtime_directory()?.join(format!("windows-stop-{name}")))
+}
+
+fn stop_requested(name: &str, requested: bool) -> Result<(), String> {
+    let path = stop_request_path(name)?;
+    if requested {
+        std::fs::write(path, b"").map_err(|error| error.to_string())
+    } else {
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+}
+
+pub(crate) fn guest_restart_check(name: &str) -> Result<(), String> {
+    crate::panic::allow_operations()?;
+    if stop_request_path(name)?
+        .try_exists()
+        .map_err(|error| error.to_string())?
+    {
+        return Err("Windows workspace stop requested".into());
+    }
     Ok(())
 }
 
@@ -420,6 +456,13 @@ fn running_pilot_with_drift_can_be_stopped() {
         "isolation_changed"
     );
     assert_eq!(lifecycle(false, "win11-pilot").unwrap()["status"], "ok");
+    assert_eq!(
+        guest_restart_check("win11-pilot").unwrap_err(),
+        "Windows workspace stop requested"
+    );
+    assert!(guest_restart_check("other-workspace").is_ok());
+    stop_requested("win11-pilot", false).unwrap();
+    assert!(guest_restart_check("win11-pilot").is_ok());
     crate::incus::TEST_API.with(|slot| *slot.borrow_mut() = None);
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }
