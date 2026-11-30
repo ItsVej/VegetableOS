@@ -103,15 +103,34 @@ RUN sh /brand/render.sh && cd / && sha256sum --check /brand/vej-pod.sha256
 # the COPY below fails, so an image never ships without it.
 FROM scratch AS workspace-template
 
+# Fedora's Incus packages with the Windows guest restart fix.
+FROM fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80 AS incus-rpms
+ADD --checksum=sha256:9ea643bd88558cfb403b0c3913c8c0d8d4dd022b4550d34319f57cb01a08bdbd \
+    https://kojipkgs.fedoraproject.org/packages/incus/6.23/3.fc44/src/incus-6.23-3.fc44.src.rpm \
+    /tmp/incus.src.rpm
+COPY image/incus-windows-restart.patch /rpmbuild/SOURCES/
+RUN dnf install -y --setopt=install_weak_deps=False rpm-build patch \
+    && dnf builddep -y --setopt=install_weak_deps=False /tmp/incus.src.rpm \
+    && rpm -i --define '_topdir /rpmbuild' /tmp/incus.src.rpm \
+    && sed -i -e '/^Release:/s/$/.veg1/' \
+      -e '/^Patch1002:/a Patch1003: incus-windows-restart.patch' /rpmbuild/SPECS/incus.spec \
+    && rpmbuild -bb --nocheck --define '_topdir /rpmbuild' --define 'debug_package %{nil}' /rpmbuild/SPECS/incus.spec \
+    && mkdir /rpms \
+    && cp /rpmbuild/RPMS/x86_64/incus-6.23-3.fc44.veg1.x86_64.rpm /rpms/incus.rpm \
+    && cp /rpmbuild/RPMS/x86_64/incus-client-6.23-3.fc44.veg1.x86_64.rpm /rpms/incus-client.rpm \
+    && cp /rpmbuild/RPMS/x86_64/incus-agent-6.23-3.fc44.veg1.x86_64.rpm /rpms/incus-agent.rpm
+
 FROM quay.io/fedora/fedora-bootc:44@sha256:21be546e96dd831f5c92ecd0c84ea54205b2659a1724d1efa0b24ba465bc1556 AS host
 LABEL org.opencontainers.image.version="0.1.0-beta"
 RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     --mount=type=bind,from=starship,target=/mnt/starship \
     --mount=type=bind,from=mise,target=/mnt/mise \
+    --mount=type=bind,from=incus-rpms,source=/rpms,target=/mnt/incus \
     --mount=type=bind,source=image/restore-caps.sh,target=/mnt/restore-caps.sh \
     # Native VM support is explicit: Incus's weak dependencies must not decide it.
     dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
-      incus incus-client incus-agent qemu-kvm-core qemu-img edk2-ovmf swtpm xorriso \
+      /mnt/incus/incus.rpm /mnt/incus/incus-client.rpm /mnt/incus/incus-agent.rpm \
+      qemu-kvm-core qemu-img edk2-ovmf swtpm xorriso \
       qemu-audio-spice qemu-char-spice qemu-device-display-virtio-gpu \
       qemu-device-display-virtio-vga qemu-device-usb-redirect \
       # Canopy's console input helper is a local SPICE client on the Incus VM socket.
