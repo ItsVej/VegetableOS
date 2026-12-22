@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 pub(crate) mod theme;
 use std::{
     fs,
-    io::{self, IsTerminal, Read, Write},
+    io::{self, IsTerminal, Read},
     path::{Path, PathBuf},
 };
 use veg_common::{
@@ -603,30 +603,9 @@ fn owner_for(current: Option<&Owner>, plain: bool, fleet: bool) -> Result<Owner>
                             prompt(|| cliclack::log::warning("Console passwords differ"))?;
                             continue;
                         }
-                        let mut child = std::process::Command::new("openssl")
-                            .args(["passwd", "-6", "-stdin"])
-                            .stdin(std::process::Stdio::piped())
-                            .stdout(std::process::Stdio::piped())
-                            .stderr(std::process::Stdio::null())
-                            .spawn()
-                            .map_err(SetupError::Terminal)?;
-                        child
-                            .stdin
-                            .take()
-                            .ok_or("password pipe")?
-                            .write_all(password.as_bytes())
-                            .map_err(SetupError::Terminal)?;
-                        let output = child.wait_with_output().map_err(SetupError::Terminal)?;
-                        if !output.status.success() {
-                            return Err("Password hashing failed".into());
-                        }
-                        owner.password_hash = Some(
-                            String::from_utf8(output.stdout)
-                                .map_err(|_| "Password hashing failed")?
-                                .trim()
-                                .to_owned()
-                                .into(),
-                        );
+                        let salt = veg_common::identity::random_hex(12)?;
+                        let salt = veg_common::release::unhex(&salt)?;
+                        owner.password_hash = Some(console_hash(&password, &salt)?);
                         break;
                     } else if owner.password_hash.is_none() {
                         let confirm_skip = prompt(|| {
@@ -651,6 +630,15 @@ fn owner_for(current: Option<&Owner>, plain: bool, fleet: bool) -> Result<Owner>
             Err(e) => prompt(|| cliclack::log::warning(e))?,
         }
     }
+}
+/// SHA-512 crypt. macOS's openssl cannot make one.
+fn console_hash(password: &str, salt: &[u8]) -> Result<Secret> {
+    use sha_crypt::{PasswordHasher, ShaCrypt};
+    let hash = ShaCrypt::SHA512
+        .hash_password_with_salt(password.as_bytes(), salt)
+        .map_err(|_| "Password hashing failed")?;
+    // 5000 rounds is what an entry without this field means.
+    Ok(hash.to_string().replacen("rounds=5000$", "", 1).into())
 }
 fn target(current: Option<&Target>) -> Result<Target> {
     target_for(current, false)
@@ -1137,17 +1125,6 @@ pub(super) fn target_summary(t: &Target) -> String {
         ),
     }
 }
-fn latest_iso() -> String {
-    fs::read_dir("target")
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(std::result::Result::ok)
-        .map(|e| e.path().join("vegetableos-live.iso"))
-        .filter(|p| p.is_file())
-        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
-        .map_or_else(String::new, |p| p.display().to_string())
-}
 pub(super) fn saved_device_command(iso: &Path, saved: &Path) -> String {
     // The image is already written: never fail the run over this hint, so keep a
     // relative path if the working directory cannot be resolved.
@@ -1311,43 +1288,17 @@ fn output_path(default: &Path) -> Result<PathBuf> {
 }
 const SAVE_QUESTION: &str =
     "Also save these answers as vegos.toml for reuse? It holds the same secrets.";
-fn files(
-    config: &InstallConfig,
-    iso: Option<&Path>,
-    out: Option<&Path>,
-    save: Option<&Path>,
-    device: Option<&Path>,
-) -> Result<(PathBuf, PathBuf, Option<PathBuf>)> {
-    files_for(config, iso, out, save, device, false)
-}
 fn files_for(
     config: &InstallConfig,
-    iso: Option<&Path>,
     out: Option<&Path>,
     save: Option<&Path>,
     device: Option<&Path>,
     fleet: bool,
-) -> Result<(PathBuf, PathBuf, Option<PathBuf>)> {
+) -> Result<(PathBuf, Option<PathBuf>)> {
     note(
         "Step 6 of 7 · Files",
-        "Choose a locally built generic ISO and a new output file.\nExisting files are never overwritten.",
+        "Choose a new file for your installer.\nExisting files are never overwritten.",
     )?;
-    let iso = loop {
-        let default = iso
-            .filter(|p| p.is_file())
-            .map_or_else(latest_iso, |p| p.display().to_string());
-        let path = expand_path(&ask_with_placeholder(
-            "Input generic ISO",
-            &default,
-            "Path to the generic ISO from cargo xtask iso",
-            |s| expand_path(s).is_file(),
-            "Choose an existing ISO file.",
-        )?);
-        match super::validate_input(&path) {
-            Ok(()) => break path,
-            Err(e) => prompt(|| cliclack::log::warning(e))?,
-        }
-    };
     let default_out = out.map_or_else(
         || {
             if fleet {
@@ -1380,7 +1331,7 @@ fn files_for(
     } else {
         None
     };
-    Ok((iso, out, save))
+    Ok((out, save))
 }
 fn config_path(out: &Path, default: Option<&Path>) -> Result<PathBuf> {
     loop {
@@ -1428,7 +1379,6 @@ fn quit(config: &InstallConfig, out: &Path, save: Option<&Path>) -> Result<()> {
 }
 fn change_answer(
     config: &mut InstallConfig,
-    iso: &mut PathBuf,
     out: &mut PathBuf,
     save: &mut Option<PathBuf>,
     plain: bool,
@@ -1446,7 +1396,7 @@ fn change_answer(
                 "Remote access or hub pairing",
                 "Cloudflare for a hub, pairing for a node",
             )
-            .item(6, "Files", "Input ISO, output ISO, saved config")
+            .item(6, "Files", "Output ISO, saved config")
             .interact()
     })?;
     match step {
@@ -1483,7 +1433,7 @@ fn change_answer(
                 (None, Some(adoption(config.adoption.as_ref())?))
             }
         }
-        _ => (*iso, *out, *save) = files(config, Some(iso), Some(out), save.as_deref(), device)?,
+        _ => (*out, *save) = files_for(config, Some(out), save.as_deref(), device, false)?,
     }
     Ok(())
 }
@@ -1517,9 +1467,15 @@ pub(crate) fn finish_progress(bar: Option<cliclack::ProgressBar>, message: &str,
         let _ = cliclack::log::success(message);
     }
 }
+pub(super) fn check_terminal() -> std::result::Result<(), String> {
+    if io::stdin().is_terminal() && io::stderr().is_terminal() {
+        return Ok(());
+    }
+    Err("Guided setup needs a terminal. Pass --config and --out for non-interactive use.".into())
+}
 #[allow(clippy::too_many_lines)]
 pub(super) fn run(
-    iso: Option<&Path>,
+    iso: &Path,
     out: Option<&Path>,
     plain: bool,
     fleet_mode: bool,
@@ -1527,9 +1483,6 @@ pub(super) fn run(
     erased: bool,
     setup_args: &[String],
 ) -> Result<()> {
-    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-        return Err("Guided setup needs a terminal. Pass --iso, --config and --out for non-interactive use.".into());
-    }
     let plain = plain || std::env::var("VEG_PLAIN").as_deref() == Ok("1");
     theme::install(plain);
     prompt(|| {
@@ -1544,7 +1497,7 @@ pub(super) fn run(
         if fleet_mode {
             "Create the installer for a whole fleet: one stick installs every machine.\nIt will hold secrets: treat the ISO and the stick like a password until you scrub it.\nYou will need: owner public keys, Wi-Fi details if not Ethernet, disk rules if the machines are not blank, and a Cloudflare domain. Cloudflare setup runs here on your computer.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
         } else {
-            "Create a personal copy of the generic ISO for ONE machine.\nIt may hold secrets: treat the resulting stick like a password until installed.\nYou will need: an owner public key, the target disk's serial or model if not using a blank disk, Wi-Fi details, and for a hub a Cloudflare domain. Cloudflare setup runs here.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
+            "Create a personal installer for ONE machine.\nIt may hold secrets: treat the resulting stick like a password until installed.\nYou will need: an owner public key, the target disk's serial or model if not using a blank disk, Wi-Fi details, and for a hub a Cloudflare domain. Cloudflare setup runs here.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
         },
     )?;
     let mut fleet = if fleet_mode {
@@ -1589,10 +1542,7 @@ pub(super) fn run(
         initial_cloudflare,
         initial_adoption,
     )?;
-    let (mut iso, mut out, mut save) = files_for(&config, iso, out, None, device, fleet_mode)?;
-    if let Some(path) = device {
-        super::device::preflight(path, Some(&iso))?;
-    }
+    let (mut out, mut save) = files_for(&config, out, None, device, fleet_mode)?;
     if device.is_none() {
         if fs::symlink_metadata(&out).is_ok() {
             return Err("Output already exists; choose a new path.".into());
@@ -1629,7 +1579,7 @@ pub(super) fn run(
 
     loop {
         config.validate()?;
-        let mut body = review(&config, &iso, &out, save.as_deref());
+        let mut body = review(&config, iso, &out, save.as_deref());
         if let Some(f) = &fleet {
             body = body.lines().skip(1).collect::<Vec<_>>().join("\n");
             let nodes = f.count.saturating_sub(1);
@@ -1702,7 +1652,7 @@ pub(super) fn run(
                             .item(2, "Install target", "Blank, serial or rule")
                             .item(3, "Network", "Ethernet or Wi-Fi")
                             .item(4, "Hub remote access", "Cloudflare settings for the hub")
-                            .item(5, "Files", "Input, output and saved answers")
+                            .item(5, "Files", "Output and saved answers")
                             .interact()
                     })?;
                     match choice {
@@ -1749,18 +1699,12 @@ pub(super) fn run(
                             config.cloudflare = imported_hub.as_ref().map(|b| b.cloudflare.clone());
                         }
                         _ => {
-                            (iso, out, save) = files_for(
-                                &config,
-                                Some(&iso),
-                                Some(&out),
-                                save.as_deref(),
-                                device,
-                                true,
-                            )?;
+                            (out, save) =
+                                files_for(&config, Some(&out), save.as_deref(), device, true)?;
                         }
                     }
                 } else {
-                    change_answer(&mut config, &mut iso, &mut out, &mut save, plain, device)?;
+                    change_answer(&mut config, &mut out, &mut save, plain, device)?;
                 }
             }
             _ => {
@@ -1796,7 +1740,7 @@ pub(super) fn run(
                 },
                 false,
             );
-            let prepared = super::device::prepare(&iso, &text);
+            let prepared = super::device::prepare(iso, &text);
             finish_progress(
                 spinner,
                 if prepared.is_ok() {
@@ -1870,7 +1814,7 @@ pub(super) fn run(
                 true,
             );
             let mut last_percent = 0;
-            let written = super::personalize_text_deferred(&iso, &text, &out, |done, total| {
+            let written = super::personalize_text_deferred(iso, &text, &out, |done, total| {
                 let percent = done * 100 / total.max(1);
                 if let Some(bar) = &spinner {
                     bar.set_position(percent);
@@ -1936,7 +1880,7 @@ pub(super) fn run(
             eprintln!(
                 "\nTo write the stick from this computer, replace /dev/sdX with its device name:"
             );
-            println!("{}", saved_device_command(&iso, path));
+            println!("{}", saved_device_command(iso, path));
         }
         if let Some(next) = next {
             println!("{}", next.as_str());
@@ -2114,6 +2058,19 @@ mod tests {
         assert_eq!(
             super::super::fat::image(&encoded).unwrap(),
             super::super::fat::image(&encoded).unwrap()
+        );
+    }
+
+    #[test]
+    fn console_password_hash_matches_openssl() {
+        // printf %s 'correct horse' | openssl passwd -6 -stdin -salt V/WNdVLNY/mQVl4R
+        let hash = console_hash("correct horse", b"a fixed salt").unwrap();
+        assert!(veg_common::install_config::valid_password_hash(
+            hash.expose()
+        ));
+        assert_eq!(
+            hash.expose(),
+            "$6$V/WNdVLNY/mQVl4R$opy6eJVj7JkVuwCk2euU4Z1xM0E15E0Cf5UTCfeyrYdjYRhks17Ly53NHkHzKjPxBiHMLANBBI.1yKRFeHFGC1"
         );
     }
 

@@ -229,7 +229,8 @@ pub fn prepare(
     ),
     String,
 > {
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    // /tmp is often memory, too small for a whole installer.
+    let dir = tempfile::tempdir_in("/var/tmp").map_err(|e| e.to_string())?;
     let image = dir.path().join("fleet.iso");
     let (_, next) = personalize_text_deferred(input, text, &image, |_, _| {})?;
     Ok((dir, image, next))

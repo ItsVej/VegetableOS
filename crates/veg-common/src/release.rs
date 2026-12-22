@@ -7,6 +7,13 @@ pub const KEYS: &str = include_str!("../../../releases/keys.json");
 /// Largest accepted ISO: below 8 GiB (decisions 63 and 80). The image ships the workspace
 /// template; while the repository is private, media come from an owner-supplied source.
 pub const MAX_ISO_SIZE: u64 = 8 * 1024 * 1024 * 1024 - 1;
+/// GitHub refuses release files of 2 GiB, so the ISO is published in parts of this size.
+/// The signed size gives their number, and the signed checksum covers them joined.
+pub const ISO_PART: u64 = 1024 * 1024 * 1024;
+#[must_use]
+pub fn iso_part_name(index: u64) -> String {
+    format!("vegetableos-live.iso.part{index}")
+}
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseKey {

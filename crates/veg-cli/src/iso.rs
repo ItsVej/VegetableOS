@@ -11,12 +11,20 @@ use zeroize::Zeroizing;
 use crate::fat;
 mod github;
 pub(crate) mod wizard;
-use std::sync::atomic::{AtomicBool, Ordering};
-static INTERRUPTED: AtomicBool = AtomicBool::new(false);
-fn install_interrupt_handler() -> Result<(), String> {
-    ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed)).map_err(|e| e.to_string())
+use std::sync::{
+    Arc, LazyLock,
+    atomic::{AtomicBool, Ordering},
+};
+static INTERRUPTED: LazyLock<Arc<AtomicBool>> = LazyLock::new(Arc::default);
+/// Ctrl-C asks the running step to stop cleanly. Calling this twice is harmless.
+pub(crate) fn install_interrupt_handler() -> Result<(), String> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    for signal in [SIGHUP, SIGINT, SIGTERM] {
+        signal_hook::flag::register(signal, Arc::clone(&INTERRUPTED)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
-fn check_interrupted() -> Result<(), String> {
+pub(crate) fn check_interrupted() -> Result<(), String> {
     if INTERRUPTED.load(Ordering::Relaxed) {
         Err("Setup cancelled. No partial ISO was kept.".into())
     } else {
@@ -27,7 +35,7 @@ fn check_interrupted() -> Result<(), String> {
 const INSTALLER: u32 = 3;
 /// Where an ISO names its application: the primary volume descriptor.
 const APPLICATION: u64 = 16 * 2048 + 574;
-fn validate_input(path: &Path) -> Result<(), String> {
+pub(crate) fn validate_input(path: &Path) -> Result<(), String> {
     let mut source = File::open(path).map_err(|e| e.to_string())?;
     let mut application = [0; 128];
     source
@@ -61,7 +69,7 @@ fn save_config(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|e| e.error.to_string())?;
     Ok(())
 }
-pub const USAGE: &str = "usage: veg iso personalize [--iso <generic>] [--config <vegos.toml>] [--hub-block <hub.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--fleet] [--plain] [--force-wipe] | veg iso inspect <iso> | veg iso scrub [--full] <device|iso>";
+pub const USAGE: &str = "usage: veg iso personalize [--iso <installer>] [--config <vegos.toml>] [--hub-block <hub.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--fleet] [--plain] [--force-wipe] | veg iso inspect <iso> | veg iso scrub [--full] <device|iso>";
 #[cfg(test)]
 use veg_common::media::{BASIC_DATA, number};
 use veg_common::media::{Partition, locate, read_config};
@@ -268,7 +276,7 @@ fn personalize(
     }
     Ok(())
 }
-/// Where an installer comes from and goes to.
+/// Where an installer comes from and goes to. Without an ISO, `veg` downloads the newest.
 #[derive(Default)]
 pub(crate) struct Media<'a> {
     iso: Option<&'a Path>,
@@ -292,8 +300,8 @@ impl<'a> Media<'a> {
                 return Err(USAGE.into());
             }
         }
-        if media.iso.is_none() || media.out.is_none() && media.device.is_none() {
-            return Err("say which --iso to use, and --out or --device to write to".into());
+        if media.out.is_none() && media.device.is_none() {
+            return Err("say where to write to: --out or --device".into());
         }
         media.check_arguments()?;
         Ok(media)
@@ -327,8 +335,14 @@ impl<'a> Media<'a> {
         Ok(())
     }
     pub(crate) fn write(&self, text: &str) -> Result<(), String> {
-        let iso = self.iso.ok_or(USAGE)?;
         install_interrupt_handler()?;
+        let downloaded;
+        let iso = if let Some(iso) = self.iso {
+            iso
+        } else {
+            downloaded = crate::download::installer()?;
+            &downloaded
+        };
         if let Some(device) = self.device {
             return device::personalize(iso, text, device, self.erase.is_some());
         }
@@ -726,8 +740,14 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     if hub.is_some() && config.is_none() {
         return Err("--hub-block requires --config; the wizard imports at Step 5".into());
     }
-    if config.is_some() && (iso.is_none() || (out.is_none() && device.is_none())) {
-        return Err(USAGE.into());
+    if config.is_some() && out.is_none() && device.is_none() {
+        return Err("say where to write to: --out or --device".into());
+    }
+    if config.is_none() {
+        if force_wipe {
+            return Err("--force-wipe requires --config".into());
+        }
+        wizard::check_terminal()?;
     }
     let media = Media {
         iso,
@@ -740,6 +760,17 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         preflight_config(&load_config(path, hub)?, fleet)?;
     }
     media.preflight()?;
+    // Before any question or Cloudflare change, so a failed download costs no answers.
+    let downloaded;
+    let iso = if let Some(iso) = iso {
+        iso
+    } else {
+        downloaded = crate::download::installer()?;
+        &downloaded
+    };
+    if let Some(path) = device {
+        device::preflight(path, Some(iso))?;
+    }
     crate::cloudflare::INLINE_ARGS.with(|a| a.borrow_mut().clone_from(&setup_args));
     install_interrupt_handler()?;
     let generated;
@@ -762,21 +793,11 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             if fleet && !is_fleet {
                 return Err("--fleet needs a version 2 config".into());
             }
-            device::personalize(iso.ok_or(USAGE)?, &text, device, erase.is_some())
+            device::personalize(iso, &text, device, erase.is_some())
         } else {
-            personalize(
-                iso.ok_or(USAGE)?,
-                config,
-                out.ok_or(USAGE)?,
-                fleet,
-                hub,
-                force_wipe,
-            )
+            personalize(iso, config, out.ok_or(USAGE)?, fleet, hub, force_wipe)
         }
     } else {
-        if force_wipe {
-            return Err("--force-wipe requires --config".into());
-        }
         wizard::run(iso, out, plain, fleet, device, erase.is_some(), &setup_args)
             .map_err(|e| e.to_string())
     }
@@ -784,10 +805,17 @@ fn run_inner(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests;
 
-// The CLI targets Linux; use the native UTC formatter without another library.
+// The system's own formatter, without another library. GNU and macOS spell it differently.
 pub(crate) fn utc_date(seconds: u64) -> String {
+    let time = if cfg!(target_os = "macos") {
+        ["-r".into(), seconds.to_string()]
+    } else {
+        ["-d".into(), format!("@{seconds}")]
+    };
     std::process::Command::new("date")
-        .args(["-u", "-d", &format!("@{seconds}"), "+%Y-%m-%d %H:%M UTC"])
+        .arg("-u")
+        .args(time)
+        .arg("+%Y-%m-%d %H:%M UTC")
         .output()
         .ok()
         .filter(|o| o.status.success())

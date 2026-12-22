@@ -107,6 +107,9 @@ describe("configurator release availability and stage gating", () => {
         get(name: string) {
           return mockFiles.get(name);
         }
+        getAll(name: string) {
+          return [this.get(name)];
+        }
       } as unknown as typeof FormData,
     );
 
@@ -147,6 +150,9 @@ describe("configurator release availability and stage gating", () => {
       class {
         get(name: string) {
           return mockFiles.get(name);
+        }
+        getAll(name: string) {
+          return [this.get(name)];
         }
       } as unknown as typeof FormData,
     );
@@ -285,6 +291,9 @@ describe("configurator personalisation form validation", () => {
         get(name: string) {
           return mockFiles.get(name);
         }
+        getAll(name: string) {
+          return [this.get(name)];
+        }
       } as unknown as typeof FormData,
     );
     try {
@@ -342,6 +351,9 @@ describe("configurator personalisation form validation", () => {
           get(name: string) {
             return mockFiles.get(name);
           }
+          getAll(name: string) {
+            return [this.get(name)];
+          }
         } as unknown as typeof FormData,
       );
       try {
@@ -370,6 +382,9 @@ describe("configurator personalisation form validation", () => {
       class {
         get(name: string) {
           return mockFiles.get(name);
+        }
+        getAll(name: string) {
+          return [this.get(name)];
         }
       } as unknown as typeof FormData,
     );

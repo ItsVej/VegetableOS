@@ -1,5 +1,6 @@
 //! The veg command-line interface.
 mod cloudflare;
+mod download;
 mod fat;
 mod instructions;
 mod iso;

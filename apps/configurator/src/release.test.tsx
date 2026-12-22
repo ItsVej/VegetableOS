@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import keys from "../../../fixtures/releases/keys.json";
 import pinnedKeys from "../../../releases/keys.json";
 import { App } from "./app";
-import { MAX_ISO_SIZE, verifyRelease } from "./release";
+import { joinIso, MAX_ISO_SIZE, verifyRelease } from "./release";
 
 const media = vi.hoisted(() => ({
   locate: vi.fn().mockResolvedValue({}),
@@ -54,6 +54,9 @@ it.each([
     class {
       get(name: string) {
         return files[name];
+      }
+      getAll(name: string) {
+        return [this.get(name)];
       }
     } as unknown as typeof FormData,
   );
@@ -178,4 +181,17 @@ it.each([2, 3])("verifies format %i metadata and refuses a swapped digest", asyn
       blob(sig),
     ),
   ).rejects.toThrow("Release signature refused");
+});
+
+it("joins the parts of a release before it checks them", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  vi.stubGlobal("File", NodeFile);
+  const bytes = readFileSync("../../fixtures/releases/good.iso");
+  const part = (index: number, from: number, to?: number) =>
+    new NodeFile([bytes.subarray(from, to)], `vegetableos-live.iso.part${index}`) as unknown as File;
+  const parts = [part(2, 20), part(0, 0, 10), part(1, 10, 20)];
+  const check = (iso?: File) => verifyRelease(keys, iso as File, fixture("good.json"), fixture("good.sig"));
+  expect(await check(joinIso(parts))).toBe("v0.0.0-test");
+  await expect(check(joinIso(parts.slice(1)))).rejects.toThrow("ISO checksum mismatch");
+  expect(joinIso([])).toBeUndefined();
 });

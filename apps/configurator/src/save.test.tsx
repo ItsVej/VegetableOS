@@ -30,6 +30,9 @@ async function prepare() {
       get(name: string) {
         return data.get(name);
       }
+      getAll(name: string) {
+        return [this.get(name)];
+      }
     } as unknown as typeof FormData,
   );
   fireEvent.click(screen.getByLabelText(/I understand the stick/));

@@ -140,8 +140,8 @@ refuses, Canopy shows its reason. This template refresh moves that workspace to 
 release's signed workspace template. Format 3 adds an optional-in-older-formats
 `workspace_template` object containing `version` and an immutable Incus image
 `digest` (`sha256:…`); formats 1 and 2 remain verifiable and report that no
-workspace template is available. Pass a JSON object with these two fields to `cargo xtask release manifest` or
-`publish` with `--workspace-template PATH` to include it before signing.
+workspace template is available. Pass a JSON object with these two fields to `cargo xtask release manifest`
+with `--workspace-template PATH` to include it before signing.
 Member machines install the hub's imported copy of this alias automatically and
 check its size and SHA-256. Refresh still requires that copy's Incus fingerprint
 to match the signed digest. Import the signed image on the hub before refreshing;
@@ -175,7 +175,7 @@ origin). `--os-only` prepares an OS approval and prints the dashboard link;
 `--workspaces-only` selects workspace maintenance. `--yes` never authorizes OS
 changes. Owner HTTP authentication is still required; if the CLI cannot reach an
 authenticated owner API, use the dashboard. The optional `VEG_OWNER_COOKIE_FILE` supplies the already authenticated owner browser session cookies as one Cookie header from a private 0600 file owned by the calling user. Keep it on the owner computer or node only; never put it in a workspace, source checkout or ledger. Expired sessions must be renewed through dashboard sign-in. `--self` verifies the configured release
-(`VEG_RELEASE_SOURCE`, default as above). Format-1 manifests list no CLI artifact, so the CLI explains that limitation. Format 2 may list platform binaries with signed sizes, SHA-256 digests and release asset URLs. Self-update verifies the chosen artifact before atomically replacing the binary; absent platforms leave it intact.
+(`VEG_RELEASE_SOURCE`, default as above). Format-1 manifests list no CLI artifact, so the CLI explains that limitation. Format 2 may list platform binaries with signed sizes, SHA-256 digests and release asset URLs. Self-update verifies the chosen artifact before atomically replacing the binary, and refuses a release that is older than the running one; absent platforms leave it intact.
 
 ## Approval timing and failure recovery
 

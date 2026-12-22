@@ -122,22 +122,22 @@ pub fn run(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// When this command's source was committed; `cargo xtask release cli` sets it.
+pub(crate) const COMMITTED: Option<&str> = option_env!("VEG_COMMITTED");
+/// An older release is signed as well, so a source that fell behind must not bring it back.
+pub(crate) fn newer(created: &str, committed: Option<&str>) -> Result<(), String> {
+    // Both have the same UTC format, so text order is time order.
+    if committed.is_some_and(|committed| created <= committed) {
+        return Err(format!(
+            "The release that was found is from {created}, older than this veg. Nothing was changed."
+        ));
+    }
+    Ok(())
+}
 fn self_update(args: &[String]) -> Result<(), String> {
-    use std::{
-        fs,
-        io::{Read, Write},
-        os::unix::fs::PermissionsExt,
-    };
-    let source = std::env::var("VEG_RELEASE_SOURCE")
-        .unwrap_or_else(|_| veg_common::updates::DEFAULT_SOURCE.into());
-    let (bytes, sig) = veg_common::updates::read_source(&source)?;
-    let m = veg_common::release::verify(&bytes, &sig).map_err(|e| {
-        if e == "no release key pinned" {
-            "no release key pinned yet".into()
-        } else {
-            e
-        }
-    })?;
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let release = crate::download::Release::latest()?;
+    let m = &release.manifest;
     let platform = format!(
         "{}-{}",
         std::env::consts::ARCH,
@@ -160,7 +160,13 @@ fn self_update(args: &[String]) -> Result<(), String> {
         );
         return Ok(());
     };
-    println!("CLI update: {} for {platform}", m.tag);
+    newer(&m.created, COMMITTED)?;
+    println!(
+        "CLI update: {} of {} for {platform}. This veg is from {}.",
+        m.tag,
+        m.created,
+        COMMITTED.unwrap_or("a source checkout")
+    );
     if args.iter().any(|a| a == "--check") {
         return Ok(());
     }
@@ -176,27 +182,8 @@ fn self_update(args: &[String]) -> Result<(), String> {
     }
     let binary = std::env::current_exe().map_err(|e| e.to_string())?;
     let parent = binary.parent().ok_or("CLI directory unavailable")?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    let mut input: Box<dyn Read> = if source.starts_with("https://") {
-        Box::new(
-            ureq::get(&artifact.url)
-                .call()
-                .map_err(|e| e.to_string())?
-                .into_body()
-                .into_reader(),
-        )
-    } else {
-        let path = std::path::Path::new(source.strip_prefix("file://").unwrap_or(&source));
-        let dir = if path.is_dir() {
-            path
-        } else {
-            path.parent().ok_or("release directory missing")?
-        };
-        Box::new(fs::File::open(dir.join(format!("veg-{platform}"))).map_err(|e| e.to_string())?)
-    };
-    std::io::copy(&mut input.by_ref().take(artifact.size + 1), &mut tmp)
-        .map_err(|e| e.to_string())?;
-    tmp.flush().map_err(|e| e.to_string())?;
+    let tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
+    release.file(&format!("veg-{platform}"), artifact.size, tmp.as_file())?;
     if veg_common::release::checksum(fs::File::open(tmp.path()).map_err(|e| e.to_string())?)?
         != (artifact.size, artifact.sha256.clone())
     {
@@ -316,6 +303,13 @@ fn stopped(row: &Value) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_older_signed_release_never_replaces_this_command() {
+        let created = "2026-12-23T10:00:00Z";
+        assert!(newer(created, None).is_ok());
+        assert!(newer(created, Some("2026-12-22T23:59:59Z")).is_ok());
+        assert!(newer(created, Some("2026-12-23T10:00:01Z")).is_err());
+    }
     #[test]
     fn fleet_update_follow_stops_on_failed_undo_or_rollout() {
         for row in [
