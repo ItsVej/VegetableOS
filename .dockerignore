@@ -90,6 +90,8 @@ apps/*
 !apps/ui/**
 apps/ui/node_modules
 apps/ui/dist
+apps/ui/test-results
+apps/ui/playwright-report
 !crates/veg-hub/openapi.json
 apps/ui/.env
 apps/ui/.env.*

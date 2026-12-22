@@ -36,6 +36,31 @@ HSTS (`max-age=31536000`). HSTS does not depend on Cloudflare configuration; its
 edge HSTS setting has not been verified here. Public-key credential get/create are
 self-only and unrelated listed browser capabilities are disabled.
 
+## Browser harness
+
+`pnpm --filter ui browser` builds the UI and drives the Chromium already on the machine
+(`CANOPY_CHROMIUM` overrides the path) through every main screen at phone and desktop width, in
+light and dark. Each screen gets a screenshot and an axe-core run in the real browser, where
+contrast and layout can be judged. Nothing is downloaded.
+
+By default the suite starts `e2e/fixture-server.ts`: the built shell behind the hub's own
+security headers, read from `crates/veg-hub/src/static.rs`, plus an invented owner API typed
+against `src/lib/api.gen.ts`. Each test gets its own garden in a named scenario (`normal`,
+`empty`, `attention`, `stale`, `many`, `signed-out`, `unclaimed`, `hung`, `unreachable`) and can
+change it while the page is open. `pnpm --filter ui browser:serve` serves the same garden for a
+person: open `/__fixture/use/attention` to pick a scenario.
+
+| Variable | Meaning |
+| --- | --- |
+| `CANOPY_BASE_URL` | Drive a real hub instead of the fixture. Scenario tests skip; the `real hub` tests run. |
+| `CANOPY_STORAGE_STATE` | Playwright storage-state file holding the owner session for that hub. |
+| `CANOPY_INSECURE_TLS=1` | Accept a bench hub's private certificate. |
+| `CANOPY_EVIDENCE` | Where screenshots, axe findings and traces go. Default `test-results/`. |
+| `CANOPY_STAGE` | Sub-folder for this run, such as `before` or `after`. Default `current`. |
+
+Passkey ceremonies need the exact HTTPS origin, so the fixture never signs in for you. Keep
+evidence outside the tracked tree.
+
 ## Founder phone evidence (pending)
 
 The parent review record must record the date, phone/browser, exact HTTPS origin
