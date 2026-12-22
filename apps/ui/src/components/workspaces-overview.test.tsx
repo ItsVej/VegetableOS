@@ -42,7 +42,7 @@ it("keeps reachable machines visible and links to workspace setup", async () => 
     </QueryClientProvider>,
   );
   expect(await screen.findByRole("heading", { name: "demo" })).toBeVisible();
-  expect(await screen.findByText(/listing unavailable/)).toHaveAttribute("role", "alert");
+  expect(await screen.findByText(/Pea is offline\. Has not reported yet\./)).toHaveAttribute("role", "alert");
   expect(screen.queryByRole("heading", { name: "Workspace access" })).not.toBeInTheDocument();
   expect(fetcher.mock.calls.every(([url]) => !url.endsWith("/workspace-access"))).toBe(true);
   expect(container.querySelector("table")).toBeNull();

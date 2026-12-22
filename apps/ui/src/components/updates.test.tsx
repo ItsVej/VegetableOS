@@ -259,7 +259,7 @@ it("shows why a rollout stopped and what happened to each machine", async () => 
   expect(screen.getByText(/1 of 2 machines is on v2/)).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent("demo on Garlic is frozen. Thaw it before updating.");
   expect(screen.getByText("Healthy on v2")).toBeVisible();
-  expect(screen.getByText("Went back to v1. It's safe.")).toBeVisible();
+  expect(screen.getByText("Went back to v1. It's safe, and you can approve the update again.")).toBeVisible();
   expect(screen.getByText("Update stopped")).toBeVisible();
   expect(screen.getByRole("progressbar")).toHaveAttribute("data-tone", "stopped");
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));

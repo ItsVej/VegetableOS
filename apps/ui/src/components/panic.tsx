@@ -30,7 +30,8 @@ export function Panic({
   return (
     <div>
       <Button
-        aria-label={node ? `Frost ${machineName || node}` : "Frost everything"}
+        // The icon alone needs a name; the full button is named by the words it shows.
+        aria-label={compact ? "Frost everything" : undefined}
         className={compact ? "panic-icon" : "panic-entry"}
         ref={trigger}
         variant="destructive"
@@ -42,7 +43,7 @@ export function Panic({
         </svg>
         {!compact && (
           <span>
-            Frost {machineName || node || "everything"}
+            Frost {machineName || node || "everything"}{" "}
             <small>
               {node ? `Stops every agent on ${machineName || node}` : "Stops every agent at once"}
             </small>

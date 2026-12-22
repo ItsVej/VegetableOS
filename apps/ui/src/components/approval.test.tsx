@@ -81,20 +81,20 @@ beforeAll(() => {
 it("panic is one-way and requires confirmation; cancellation restores focus", async () => {
   const run = vi.fn().mockResolvedValue({ contained: true });
   render(<Panic run={run} />);
-  const trigger = screen.getAllByRole("button", { name: "Frost everything" }).at(-1)!;
+  const trigger = screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!;
   fireEvent.click(trigger);
   expect(run).not.toHaveBeenCalled();
   expect(screen.getByRole("alertdialog")).toHaveTextContent("Thawing needs your passkey");
   expect(screen.getByRole("alertdialog")).toHaveTextContent("no automatic rollback");
   await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
   fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Tab", shiftKey: true });
-  expect(screen.getAllByRole("button", { name: "Frost everything" }).at(-1)!).toHaveFocus();
-  fireEvent.keyDown(screen.getAllByRole("button", { name: "Frost everything" }).at(-1)!, { key: "Tab" });
+  expect(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!).toHaveFocus();
+  fireEvent.keyDown(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!, { key: "Tab" });
   expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(trigger).toHaveFocus());
   fireEvent.click(trigger);
-  fireEvent.click(screen.getAllByRole("button", { name: "Frost everything" }).at(-1)!);
+  fireEvent.click(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!);
   await waitFor(() => expect(run).toHaveBeenCalledOnce());
   expect(await screen.findByRole("status")).toHaveTextContent("Frost requested");
   expect(screen.getByRole("status")).toHaveFocus();

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError, type Pending, request } from "@/lib/api";
 import {
   config,
@@ -8,6 +8,7 @@ import {
   signOperation,
   proveReplacement,
 } from "@/lib/passkey";
+import { when } from "@/lib/age";
 import { Button } from "./ui/button";
 
 type Candidate = { rp: string; origin: string; credential: { cred_id: string } };
@@ -47,6 +48,28 @@ export function ReplacePasskey() {
   const [states, setStates] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  // Whether the hub holds a replacement that was started earlier. Asked once, and only when this
+  // browser has none of its own; nothing is offered to resume unless there is something to resume.
+  const [resumable, setResumable] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: asked once, on arrival
+  useEffect(() => {
+    if (recovery) return;
+    let live = true;
+    void action({ action: "resume" })
+      .then((value) => {
+        const record = value as { oldId?: string; nodes?: string[] } | null;
+        if (live) setResumable(!!record?.oldId && Array.isArray(record.nodes) && record.nodes.length > 0);
+      })
+      .catch(() => undefined);
+    void action({ action: "archives" })
+      .then((value) => {
+        if (live && Array.isArray(value)) setArchives(value as typeof archives);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
   async function run(fn: () => Promise<void>) {
     setBusy(true);
     setMessage("");
@@ -185,10 +208,9 @@ export function ReplacePasskey() {
     <section aria-label="Replace my passkey">
       <h2>Replace my passkey</h2>
       <p>
-        Keep both passkeys until every machine confirms replacement. Each replaced machine refuses the old
-        passkey immediately.
+        Move to a new passkey, for example on a new phone. Keep both until every machine confirms the new one:
+        a machine refuses the old passkey as soon as it switches.
       </p>
-      <p>A lost current passkey requires trusted console recovery; a signed-in session cannot replace it.</p>
       {!recovery ? (
         <Button disabled={busy} onClick={() => void run(start)}>
           Create replacement passkey
@@ -230,7 +252,7 @@ export function ReplacePasskey() {
           </a>
         </>
       )}
-      {!recovery && (
+      {!recovery && resumable && (
         <Button
           variant="outline"
           disabled={busy}
@@ -297,9 +319,7 @@ export function ReplacePasskey() {
       {busy && <p role="status">Working…</p>}
       {recovery && (
         <>
-          {recovery.expires && (
-            <p>Last batch expires: {new Date(recovery.expires * 1000).toLocaleString()}</p>
-          )}
+          {recovery.expires && <p>Last batch expires {when(recovery.expires * 1000)}.</p>}
           <p>
             Abandoning keeps every machine’s current key and archives this public record. It never rolls a
             machine back. Wait until the last batch expires, then confirm with the hub’s current passkey.
@@ -350,6 +370,8 @@ export function ReplacePasskey() {
           variant="outline"
           onClick={() => {
             localStorage.removeItem(storage);
+            // The hub still holds what this browser just forgot.
+            setResumable(true);
             setRecovery(null);
             setPending(null);
             setCancel(null);
@@ -357,17 +379,6 @@ export function ReplacePasskey() {
           }}
         >
           Discard this browser’s cached view
-        </Button>
-      )}
-      {!recovery && (
-        <Button
-          variant="ghost"
-          disabled={busy}
-          onClick={() =>
-            void run(async () => setArchives((await action({ action: "archives" })) as typeof archives))
-          }
-        >
-          Archived replacements
         </Button>
       )}
       {!recovery &&
@@ -396,6 +407,12 @@ export function ReplacePasskey() {
           </Button>
         ))}
       <p role="status">{message}</p>
+      {!recovery && (
+        <p className="help">
+          Lost your passkey? A signed-in browser cannot replace it. Recovery happens at the hub itself, with
+          its own screen and keyboard.
+        </p>
+      )}
     </section>
   );
 }

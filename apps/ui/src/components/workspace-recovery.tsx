@@ -1,3 +1,4 @@
+import { when } from "@/lib/age";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { request } from "@/lib/api";
@@ -71,14 +72,12 @@ export function WorkspaceRecovery({ node, workspace }: { node: string; workspace
               <li key={s.name}>
                 <span>
                   <strong>{kinds[s.kind] ?? "Checkpoint"}</strong>{" "}
-                  <time dateTime={new Date(s.created * 1000).toISOString()}>
-                    {new Date(s.created * 1000).toLocaleString()}
-                  </time>
+                  <time dateTime={new Date(s.created * 1000).toISOString()}>{when(s.created * 1000)}</time>
                 </span>
                 <Button
                   variant="outline"
                   size="sm"
-                  aria-label={`Restore checkpoint from ${new Date(s.created * 1000).toLocaleString()}`}
+                  aria-label={`Restore checkpoint from ${when(s.created * 1000)}`}
                   disabled={Boolean(busy)}
                   onClick={() => void run(`restore:${s.name}`, { snapshot: s.name })}
                 >

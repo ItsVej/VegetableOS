@@ -11,7 +11,7 @@ import { Button } from "./ui/button";
 import { useMachineNames } from "./vegetables";
 import { ActionMessages, useWorkspaceAction } from "./workspace-action";
 import { type NetworkPolicy, useWorkspaceNetwork } from "./workspace-network";
-import { StatusPill } from "./workspace-status";
+import { StatusPill, shownState } from "./workspace-status";
 
 export type Tab = "setup" | "terminal" | "desktop" | "agent-context" | "network" | "settings";
 export type Workspace = NonNullable<Setup["workspaces"]>[number];
@@ -39,10 +39,6 @@ export function useWorkspace(node: string, name: string) {
     /** A start the hub is still waiting on for this workspace. */
     starting: listing.data?.operations?.some((o) => o.workspace === name && o.action === "start") === true,
   };
-}
-export function useIsHub(node: string) {
-  const machines = useMachines();
-  return machines.data?.some((m) => m.node === node && m.role === "hub") === true;
 }
 export function WorkspacePage({
   node,
@@ -79,7 +75,10 @@ export function WorkspacePage({
         <div className="workspace-title">
           <h1>{shownName}</h1>
           <StatusPill
-            state={selected?.state ?? (listing.isPending ? "Checking…" : "Unknown")}
+            state={
+              shownState(selected?.state, listing.data?.frozen) ??
+              (listing.isPending ? "Checking…" : "Unknown")
+            }
             busy={action.busy}
             busyLabel={action.action === "start" ? "Starting…" : "Stopping…"}
           />

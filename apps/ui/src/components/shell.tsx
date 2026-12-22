@@ -216,13 +216,12 @@ function ShellContent() {
       </a>
       <aside className="sidebar">
         <div className="sidebar-inner">
-          <a className="brand" href="/workspaces" aria-label="Canopy home">
+          <a className="brand" href="/workspaces" aria-label="Canopy VegetableOS home">
             <span className="brand-mark" aria-hidden="true">
               <Icon />
             </span>
             <span className="brand-text">
-              <strong>Canopy</strong>
-              <small>VegetableOS</small>
+              <strong>Canopy</strong> <small>VegetableOS</small>
             </span>
           </a>
           <nav aria-label="Main">{navigation}</nav>
@@ -234,7 +233,7 @@ function ShellContent() {
           </div>
         </div>
       </aside>
-      <div className="topbar">
+      <header className="topbar">
         <a className="brand" href="/workspaces" aria-label="Canopy home">
           <span className="brand-mark" aria-hidden="true">
             <Icon />
@@ -246,7 +245,7 @@ function ShellContent() {
           run={() => api.post("/owner/panic")}
           onSettled={() => void client.invalidateQueries({ queryKey: ["start-work"] })}
         />
-      </div>
+      </header>
       <div id="main-content" className="page" tabIndex={-1} data-hub={stale ? "stale" : undefined}>
         <HubLinkNotice />
         <Outlet />

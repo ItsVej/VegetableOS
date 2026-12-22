@@ -61,12 +61,23 @@ export function Models() {
   const refreshError = inventory.isError || route.isError || machines.isError;
   return (
     <div>
-      <header className="models-header">
-        <h1 id="models-title">Models</h1>
-        <p className="muted">
-          Provider accounts stay on your hub. Turning on a model route needs your passkey.
-        </p>
+      <header className="page-head">
+        <div>
+          <h1 id="models-title">Models</h1>
+          <p className="subtitle">
+            Provider accounts stay on your hub. Turning on a model route needs your passkey.
+          </p>
+        </div>
       </header>
+      {route.data?.chatgpt?.state === "done" && route.data.workspaces?.length === 0 && (
+        // First run: the account is connected and nothing has been created yet. Point the way back.
+        <p className="next-step">
+          <span>Your account is connected. Next, create your first workspace.</span>
+          <a className="button-primary" href="/workspaces">
+            Create a workspace
+          </a>
+        </p>
+      )}
       {refreshError && (
         <p className="notice" role="status">
           {(inventory.isError && !data) ||

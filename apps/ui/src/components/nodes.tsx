@@ -1,5 +1,5 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { api, request } from "@/lib/api";
 import { visibleText } from "@/lib/approval";
 import { spaced } from "@/lib/utils";
@@ -15,7 +15,7 @@ import { StartWork } from "./start-work";
 import { Button } from "./ui/button";
 import { type Machine, VegIcon } from "./vegetables";
 import { ActionMessages, useWorkspaceAction, WorkspaceAction } from "./workspace-action";
-import { StatusPill } from "./workspace-status";
+import { StatusPill, shownState } from "./workspace-status";
 
 const machineState = (state: string) => (state.toLowerCase() === "ready" ? "Online" : state);
 const stateClass = (state?: string) => {
@@ -27,7 +27,7 @@ const stateClass = (state?: string) => {
   return `state-${s.replace(/\s+/g, "-")}`;
 };
 
-export function Nodes({ welcome, fleetView = false }: { welcome?: ReactNode; fleetView?: boolean }) {
+export function Nodes({ welcome }: { welcome?: ReactNode }) {
   const [selected, setSelected] = useState<string>(() =>
     typeof window !== "undefined" && location.hash.startsWith("#machine-")
       ? decodeURIComponent(location.hash.slice(9))
@@ -58,15 +58,10 @@ export function Nodes({ welcome, fleetView = false }: { welcome?: ReactNode; fle
       : undefined);
   return (
     <section id="nodes" aria-labelledby="nodes-title">
-      <h2 id="nodes-title" className={fleetView ? "sr-only" : undefined}>
-        {fleetView ? "Machines" : "Your garden"}
+      <h2 id="nodes-title" className="sr-only">
+        Machines
       </h2>
-      {!fleetView && (
-        <a className="see-all" href="/machines">
-          See all →
-        </a>
-      )}
-      {fleetView && nodes.data && (
+      {nodes.data && (
         <p className="subtitle">
           {nodes.data.length} {nodes.data.length === 1 ? "machine" : "machines"} ·{" "}
           <FleetCounts nodes={nodes.data.map((n) => n.node)} />
@@ -77,45 +72,39 @@ export function Nodes({ welcome, fleetView = false }: { welcome?: ReactNode; fle
         <p role="alert">Machines unavailable. Try again when the hub returns.</p>
       )}
       {nodes.data?.length === 0 && <p>No machines here yet. Adopt a machine below to begin.</p>}
-      <div className={fleetView && selected ? "fleet-layout" : undefined}>
+      <div>
         <div className="fleet-overview">
           <ul className="node-grid">
             {nodes.data?.map((n) => (
-              <li key={n.node} className={`machine-node-card ${selected === n.node ? "selected" : ""}`}>
-                <div className="card-top-row">
-                  <div className="card-icon-title">
-                    <VegIcon name={n.name} />
-                    <div className="card-heading-group">
-                      <div className="card-name-line">
-                        <h3>{n.name || "Unnamed machine"}</h3>
-                        {n.role === "hub" && <span className="state-pill state-hub">Hub</span>}
-                      </div>
-                      {hardwareName(n) && <p className="muted machine-hardware">{hardwareName(n)}</p>}
+              <li key={n.node} className="machine-card" data-selected={selected === n.node || undefined}>
+                <div className="machine-card-head">
+                  <VegIcon name={n.name} />
+                  <div className="machine-card-title">
+                    <div className="name-line">
+                      <h3>{n.name || "Unnamed machine"}</h3>
+                      {n.role === "hub" && <span className="state-pill state-hub">Hub</span>}
                     </div>
+                    {hardwareName(n) && <p className="machine-hardware">{hardwareName(n)}</p>}
                   </div>
                   <p className={`state-pill ${stateClass(n.state)}`}>
                     <span className="state-dot" aria-hidden="true" />
                     {machineState(n.state)}
                   </p>
                 </div>
-                <div className="card-metrics-row">
-                  {n.state === "Offline" ? (
-                    // A machine that is not reporting has no current readings to show.
-                    <p className="machine-quiet">{lastReport(n, now)}</p>
-                  ) : (
-                    <MachineMeters node={n.node} onAlert={() => setSelected(n.node)} />
-                  )}
-                </div>
-                <div className="card-bottom-row">
-                  <button
-                    type="button"
-                    className="card-open"
-                    aria-expanded={selected === n.node}
-                    onClick={() => setSelected(selected === n.node ? "" : n.node)}
-                  >
-                    View machine →
-                  </button>
-                </div>
+                {n.state === "Offline" ? (
+                  // A machine that is not reporting has no current readings to show.
+                  <p className="machine-quiet">{lastReport(n, now)}</p>
+                ) : (
+                  <MachineMeters node={n.node} onAlert={() => setSelected(n.node)} />
+                )}
+                <button
+                  type="button"
+                  className="card-open"
+                  aria-expanded={selected === n.node}
+                  onClick={() => setSelected(selected === n.node ? "" : n.node)}
+                >
+                  View machine →
+                </button>
               </li>
             ))}
           </ul>
@@ -159,7 +148,7 @@ export function Nodes({ welcome, fleetView = false }: { welcome?: ReactNode; fle
                       <VegIcon name={sel?.name ?? ""} />
                     </div>
                     <div className="drawer-title-col">
-                      <div className="drawer-title-row">
+                      <div className="name-line">
                         <h2>{sel?.name ?? "Machine"}</h2>
                         {sel?.role === "hub" && <span className="state-pill state-hub">Hub</span>}
                       </div>
@@ -392,20 +381,28 @@ export function Workspaces({
   // hub itself is silent the banner already says it for every machine at once.
   const hubSilent = hubStale(useHubLink());
   const lastKnown = status.isError && Array.isArray(data?.workspaces);
-  const machineMeta = [
-    machineInfo?.model,
-    offline ? `offline · ${lastReport(machineInfo, now).toLowerCase()}` : undefined,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const machineMeta = machineInfo?.model;
+  // While the first-run guide offers "New workspace" as its next step, the header leaves it to the guide.
+  const guided = data?.chatgpt?.state === "done";
+  const guideOffers = firstRun && guided && data?.workspaces?.length === 0 && !data.windows_pilots?.length;
+  // Closing the form returns focus to whichever button opened it.
+  const wasOpen = useRef(createOpen);
+  useEffect(() => {
+    if (wasOpen.current && !createOpen) triggerRef.current?.focus();
+    wasOpen.current = createOpen;
+  }, [createOpen]);
   const header = newWorkspace ? (
     <div className="machine-work-head">
       <VegIcon name={machineName} />
       <Heading id={headingId}>{machine ?? "Workspaces"}</Heading>
       {isHub && <span className="state-pill state-hub">Hub</span>}
+      {/* Said beside the name, where a phone shows it too. A healthy machine says nothing. */}
+      {offline && <span className="state-pill state-offline">Offline</span>}
+      {data?.frozen && !offline && <span className="state-pill state-frost">Frosted</span>}
       {machineMeta && <span className="machine-head-meta">{machineMeta}</span>}
       <Button
-        ref={triggerRef}
+        hidden={guideOffers}
+        ref={guideOffers ? undefined : triggerRef}
         type="button"
         variant="outline"
         size="xs"
@@ -432,33 +429,26 @@ export function Workspaces({
     <section className="machine-work workspace-list" aria-labelledby={headingId} key={node}>
       {header}
       {wholeMachine && (
-        <p role="status" className="whole-machine-notice" id={noticeId}>
-          <Icon name="alert" />
-          <span>
-            Workspace {wholeMachine} takes this whole machine. Delete it before creating another workspace. If
-            its creation was interrupted, inspect partial state on the node.
-          </span>
+        <p className="machine-note" id={noticeId}>
+          {visibleText(wholeMachine, true)} has this whole machine. Delete it to make room for another
+          workspace.
         </p>
       )}
       {createOpen && (
-        <div
-          className="drawer-scrim create-scrim"
-          aria-hidden="true"
-          onClick={() => {
-            triggerRef.current?.focus();
-            onCloseCreate?.();
-          }}
-        />
+        <div className="drawer-scrim create-scrim" aria-hidden="true" onClick={() => onCloseCreate?.()} />
       )}
       {createOpen && (
         <StartWork
           machine={isHub ? { node, name: machineName, role: "hub" } : { node, name: machineName }}
           open
-          onClose={() => {
-            triggerRef.current?.focus();
-            onCloseCreate?.();
-          }}
+          onClose={() => onCloseCreate?.()}
         />
+      )}
+      {data?.frozen && !offline && newWorkspace && (
+        <p className="machine-note">
+          Every agent on this machine is stopped.{" "}
+          <a href={`/settings/machines#machine-${encodeURIComponent(node)}`}>Thaw {machineName}</a>
+        </p>
       )}
       {status.isPending && <p role="status">Checking workspaces…</p>}
       {hubSilent && lastKnown ? null : lastKnown ? (
@@ -467,9 +457,14 @@ export function Workspaces({
           workspaces.
         </p>
       ) : (
-        (status.error || (data && !Array.isArray(data.workspaces))) && (
+        (status.error || (data && !Array.isArray(data.workspaces))) &&
+        (offline ? (
+          <p role="alert" className="machine-note">
+            {machineName} is offline. {lastReport(machineInfo, now)}.
+          </p>
+        ) : (
           <p role="alert">Workspace listing unavailable. Try again when this machine returns.</p>
-        )
+        ))
       )}
       {Array.isArray(data?.workspaces) &&
         (data.workspaces.length || pilots.length ? (
@@ -484,7 +479,10 @@ export function Workspaces({
                       {visibleText(workspace.name, true)}
                     </a>
                   </WorkspaceHeading>
-                  <WorkingPill state={workspace.state} doing={doing(workspace.name)} />
+                  <WorkingPill
+                    state={shownState(workspace.state, data.frozen) ?? workspace.state}
+                    doing={doing(workspace.name)}
+                  />
                 </div>
                 <p className="workspace-card-meta">
                   {workspace.cpus && <span>{workspace.cpus} vCPU</span>}
@@ -529,23 +527,10 @@ export function Workspaces({
             ))}
           </ul>
         ) : createOpen ? null : firstRun ? (
-          <FirstSteps connected={data.chatgpt?.state === "done"} onCreate={() => onCreate?.()} />
+          <FirstSteps connected={guided} onCreate={() => onCreate?.()} createRef={triggerRef} />
         ) : (
-          <div className="workspace-empty">
-            <p className="help">No workspaces on this machine yet.</p>
-            {newWorkspace && (
-              <div className="workspace-empty-actions">
-                <Button type="button" onClick={() => onCreate?.()}>
-                  New workspace
-                </Button>
-                {isHub && (
-                  <a className="setup-secondary" href="/models">
-                    Manage models
-                  </a>
-                )}
-              </div>
-            )}
-          </div>
+          // The button beside the machine's name is the one way in; this only says why it is empty.
+          <p className="workspace-empty">No workspaces on this machine yet.</p>
         ))}
     </section>
   );
@@ -555,7 +540,15 @@ export function Workspaces({
  * The first run, from an empty garden to a working agent. It stands where the first workspace
  * will be, and gives way to it: the workspace's own page carries on from there.
  */
-function FirstSteps({ connected, onCreate }: { connected: boolean; onCreate: () => void }) {
+function FirstSteps({
+  connected,
+  onCreate,
+  createRef,
+}: {
+  connected: boolean;
+  onCreate: () => void;
+  createRef: Ref<HTMLButtonElement>;
+}) {
   const headingId = useId();
   return (
     <section className="first-steps" aria-labelledby={headingId}>
@@ -585,7 +578,7 @@ function FirstSteps({ connected, onCreate }: { connected: boolean; onCreate: () 
             <h4>Create a workspace</h4>
             <p>A private computer for one project, on this machine.</p>
             {connected && (
-              <Button type="button" onClick={onCreate}>
+              <Button ref={createRef} type="button" onClick={onCreate}>
                 New workspace
               </Button>
             )}

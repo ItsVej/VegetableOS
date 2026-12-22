@@ -43,6 +43,12 @@ test("an empty garden leads the owner through the first steps", async ({ page, g
   await expect(page.locator(".workspace-header")).toContainText("Running");
   await expect(page.getByRole("heading", { name: "Sign in to T3" })).toBeVisible();
   await shot(page, "first-run--5-workspace");
+
+  // The run ends with one quiet suggestion: turn on notifications. It can be waved away.
+  const suggestion = page.getByText(/a notification on your phone is the only way you will hear/);
+  await expect(suggestion).toBeVisible();
+  await page.getByRole("button", { name: "Not now" }).click();
+  await expect(suggestion).toHaveCount(0);
 });
 
 test("the guide gives way once anything has been created", async ({ page, garden }) => {

@@ -25,7 +25,7 @@ it("registers only after the authenticated key response and permits revocation",
   });
   vi.stubGlobal("fetch", fetch);
   render(<Notifications />);
-  fireEvent.click(screen.getByRole("switch", { name: "Notify this device" }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn on notifications" }));
   await waitFor(() =>
     expect(subscribe).toHaveBeenCalledWith({
       userVisibleOnly: true,
@@ -33,7 +33,10 @@ it("registers only after the authenticated key response and permits revocation",
     }),
   );
   await screen.findByText("Notification settings updated.");
-  expect(screen.getByRole("switch", { name: "Notify this device" })).toHaveAttribute("aria-checked", "true");
+  // On is said in words and the same button now turns it off; off offers the one way to turn it on.
+  expect(screen.getByText("This device gets notifications.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Turn off for this device" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Turn on notifications" })).toBeNull();
   expect(screen.getByText("7 notifications could not be delivered")).toBeVisible();
   expect(fetch).toHaveBeenCalledWith(
     "/owner/push",
@@ -62,7 +65,7 @@ it("does not subscribe without an owner session", async () => {
   vi.stubGlobal("navigator", { serviceWorker: { ready: Promise.resolve({ pushManager: { subscribe } }) } });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 403, text: async () => "" }));
   render(<Notifications />);
-  fireEvent.click(screen.getByRole("switch", { name: "Notify this device" }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn on notifications" }));
   await screen.findByText(/Sign in with your passkey first/);
   expect(subscribe).not.toHaveBeenCalled();
 });

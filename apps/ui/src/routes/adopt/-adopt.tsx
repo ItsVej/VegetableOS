@@ -1,3 +1,4 @@
+import { when } from "@/lib/age";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -547,8 +548,8 @@ export function Adoption({ credentialId }: { credentialId: string }) {
             .map((stick) => (
               <div key={stick.id}>
                 <p>
-                  Stick {stick.short_id} · Expires {new Date(stick.expires * 1000).toLocaleString()} ·
-                  {stick.remaining} uses left out of {stick.cap} · {stick.revoked ? "Revoked" : "Active"}
+                  Stick {stick.short_id} · Expires {when(stick.expires * 1000)} ·{stick.remaining} uses left
+                  out of {stick.cap} · {stick.revoked ? "Revoked" : "Active"}
                 </p>
                 <Button disabled={busy || stick.revoked} onClick={() => setRevokeId(stick.id)}>
                   Revoke {stick.short_id}

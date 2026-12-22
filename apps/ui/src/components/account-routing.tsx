@@ -41,8 +41,17 @@ export function AccountRouting({
     }
   }
   return (
-    <section className="card models-card">
-      <h2>Account routing</h2>
+    <details className="card models-card account-routing">
+      <summary>
+        <div>
+          <h2>Account routing</h2>
+          <span className="muted">
+            {settings.enabled
+              ? `Each conversation stays on one account for ${settings.ttl_minutes} min`
+              : "Conversations share every account"}
+          </span>
+        </div>
+      </summary>
       <p>
         New conversations share the available accounts. Session affinity keeps a conversation on one account
         to improve cache reuse. An unavailable account can still fail over.
@@ -99,6 +108,6 @@ export function AccountRouting({
         </fieldset>
       </form>
       {message && <p role="status">{message}</p>}
-    </section>
+    </details>
   );
 }

@@ -30,11 +30,19 @@ export function span(ms: number) {
 export function ago(thenMs: number, nowMs: number) {
   return nowMs - thenMs < 60_000 ? "just now" : `${span(nowMs - thenMs)} ago`;
 }
-/** The instant itself, short: a clock time today, otherwise a date and time. */
-export function when(thenMs: number, nowMs: number) {
+/**
+ * The instant itself, short and in the reader's own locale: a clock time today, otherwise the day
+ * and the time, with the year only when it is not this one. "10:14", "11 Feb, 10:14".
+ */
+export function when(thenMs: number, nowMs = Date.now()) {
   const then = new Date(thenMs);
+  const now = new Date(nowMs);
   const time = then.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  return then.toDateString() === new Date(nowMs).toDateString()
-    ? time
-    : `${then.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+  if (then.toDateString() === now.toDateString()) return time;
+  const day = then.toLocaleDateString([], {
+    day: "numeric",
+    month: "short",
+    ...(then.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
+  return `${day}, ${time}`;
 }

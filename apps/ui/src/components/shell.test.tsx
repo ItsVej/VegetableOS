@@ -57,7 +57,7 @@ it("keeps emergency controls reachable during a hub outage", async () => {
   mount("/settings");
   expect(await screen.findByText(/Can’t reach your garden/)).toBeVisible();
   expect(screen.getByRole("navigation", { name: "Main" })).toBeVisible();
-  expect(screen.getAllByRole("button", { name: "Frost everything" }).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole("button", { name: /^Frost everything/ }).length).toBeGreaterThan(0);
 });
 it("offers root-console registration without a session", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 403 }));
@@ -110,12 +110,14 @@ it("keeps three mobile labels on one line at narrow widths", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync("src/index.css", "utf8");
   expect(css).toContain("grid-template-columns: repeat(3, minmax(0, 1fr))");
-  const mobile = css.slice(css.lastIndexOf("@media (max-width: 640px)"));
-  expect(mobile).toContain("white-space: nowrap");
-  expect(mobile).toContain("overflow-wrap: normal");
-  expect(mobile).toContain("font-size: 12px");
-  expect(mobile).toMatch(/\.nav-full-label\s*\{\s*display: none/);
-  expect(mobile).toMatch(/\.nav-short-label\s*\{\s*display: inline/);
+  // The rule that styles the bar's links, wherever it sits in the file. e2e/layout.e2e.ts
+  // measures the result in a real browser.
+  const link = /\.bottom-bar a \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(link).toContain("white-space: nowrap");
+  expect(link).toContain("overflow-wrap: normal");
+  expect(link).toContain("font-size: 12px");
+  expect(css).toMatch(/\.nav-full-label\s*\{\s*display: none/);
+  expect(css).toMatch(/\.nav-short-label\s*\{\s*display: inline/);
 });
 
 it("hands off focus to main-content on ordinary route change and browser back", async () => {

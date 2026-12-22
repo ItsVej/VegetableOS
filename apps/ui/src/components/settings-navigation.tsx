@@ -14,8 +14,9 @@ export function SettingsNavigation({ area }: { area: string }) {
       {[
         ["approvals", "Approvals"],
         ["machines", "Machines"],
-        ["agents", "Global instructions"],
-        ["safety", "Safety & account"],
+        // Short enough for all four to fit a phone; each page's title says it in full.
+        ["agents", "Instructions"],
+        ["safety", "Safety"],
       ].map(([id, label]) => (
         <a
           key={id}

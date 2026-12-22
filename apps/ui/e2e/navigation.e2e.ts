@@ -14,7 +14,10 @@ test("moving between the main screens never reloads the app", async ({ page, gar
   await settled(page);
   await mark(page);
 
-  await page.getByRole("link", { name: "Canopy home" }).first().click();
+  await page
+    .getByRole("link", { name: /^Canopy.* home$/ })
+    .first()
+    .click();
   await expect(page).toHaveURL(/\/workspaces$/);
   await page.getByRole("link", { name: /waiting for your passkey/ }).click();
   await expect(page).toHaveURL(/\/settings\/approvals$/);
@@ -26,7 +29,7 @@ test("moving between the main screens never reloads the app", async ({ page, gar
   await expect(page.getByRole("heading", { name: "Machines", level: 1 })).toBeVisible();
   await page
     .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("link", { name: "Safety & account" })
+    .getByRole("link", { name: "Safety" })
     .click();
   await expect(page.getByRole("heading", { name: "Safety & account" })).toBeVisible();
   await sameDocument(page);
@@ -93,4 +96,17 @@ test("links that leave the app, and the skip link, are left to the browser", asy
   await expect(page).toHaveURL(/#main-content$/);
   await expect(page.locator("#main-content")).toBeFocused();
   await sameDocument(page);
+});
+
+test("an address Canopy does not have says so and leads back to Workspaces", async ({ page, garden }) => {
+  await garden.use("normal");
+  for (const address of ["/nodes", "/updates"]) {
+    await page.goto(address);
+    await expect(page.getByRole("heading", { name: "Nothing at this address", level: 1 })).toBeVisible();
+    // The screen is Canopy's own: the app's navigation is still around it.
+    await expect(page.getByRole("link", { name: /^Canopy.* home$/ }).first()).toBeVisible();
+  }
+  await page.getByRole("link", { name: "Back to Workspaces" }).click();
+  await expect(page).toHaveURL(/\/workspaces$/);
+  await expect(page.getByRole("heading", { name: "Workspaces", level: 1 })).toBeVisible();
 });
