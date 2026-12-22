@@ -1,9 +1,8 @@
 # Bootstrap the hub
 
-Use the [installation walkthrough](../personalised-install.md#3-create-your-personalised-installer)
-to run the wizard as your normal user and create the USB stick. Open the token
-link and paste the short-lived token at the prompt. Cloudflare management runs
-on the owner's computer.
+The [install guide](../install.md) covers this; here are the details. Run the wizard
+as your normal user, open the token link and paste the short-lived token at the
+prompt. Cloudflare management runs on the owner's computer.
 Defaults are `vegos.<zone>` and `vegos-ssh.<zone>`.
 Choose the non-root owner username during personalisation. Host SSH uses that
 account and privileged commands use `sudo`; `--hub-user` can override the

@@ -284,7 +284,7 @@ export function Authentication({
           <details id="bootstrap-code-provenance" className="provenance-disclosure my-2 text-sm text-muted">
             <summary>Where do I find my setup code?</summary>
             <p className="mt-1">
-              Your setup code was generated when you ran <code>veg iso personalize --fleet</code> on your
+              Your setup code was generated when you ran <code>veg iso personalize</code> on your
               personal computer. It was shown once at the end of installer preparation; look for your saved
               copy. This single-use code expires after 14 days and completes when your passkey is saved. If
               registration is cancelled or interrupted before finishing, you can try again with the same code;

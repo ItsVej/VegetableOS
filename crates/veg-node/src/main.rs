@@ -15,6 +15,7 @@ mod hub_watch;
 mod incus;
 mod init;
 mod instructions;
+mod join;
 mod ledger;
 mod metrics;
 mod model_login;
@@ -83,6 +84,8 @@ fn main() -> std::process::ExitCode {
         && command == "recovery-key"
     {
         recovery::set_key(key)
+    } else if args == ["join-stick"] {
+        join::invite()
     } else if args == ["update-trial"] {
         trial::arm()
     } else if args == ["update-health"] {

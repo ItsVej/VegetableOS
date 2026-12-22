@@ -396,7 +396,7 @@ fn publish(dir: &Path, pinned: &[ReleaseKey]) -> Result<(), String> {
         Command::new("gh")
             .args(["release", "create", &m.tag, "--repo", REPO, "--verify-tag"])
             .args(["--title", &m.tag, "--notes"])
-            .arg("Install with the guide in docs/personalised-install.md. `veg` downloads and checks the installer.")
+            .arg("Install with the guide in docs/install.md. `veg` downloads and checks the installer.")
             .args(names.chain(["manifest.json", "manifest.json.sig", evidence::FILE].map(Into::into)))
             .current_dir(dir),
     )?;

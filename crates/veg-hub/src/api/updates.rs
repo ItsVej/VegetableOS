@@ -6,9 +6,9 @@
 use super::{Approval, Result, Shared, error, node, nodes};
 use axum::{Json, extract::State, http::StatusCode};
 use serde_json::{Value, json};
+use veg_common::updates::rollout_running as running;
 
 const RECORD: &str = "/var/lib/vegetableos-hub/update-rollout.json";
-const TERMINAL: [&str; 4] = ["applied", "failed", "consume_refused", "interrupted"];
 fn local() -> std::result::Result<String, (StatusCode, String)> {
     let bytes = std::fs::read("/var/lib/vegetableos-hub-public/identity.json").map_err(error)?;
     let value: Value = serde_json::from_slice(&bytes).map_err(error)?;
@@ -19,11 +19,6 @@ fn local() -> std::result::Result<String, (StatusCode, String)> {
 }
 fn conflict(message: impl Into<String>) -> (StatusCode, String) {
     (StatusCode::CONFLICT, message.into())
-}
-fn running(record: &Value) -> bool {
-    record["state"]
-        .as_str()
-        .is_some_and(|state| !TERMINAL.contains(&state))
 }
 pub(super) async fn plan(State(s): State<Shared>) -> Result<Value> {
     let machines = nodes(State(s.clone())).await?.0;
@@ -494,7 +489,7 @@ async fn approve_batch(
         let result = rollout(&s, &order, &hub).await;
         update(&s, |r| {
             // A progress poll may already have recorded the hub's own outcome.
-            if result.is_ok() && TERMINAL.contains(&r["state"].as_str().unwrap_or_default()) {
+            if result.is_ok() && !running(r) {
                 return;
             }
             match result {

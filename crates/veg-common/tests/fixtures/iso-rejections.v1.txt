@@ -1,4 +1,4 @@
-# Shared CLI/browser GPT rejection vectors, version 1. See docs/personalised-install.md.
+# Shared CLI/browser GPT rejection vectors, version 1. See docs/personalised-install-reference.md.
 # name|offset:little-endian-width:value,...|repair (tables,headers)|truncate-length (0=unchanged)|expected error
 too-short|-|headers|512|invalid ISO size
 unaligned|-|headers|20479999|invalid ISO size

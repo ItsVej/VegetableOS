@@ -5,6 +5,7 @@ use std::{
     path::Path,
 };
 use veg_common::install_config::{InstallConfig, Storage, fleet::MediaConfig};
+mod add;
 mod device;
 use zeroize::Zeroizing;
 
@@ -60,16 +61,7 @@ fn parent(path: &Path) -> &Path {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
 }
-fn save_config(path: &Path, text: &str) -> Result<(), String> {
-    let mut temp = tempfile::NamedTempFile::new_in(parent(path)).map_err(|e| e.to_string())?;
-    temp.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    temp.as_file().sync_all().map_err(|e| e.to_string())?;
-    check_interrupted()?;
-    temp.persist_noclobber(path)
-        .map_err(|e| e.error.to_string())?;
-    Ok(())
-}
-pub const USAGE: &str = "usage: veg iso personalize [--iso <installer>] [--config <vegos.toml>] [--hub-block <hub.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--fleet] [--plain] [--force-wipe] | veg iso inspect <iso> | veg iso scrub [--full] <device|iso>";
+pub const USAGE: &str = "usage: veg iso personalize [--iso <installer>] [--config <vegos.toml>] [--hub-block <hub.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--plain] [--force-wipe] | veg iso add [--iso <installer>] [--out <file>] | veg iso inspect <iso> | veg iso scrub [--full] <device|iso>";
 #[cfg(test)]
 use veg_common::media::{BASIC_DATA, number};
 use veg_common::media::{Partition, locate, read_config, read_mounted_config};
@@ -114,7 +106,7 @@ fn load_config(path: &Path, hub: Option<&Path>) -> Result<Zeroizing<String>, Str
 pub(crate) fn preflight_config(text: &str, fleet: bool) -> Result<(), String> {
     let version: Version = toml::from_str(text).map_err(|_| "invalid config schema")?;
     if fleet && version.version != 2 {
-        return Err("--fleet needs a version 2 config. Drop --fleet for a single-machine stick, or create a fleet profile with veg iso personalize --fleet without --config.".into());
+        return Err("--fleet needs a version 2 config".into());
     }
     if version.version == 2 {
         let config: veg_common::install_config::fleet::FleetConfig =
@@ -488,7 +480,7 @@ fn personalize_text_with_progress(
 
 fn next_steps(hostname: &str, code: &str) -> String {
     format!(
-        "Next: boot this stick on your machine. When it's done, open https://{hostname} and enter your setup code: {code}\nThis code is shown once. Keep it until you have signed in (expires in 14 days)."
+        "When the PC runs, open https://{hostname} and enter your setup code: {code}\nIt is shown once. Keep it until you have signed in (expires in 14 days)."
     )
 }
 fn verify_copy(
@@ -683,10 +675,14 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     {
         return device::scrub(Path::new(if a == "--full" { b } else { a }), true);
     }
+    if args.first().is_some_and(|op| op == "add") {
+        return add::run(&args[1..]);
+    }
     if args.first().map(String::as_str) != Some("personalize") {
         return Err(USAGE.into());
     }
     let plain = args[1..].iter().any(|arg| arg == "--plain");
+    // Guided setup always makes a fleet stick; with --config this insists on one.
     let fleet = args[1..].iter().any(|arg| arg == "--fleet");
     let force_wipe = args[1..].iter().any(|arg| arg == "--force-wipe");
     if args[1..]
@@ -741,7 +737,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         }
     }
     if hub.is_some() && config.is_none() {
-        return Err("--hub-block requires --config; the wizard imports at Step 5".into());
+        return Err("--hub-block needs --config. Without --config, setup finds hub.toml in this folder by itself.".into());
     }
     if config.is_some() && out.is_none() && device.is_none() {
         return Err("say where to write to: --out or --device".into());
@@ -774,7 +770,6 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     if let Some(path) = device {
         device::preflight(path, Some(iso))?;
     }
-    crate::cloudflare::INLINE_ARGS.with(|a| a.borrow_mut().clone_from(&setup_args));
     install_interrupt_handler()?;
     let generated;
     if let Some(config_path) = config
@@ -801,7 +796,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             personalize(iso, config, out.ok_or(USAGE)?, fleet, hub, force_wipe)
         }
     } else {
-        wizard::run(iso, out, plain, fleet, device, erase.is_some(), &setup_args)
+        wizard::run(iso, out, plain, device, erase.is_some(), &setup_args)
             .map_err(|e| e.to_string())
     }
 }

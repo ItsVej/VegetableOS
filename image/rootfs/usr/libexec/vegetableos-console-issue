@@ -48,7 +48,7 @@ problems() {
              "Open Canopy on your own computer, check that this PC shows the same\nfingerprint there, and approve it. If it is not there, check that the hub is\non and on the same network.\nFingerprint: \($joining)"]
           elif $joining == "expired" then
             ["The time to join the hub with this stick is over.",
-             "Make a new stick for your hub and install this PC again."]
+             "Run `veg iso add` on your own computer and install this PC again from the\nnew stick."]
           else empty end
         ] | .[] | "\u001b[1;33m\(.[0])\u001b[0m\nWhat to do: \(.[1])\n"' "$facts" 2>/dev/null
 }

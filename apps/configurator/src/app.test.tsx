@@ -39,10 +39,10 @@ describe("configurator release availability and stage gating", () => {
     expect(screen.getByText(/the founder must pin a production release key/)).toBeInTheDocument();
     expect(screen.getByText(/never bypasses release verification/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Supported CLI preparation route" })).toBeInTheDocument();
-    expect(screen.getByText(/veg iso personalize --fleet/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Read the personalised install guide/ })).toHaveAttribute(
+    expect(screen.getByText(/veg iso personalize/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Read the install guide/ })).toHaveAttribute(
       "href",
-      "https://github.com/ItsVej/VegetableOS/blob/master/docs/personalised-install.md",
+      "https://github.com/ItsVej/VegetableOS/blob/master/docs/install.md",
     );
     expect(container.querySelector("form")).not.toBeInTheDocument();
     const result = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });

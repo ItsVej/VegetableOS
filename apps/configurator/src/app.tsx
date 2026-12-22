@@ -388,19 +388,19 @@ export function App({
             <ul>
               <li>
                 <strong>Prerequisites:</strong> A computer with the <code>veg</code> CLI installed, an empty
-                USB drive (at least 4 GB) that will be completely overwritten, and target disk details for
+                USB drive (at least 8 GB) that will be completely overwritten, and target disk details for
                 your spare machine. For a hub, a Cloudflare domain and API token are also required.
               </li>
               <li>
-                <strong>For a fleet stick:</strong> <code>veg iso personalize --fleet</code>
+                <strong>For your first machine:</strong> <code>veg iso personalize</code>
               </li>
               <li>
-                <strong>For a single machine:</strong> <code>veg iso personalize</code>
+                <strong>To add a machine to your hub:</strong> <code>veg iso add</code>
               </li>
             </ul>
             <p>
-              <a href="https://github.com/ItsVej/VegetableOS/blob/master/docs/personalised-install.md">
-                Read the personalised install guide &rarr;
+              <a href="https://github.com/ItsVej/VegetableOS/blob/master/docs/install.md">
+                Read the install guide &rarr;
               </a>
             </p>
           </div>

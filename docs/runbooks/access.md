@@ -28,7 +28,7 @@ after a failed run; the tunnel activates only after setup verification passes.
 
 ## Configure
 
-Run `veg iso personalize --fleet` on the owner's computer. It runs Cloudflare
+Run `veg iso personalize` on the owner's computer. It runs Cloudflare
 setup inline when no hub block is supplied, reads policies back and verifies both
 unauthenticated redirects to the exact team. The hub automatically activates its
 tunnel only when the generated config matches the verified SHA-256. Any later
@@ -175,7 +175,7 @@ This is for a fleet that has no passkey yet. If you had one and lost it, run
 
 If the setup code is lost, expired or locked, register the first passkey from the
 hub's console instead: follow [console registration](../owner-authorisation.md)
-(`veg-node approve register-start <rpId> <origin> --first-node > options.json` from the physical console if an optional console password was configured, or `veg owner register-start <rpId> <origin>` via SSH using your owner key if password was skipped; then
+(`veg-node approve register-start vegos.example.com https://vegos.example.com --first-node > options.json` from the physical console if an optional console password was configured, or `veg owner register-start vegos.example.com https://vegos.example.com` via SSH using your owner key if password was skipped; then
 import into the PWA recovery bridge on the origin, create the passkey, and return
 `registration.json` to `veg-node approve register-finish registration.json` or `veg owner register-finish registration.json`).
 
@@ -196,7 +196,7 @@ valid ceremony starts do not consume attempts. If cancelled or interrupted,
 the ceremony can be retried with the same code. Five incorrect attempts
 lock the path until console recovery (deliberately stricter than a timed window);
 reboot alone cannot reset attempts. If lost, expired or locked, use the PWA's
-"Lost code? -> Use root console recovery" bridge and
+"Lost your setup code? -> Use root console recovery" bridge and
 [console registration](../owner-authorisation.md). A pinned owner closes this path;
 only root can open it again, for [a lost passkey](../owner-authorisation.md#i-lost-my-passkey). Bearer and fleet MCP credentials cannot use it.
 

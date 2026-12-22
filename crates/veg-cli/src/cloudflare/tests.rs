@@ -3367,3 +3367,29 @@ fn inline_entry_marks_run_and_clears_flag_after_live_tunnel_refusal() {
     );
     assert!(!o.hub.exists());
 }
+
+#[test]
+fn a_second_run_keeps_the_fleet_of_the_first() {
+    let mock = Mock::new();
+    let dir = test_directory();
+    let o = options_at(dir.path());
+    let mut args = vec!["--hub-out".to_owned(), o.hub.to_str().unwrap().to_owned()];
+    let (fresh, block) = earlier(&args).unwrap();
+    assert!(valid_uuid(&fresh) && block.is_none());
+
+    // Interrupted: the fleet is known, its settings are not finished.
+    mock.state.lock().unwrap().redirect_failures = 3;
+    perform(&mock, &o).unwrap_err();
+    let (fleet, block) = earlier(&args).unwrap();
+    assert!(fleet == FLEET && block.is_none());
+
+    perform(&mock, &o).unwrap();
+    let (fleet, block) = earlier(&args).unwrap();
+    assert_eq!(
+        (fleet.as_str(), block.unwrap().fleet_id.as_str()),
+        (FLEET, FLEET)
+    );
+
+    args.extend(["--fleet-id".into(), fresh]);
+    assert!(earlier(&args).err().unwrap().contains(FLEET));
+}

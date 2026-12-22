@@ -4,6 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::{io::Read, path::Path};
 
 pub const DEFAULT_SOURCE: &str = "https://github.com/ItsVej/VegetableOS/releases/latest/download";
+/// Whether the hub is still taking its machines through an approved update.
+#[must_use]
+pub fn rollout_running(record: &serde_json::Value) -> bool {
+    record["state"].as_str().is_some_and(|state| {
+        !["applied", "failed", "consume_refused", "interrupted"].contains(&state)
+    })
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target {

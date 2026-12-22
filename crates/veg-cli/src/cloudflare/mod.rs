@@ -768,8 +768,8 @@ fn prepare_ssh(
     } else {
         note(interactive, "Workstation SSH config", &diff)?;
     }
-    let write_ssh = unchanged || !interactive || cliclack::confirm(wrap(&format!("Add this block to {} when setup succeeds?\nNo skips the SSH alias; setup still continues.", o.ssh_config.display()), 72))
-        .initial_value(false).interact().map_err(|_| "setup cancelled")?;
+    let write_ssh = unchanged || !interactive || cliclack::confirm(wrap(&format!("Add this block to {} when setup succeeds?\nveg reaches your hub through it, for example to add a PC.", o.ssh_config.display()), 72))
+        .initial_value(true).interact().map_err(|_| "setup cancelled")?;
     let ssh = if write_ssh && new != original {
         // Create only the conventional SSH directory; preserve existing modes.
         if parent(&o.ssh_config)
@@ -800,7 +800,7 @@ fn run_setup(args: &[String], interactive: bool, token_prompted: &mut bool) -> R
     note(
         interactive,
         "Welcome",
-        "This creates the hub's remote access in your Cloudflare account: one\ntunnel, two DNS names and two Access applications that admit only you\nwith an emailed one-time code. Run it once per fleet on your own computer.\nYou will need: a domain on Cloudflare, Zero Trust enabled for that\naccount, and about ten minutes. hub.toml (and, unless run with sudo, your\nSSH config) are written only after every Cloudflare check passes.",
+        "This creates your hub's remote access in your Cloudflare account: one tunnel, two DNS names and two Access applications that admit only you with an emailed one-time code.\nYou will need: a domain on Cloudflare, Zero Trust enabled for that account, and about ten minutes.\nhub.toml (and, unless run with sudo, your SSH config) are written only after every Cloudflare check passes.",
     )?;
     let o = options(args, interactive)?;
     let hub = prepare_hub_output(&o)?;
@@ -895,17 +895,53 @@ mod tests;
 // Called only by the owner-side media builder, never by installed services.
 thread_local! {
     pub(crate) static INLINE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    pub(crate) static INLINE_ARGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     pub(crate) static INLINE_BLOCK: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 pub(crate) fn inline_recovery() {
-    INLINE_BLOCK.with(|p| { if let Some(path) = p.borrow().as_ref() {
-        eprintln!("Cloudflare resources remain. Saved hub block: {}. Rerun: veg iso personalize --hub-block '{}' --config <config> --iso <generic> --out <new-output>", path.display(), path.display());
-    }});
+    INLINE_BLOCK.with(|p| {
+        if let Some(path) = p.borrow().as_ref() {
+            eprintln!(
+                "Your Cloudflare settings are saved in {0}. Run veg iso personalize again from this folder to reuse them (with --config, add --hub-block {0}).",
+                path.display()
+            );
+        }
+    });
+}
+fn hub_out(args: &[String]) -> &Path {
+    args.windows(2)
+        .find(|p| p[0] == "--hub-out")
+        .map_or(Path::new("hub.toml"), |p| Path::new(&p[1]))
+}
+/// The fleet a new setup is for, and its settings if an earlier run finished making them.
+pub(crate) fn earlier(args: &[String]) -> Result<(String, Option<files::HubBlock>), String> {
+    let path = hub_out(args);
+    let asked = args
+        .windows(2)
+        .find(|p| p[0] == "--fleet-id")
+        .map(|p| p[1].clone());
+    let block = if path.symlink_metadata().is_ok() {
+        Some(files::read_block(path)?)
+    } else {
+        None
+    };
+    // An interrupted setup resumes, so it keeps its fleet.
+    let found = match &block {
+        Some(block) => Some(block.fleet_id.clone()),
+        None => {
+            files::resume_state(&files::resume_output(path)?)?.map(|state| state.fleet().to_owned())
+        }
+    };
+    if let (Some(asked), Some(found)) = (&asked, &found)
+        && asked != found
+    {
+        return Err(format!(
+            "{} belongs to fleet {found}, not to the --fleet-id you gave. Use another folder, or leave out --fleet-id.",
+            path.display()
+        ));
+    }
+    Ok((found.or(asked).map_or_else(new_fleet_id, Ok)?, block))
 }
 pub(crate) fn inline(fleet: Option<&str>, extra: &[String]) -> Result<files::HubBlock, String> {
-    let inherited = INLINE_ARGS.with(|a| a.borrow().clone());
-    let extra = if extra.is_empty() { &inherited } else { extra };
     if let Some(expected) = fleet
         && extra
             .windows(2)
@@ -913,10 +949,7 @@ pub(crate) fn inline(fleet: Option<&str>, extra: &[String]) -> Result<files::Hub
     {
         return Err("--fleet-id differs from the config fleet ID; use the same fleet ID before running setup".into());
     }
-    let output = extra
-        .windows(2)
-        .find(|p| p[0] == "--hub-out")
-        .map_or(Path::new("hub.toml"), |p| Path::new(&p[1]));
+    let output = hub_out(extra);
     if output.symlink_metadata().is_ok() {
         return Err(format!(
             "{} already exists; reuse it with --hub-block {}. To rotate a live tunnel, run veg cloudflare setup explicitly.",
@@ -940,10 +973,6 @@ pub(crate) fn inline(fleet: Option<&str>, extra: &[String]) -> Result<files::Hub
         active.set(false);
         result
     })?;
-    let output = extra
-        .windows(2)
-        .find(|p| p[0] == "--hub-out")
-        .map_or(Path::new("hub.toml"), |p| Path::new(&p[1]));
     let block = files::read_block(output)?;
     INLINE_BLOCK.with(|p| *p.borrow_mut() = Some(block.source.clone()));
     Ok(block)

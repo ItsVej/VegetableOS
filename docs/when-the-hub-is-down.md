@@ -33,11 +33,11 @@ Replace the disk, or take another machine with a blank one. Then, on the compute
 with the `veg` command:
 
 ```sh
-veg recover stick --from lode@192.168.1.20 --iso vegetableos-live.iso --out hub.iso
+veg recover stick --from lode@192.168.1.20 --out hub.iso
 ```
 
 `--from` is any other machine in the fleet, reached with your SSH key, or a copy
-you downloaded from Canopy. The command asks for the recovery code. Write
+you downloaded from Canopy. The command downloads the installer and asks for the recovery code. Write
 `hub.iso` to a USB stick and start the new hub from it. It takes over by itself
 within minutes: same address, same passkey, and the other machines reconnect with
 their workspaces as they were. Delete `hub.iso` and scrub the stick afterwards

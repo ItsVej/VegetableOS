@@ -29,12 +29,14 @@ The export includes the credential counter/backup metadata along with its key.
 Only a trusted operator may start and finish bootstrap passkey registration.
 
 #### Option A: From your preparation computer via SSH
-If you have SSH access to the machine with your owner SSH key:
+If you have SSH access to the machine with your owner SSH key, open Canopy's address first, then **Lost your setup code?** and
+**Use root console recovery on this device**. The page fills in these commands for you and has the button that creates
+the passkey. **You have 120 seconds from the first command to the last.** For `https://vegos.example.com`:
 ```sh
 # Generate registration options from the hub (refuses to overwrite existing files):
-veg owner register-start <rpId> <origin> [--out options.json]
-# Import options.json into the VegetableOS PWA ("Lost setup code? -> Recover via local root console"), create passkey, then submit registration.json:
-veg owner register-finish registration.json
+veg owner register-start vegos.example.com https://vegos.example.com --out options.json
+# Import options.json into the page, create the passkey, and submit the registration.json it saved:
+veg owner register-finish ~/Downloads/registration.json
 ```
 If 120 seconds elapse or an error occurs, specify a fresh `--out` destination or remove the stale options file, as `register-start` refuses to overwrite existing files to protect in-flight ceremonies.
 
@@ -45,7 +47,7 @@ If network SSH is unavailable or the setup code was lost/expired:
 
 ```sh
 # On the hub machine directly as root:
-veg-node approve register-start <rpId> <origin> --first-node > options.json
+veg-node approve register-start vegos.example.com https://vegos.example.com --first-node > options.json
 # Import options.json into the PWA recovery form, create passkey, and run:
 veg-node approve register-finish registration.json
 ```

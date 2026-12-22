@@ -164,7 +164,6 @@ fn open_device(
     path: &Path,
     confirmed: bool,
     scrub: Option<bool>,
-    saved: Option<&Path>,
 ) -> Result<Option<(File, u64)>, String> {
     // Device discovery and cache bypass are Linux-specific; the macOS owner CLI never
     // writes raw devices (use the in-browser configurator or a Linux computer).
@@ -181,7 +180,7 @@ fn open_device(
     let disk = chosen(&before, &path)?;
     let description = device_description(disk);
     if !confirmed
-        && !super::wizard::device_gate(&path.display().to_string(), &description, scrub, saved)
+        && !super::wizard::device_gate(&path.display().to_string(), &description, scrub)
             .map_err(|e| e.to_string())?
     {
         return Ok(None);
@@ -237,7 +236,7 @@ pub fn prepare(
 }
 pub fn personalize(input: &Path, text: &str, device: &Path, confirmed: bool) -> Result<(), String> {
     let (_dir, image, next) = prepare(input, text)?;
-    if write_image(&image, device, confirmed, None, |phase, done, total| {
+    if write_image(&image, device, confirmed, |phase, done, total| {
         let interval = if phase == "Scanning for previous config" {
             256
         } else {
@@ -260,13 +259,12 @@ pub fn write_image(
     image: &Path,
     device: &Path,
     confirmed: bool,
-    saved: Option<&Path>,
     progress: impl FnMut(&str, u64, u64),
 ) -> Result<bool, String> {
     let mut source = File::open(image).map_err(|e| e.to_string())?;
     let partition = media::locate(&mut source)?;
     source.rewind().map_err(|_| "ISO seek failed")?;
-    let Some((mut dest, size)) = open_device(device, confirmed, None, saved)? else {
+    let Some((mut dest, size)) = open_device(device, confirmed, None)? else {
         return Ok(false);
     };
     write_prepared(&mut source, &mut dest, size, device, &partition, progress)
@@ -371,7 +369,7 @@ pub fn scrub(path: &Path, full: bool) -> Result<(), String> {
     cliclack::intro("VegetableOS · Scrub installer").map_err(|e| e.to_string())?;
     let meta = fs::symlink_metadata(path).map_err(|_| "Could not inspect the scrub target.")?;
     let (mut file, len) = if meta.file_type().is_block_device() || meta.is_symlink() {
-        let Some(opened) = open_device(path, false, Some(full), None)? else {
+        let Some(opened) = open_device(path, false, Some(full))? else {
             cliclack::outro_cancel("Scrub cancelled. Nothing was written.")
                 .map_err(|e| e.to_string())?;
             return Ok(());
@@ -383,7 +381,6 @@ pub fn scrub(path: &Path, full: bool) -> Result<(), String> {
                 &path.display().to_string(),
                 "ISO file: erase and verify the entire file.",
                 Some(true),
-                None,
             )
             .map_err(|e| e.to_string())?
         {

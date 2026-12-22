@@ -1,4 +1,6 @@
-# Personal installer reference
+# Installer reference
+
+Details behind the [install guide](install.md).
 
 The generic VegetableOS ISO is secret-free. A personal ISO carries a `vegos.toml` in its `VEGCONFIG` partition: version 1
 installs one machine; version 2 installs a fleet from one writable stick. It can hold a
@@ -40,7 +42,7 @@ Erasing local config cannot undo pushes, messages or spend.
 On the installed system's first boot, a static conditional oneshot applies the
 hostname, role, owner public keys and optional Wi-Fi keyfile (0600). Ethernet
 keeps DHCP. Hubs use the same `veg-node init --hub` hardening as manual setup;
-nodes retain a 0600 adoption JSON for Phase 8, without performing adoption.
+nodes retain a 0600 adoption JSON and wait for approval.
 The carried config is deleted on both success and handled failure. A durable
 result records `firstboot: ok` or `firstboot: failed:<step>` in the console and
 overview. If power is lost during first boot, setup starts again from the same
@@ -64,7 +66,7 @@ The installer picks the sizes from the disk: see the table in
 [storage pool](storage-pool.md). A pool is reserved only when the disk has room for
 the OS root, a **64 GiB** pool and **3 GiB** for the BIOS partition, 2 GiB ESP, GPT
 and alignment. Otherwise the OS gets the whole disk, with **no workspace pool**.
-The live screen, wizard review and `veg iso inspect` explain the rule.
+The live screen and `veg iso inspect` explain the rule.
 
 To choose the root yourself, from 32 through 1024 GiB, add this to a v1 config:
 
@@ -79,7 +81,7 @@ For v2 use `[fleet.install.storage]`. A machine override may contain
 `serial` or `dmi` selector; it replaces the fleet storage setting for that machine.
 Your size is used on every disk it applies to: the pool threshold is then
 `root_gib + 67` GiB (for example 115 GiB with a 48 GiB root). Unknown fields/versions, missing fields and out-of-range sizes abort.
-The wizard does not ask; edit a saved config for an override and pass `--config`.
+The wizard does not ask; write a config with the size and pass `--config`.
 
 After boot the pool oneshot starts Incus, runs pool ensure and admits workspaces
 only for the signature-free partition created by this installer, identified by its
@@ -88,41 +90,27 @@ the console overview and do not block boot. See [storage pool](storage-pool.md).
 
 ## One stick for the fleet (version 2)
 
-### What you do
+One stick, or one image file, installs everything. The first machine becomes the hub
+and takes the Cloudflare settings off the stick; every later one installs as a node and
+waits for your passkey. A second copy of the same image would also try to become the hub:
+it refuses to start its tunnel, and you have to rotate the tunnel credential with
+`veg cloudflare setup`.
 
-1. Run `veg iso personalize --fleet --iso generic.iso --device /dev/sdX` on
-   your trusted computer. Replace `/dev/sdX` with the unmounted whole USB device.
-   Check its model, size, transport and serial, then type `ERASE`. Everything on
-   that device is lost. The image is prepared and verified before this prompt.
-2. If you use `--out veg-fleet.iso` instead, write it to **ONE** stick with a disk
-   imager or `dd`. If you saved your answers, the wizard prints a ready
-   `veg iso personalize … --device /dev/sdX` command after it closes; the
-   automation form below adds `--erase ERASE` to skip the prompt.
-   Keep the image private too. A disk imager or `dd` may leave an earlier config
-   beyond the new image's end: if the stick was used before, run
-   `veg iso scrub --full` on it first.
-3. Boot the machine you want as the hub first, in UEFI mode. It takes the
-   Cloudflare settings off the stick. Then boot every other machine from the
-   same stick. A second stick or image copy would also try to become the hub.
-   The second hub refuses to start its tunnel and you must rotate the tunnel
-   credential with `veg cloudflare setup`.
-4. Nodes wait in the hub until you approve them with your passkey (Phase 8).
-   Joining authenticates a node; it never approves it.
-5. Check the expiry shown in Review, Next steps and `veg iso inspect`. The
-   seven days start when you answer the wizard, not at first boot. A node
-   booted after that is refused; make a new stick.
-6. After the last install, run `veg iso scrub /dev/sdX`. Scrub saved image copies
-   too: `veg iso scrub veg-fleet.iso`. Until scrubbed, they hold the join
-   credential and any Wi-Fi passphrase, even after expiry. USB flash may retain
-   physical copies through wear levelling: revoking or rotating what the stick
-   held is the real remedy for exposure, even after a successful logical scrub.
+The join credential lasts seven days from the moment you answer the wizard and admits one
+use per node. `veg iso inspect` shows both. The hub enforces them, and joining only
+authenticates a node: it never approves it. **Change an answer → Number of PCs** changes
+the days.
 
-**Wizard notes:** the two fleet questions ask for machines, including the hub,
-and days. The use cap defaults to nodes (machines minus one, minimum one);
-edit it through Change an answer. Nodes use one each; the hub uses none. A cap
-below the node count warns that the rest will be refused. Change preserves
-answers; Quit can save private v2 answers. Use `--plain`, `VEG_PLAIN=1` or
-`NO_COLOR=1` as needed. Phase 8 enforces the join lifetime and cap.
+**Later machines: `veg iso add`.** Over the owner's SSH it runs `sudo veg-node join-stick`
+on the hub, which stores the hash of a new join secret (seven days, 16 uses), restarts the
+hub service and answers with a stick profile that is already claimed by this hub and pins
+the owner's passkey. The stick therefore holds no Cloudflare settings and cannot become or
+replace the hub. It needs a passkey in Canopy first. A machine installed this way has no
+console password.
+
+Until you run `veg iso scrub`, sticks and images hold the join credential and any Wi-Fi
+passphrase, even after expiry. USB flash may keep physical copies through wear levelling:
+if a stick was exposed, revoke or rotate what it held.
 
 Automation can use an already prepared v2 config:
 
@@ -132,8 +120,9 @@ veg iso personalize --iso generic.iso --config fleet.toml --device /dev/sdX --er
 
 When the hub has no block, personalisation runs Cloudflare setup inline on the
 owner's computer. `--zone`, `--owner-email`, `--ui-hostname`, `--ssh-hostname`,
-`--hub-out`, `--ssh-config` and `--non-interactive` pass through to setup.
-An explicit `--hub-block` imports an existing block without API calls.
+`--fleet-id`, `--hub-out`, `--ssh-config`, `--force`, `--restart` and
+`--non-interactive` pass through to setup. An explicit `--hub-block` imports an
+existing block without API calls.
 
 Direct writes refuse partitions and devices with mounted descendants, take a
 kernel-exclusive open, and probe again before writing. Unmounted whole loop
@@ -183,12 +172,12 @@ fleet ID, join credential, expiry, cap and any existing-owner authority;
 verifier of the credential's lowercase hex text, expiry and cap in `fleet.json`,
 and its hex PKCS#8 identity in `hub-identity.pkcs8`. Names use overrides or
 `veg-<model>-01` for the hub. Nodes use a provisional model/serial-derived name
-until the hub allocates their `veg-<model>-NN` names in Phase 8. Each installed
+until the hub allocates their `veg-<model>-NN` names. Each installed
 machine generates its own SSH host keys and machine ID.
 
-**Install success is not adoption.** Phase 1 nodes wait. The join protocol,
-credential expiry/use/revocation enforcement, batch passkey approval and final
-name allocation belong to #VOBP8T1/#VOBP8T2. The identity primitive verifies a
+**Install success is not adoption.** Nodes wait for the owner. The hub enforces the
+credential's expiry, uses and revocation, and allocates the final name; the node
+verifies the passkey approval. See [adoption](adoption.md). The identity primitive verifies a
 signature over a fresh, single-use challenge against the pinned hub key; a shared
 join credential cannot substitute for it. Joining never approves anything.
 
@@ -215,8 +204,8 @@ multicast-filtered LAN cannot reveal another hub. It is never approval authority
 V2 retains the profile, join credential and Wi-Fi secret on the stick after every
 install. `veg iso scrub` zeroes all 16 MiB, flushes, evicts the kernel cache and
 verifies the zeros. Scrub each saved image too. Expiry does not erase secrets.
-If the stick is lost, rotate its Wi-Fi secret and tunnel credential if present;
-revoking remaining join uses lands in #VOBP8T2.
+If the stick is lost, rotate its Wi-Fi secret and tunnel credential if present,
+and revoke its join credential in Canopy.
 
 The v2 schema is strict at every level. See the deliberately fake
 [shared fixture](../crates/veg-common/tests/fixtures/fleet-v2.toml). Its fields are:
@@ -228,11 +217,11 @@ The v2 schema is strict at every level. See the deliberately fake
   or `dmi` (exact product UUID), and optional `hostname` and `target`. No patterns;
   more than one matching selector aborts. Each target obeys normal erase rules.
 - Optional `fleet.owner_passkey` carries hex public `cose_key`, exact `rp_id` and
-  exact HTTPS `origin` for an existing fleet. Phase 8 validates the COSE authority
+  exact HTTPS `origin` for an existing fleet. The node validates the COSE authority
   and rejects replacement by a hub. A new fleet omits this block.
 - `join.secret` is 64 lowercase hex digits (32 random bytes); `expires_at` is an
   absolute UTC Unix timestamp; `use_cap` is 1–1,000,000. Live installer clocks do
-  not consume or extend this credential. Enforcement belongs to the hub in Phase 8.
+  not consume or extend this credential. The hub enforces it.
 - An unclaimed stick has `hub` with all the v1 Cloudflare fields. A claimed stick
   has `claim.serial`, positive `claim.claimed_at` and 64-hex `claim.hub_public_key`
   instead. Having both or neither, or a missing key, aborts.
@@ -248,25 +237,15 @@ target = { version = 1, largest = "internal-ssd", wipe = true }
 
 ## Guided setup
 
-Build a generic ISO on the dev bench with `cargo xtask iso`, then run the CLI on
-your own trusted machine:
+`veg iso personalize` without `--config` asks its questions in a terminal and always
+makes a fleet stick, also for one machine. It writes a new private ISO (mode 0600), or a
+stick directly with `sudo veg iso personalize --device /dev/sdX` on Linux. It never
+overwrites a file. Hidden values are entered twice, and the review shows none of them.
+Ctrl-C, SIGTERM and SIGHUP cancel and remove an incomplete ISO.
 
-```sh
-cargo run -p veg-cli -- iso personalize
-```
-
-Add `--fleet` for one stick that installs every machine. Fleet Step 1 explains
-hub-first installation and asks machine count, join days and the fleet ID (reuse the UUID from setup). The single-machine
-path retains its explicit role and hostname.
-
-The seven steps explain your choices: machine role and hostname; owner keys;
-installation target; Ethernet or Wi-Fi; hub remote access or node adoption;
-input/output files; and a final review with secrets redacted. Hub is the first
-machine managing owner access; nodes join an existing hub. The latest locally
-built generic ISO is suggested. Arrow keys select, space toggles multiple keys,
-and Enter continues. Invalid fields explain how to fix them. Ctrl-C, SIGTERM and SIGHUP cancel copying and
-remove any incomplete ISO. `NO_COLOR=1` disables colour. A terminal is required;
-automation must pass `--config`.
+Without `--iso` it downloads the newest [signed release](releases.md) before the first
+question. If `hub.toml` from an earlier run is in the current folder, it offers to reuse
+those Cloudflare settings; an interrupted Cloudflare setup continues where it stopped.
 
 Owner keys can come from:
 
@@ -335,30 +314,11 @@ fields are rejected. Fleet claim, retry refusal and passkey adoption rules remai
 in force. A serial override still requires the selected disk to match its serial;
 use a verified DMI override when the disk serial is unknown.
 
-Ethernet uses DHCP. Wi-Fi asks for the SSID and a hidden passphrase. For a hub,
-Step 5 runs owner-side Cloudflare setup inline and supplies the verified private
-hub block. A node asks for its hub address and hidden pairing secret.
-See [hub bootstrap](runbooks/hub-bootstrap.md) for token permissions, immediate
-revocation and the founder-present hardware check. Setup uses no account-wide
-certificate. Rerunning setup with the same fleet ID rotates the tunnel credential;
-use the new block and do not recreate consumed media from an old one.
-
-Review every setting, then choose **Create the installer** to confirm, **Change
-an answer** to edit, or **Quit**. **Change an answer** keeps the current values
-as defaults and returns to the review; Role and Hostname are separate edits, a
-hostname change re-offers a derived output filename, and Files keeps the chosen
-paths and save choice. Quit saves directly to the config path chosen
-in Files. If no path was chosen, it offers to save with No as the default and
-warns that the file holds the same secrets. Saying No quits without saving.
-The CLI writes and verifies a new private ISO (mode 0600); it refuses to overwrite existing
-files. Optionally save the same answers as `vegos.toml` (also 0600) for reuse.
-The config is saved before copying the ISO, so it remains available for retry
-if copying is cancelled. Hidden Wi-Fi passphrases must be entered twice.
-Use a disk imager to write the **whole ISO** to the positively identified USB
-stick, then boot the target in UEFI mode. If you saved your answers, the wizard
-also prints a ready `veg iso personalize … --device /dev/sdX` command after it
-closes. Follow the [USB writing instructions](personalised-install.md#put-the-installer-on-one-usb-stick)
-to identify the output device and prepare it for reuse.
+Ethernet uses DHCP. Wi-Fi asks for the SSID and a hidden passphrase. See
+[hub bootstrap](runbooks/hub-bootstrap.md) for the Cloudflare token's permissions and
+the founder-present hardware check. Setup uses no account-wide certificate. Rerunning
+`veg cloudflare setup` with the same fleet ID rotates the tunnel credential; use the new
+block and do not recreate consumed media from an old one.
 
 ## Non-interactive use
 
@@ -482,7 +442,7 @@ in #VOBP4T8 must reproduce these bytes, including padding and timestamps.
 The wizard accepts `--plain` (or `VEG_PLAIN=1`) for a frameless ASCII theme suitable
 for screen readers. `NO_COLOR` disables colour; the active key row has a visible
 `>` marker in both themes. Validation runs when you press Enter. Ctrl-C prints “Setup cancelled. No partial
-ISO was kept.” If a config was already saved, its retry path is shown.
+ISO was kept.”
 Plain mode prints one start and result line, with occasional write/verify
 percentages and no animated spinner.
 
@@ -570,16 +530,9 @@ Rust and JS both consume the original TOML and expected partition digest. Tests
 cover the full 16 MiB partition, preserved ISO regions and streamed/Blob equality.
 The FAT writer follows the byte contract above, including fixed 1980 timestamps.
 
-**Integration limitation:** authenticated release downloads remain disabled.
-The CLI has no published release URL, checksum manifest, signature format or pinned
-release key. Its ISO checks are GPT header/table CRC32, backup agreement, bounds,
-non-overlap and the FAT identity, not publisher authentication. The browser mirrors
-those checks for a local ISO and explicitly disables published downloads. There
-is no invented trust root or user-supplied checksum presented as authentication.
-Before enabling downloads, define the shared release source and signing contract
-in the CLI, pin its key in the browser, implement the same signature verification
-with WebCrypto and streaming hashing, and add signed release rejection vectors.
-This requirement remains unfinished until that upstream contract exists.
+The page offers preparation only when a release key is pinned, and checks the signature and
+checksum of the files you select before anything else. See
+[signed releases](releases.md#browser-verification-and-cors-evidence).
 
 The largest-internal-SSD target is supported by the base CLI and installer,
 including fleet overrides. Shared schema acceptance/rejection vectors in
@@ -592,8 +545,7 @@ alone. This avoids changing config bytes through a different TOML serializer.
 
 The page's CSP is `default-src 'self'; connect-src 'self'; script-src 'self';
 style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none';
-form-action 'none'`. It permits no third-party origin, because no release origin
-exists in the base. The committed `apps/configurator/public/_headers` supplies static-host HTTP headers
+form-action 'none'`. It permits no third-party origin. The committed `apps/configurator/public/_headers` supplies static-host HTTP headers
 `frame-ancestors 'none'` in CSP and `X-Content-Type-Options: nosniff` (frame-ancestors
 cannot be enforced by a meta policy). Built entry script and CSS carry SHA-384
 SRI, inserted by the Vite build plugin; inline scripts are absent. SRI does not
@@ -627,7 +579,4 @@ write failure and the Blob fallback with a multi-GiB ISO. Capture the network
 with secret canaries: expect only static assets, no upload, Cloudflare, analytics,
 or other third-party requests. Check enforced CSP and built SRI in that browser.
 Axe runs for both form modes in jsdom; its contrast rule is disabled because jsdom
-has no layout engine. These manual checks and authenticated release downloads are
-not claimed as completed by the local gate.
-
-Inline setup also accepts `--fleet-id`, `--force` and `--restart`, with the same meanings as standalone setup.
+has no layout engine. These manual checks are not claimed as completed by the local gate.

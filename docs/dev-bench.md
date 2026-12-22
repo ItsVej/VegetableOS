@@ -23,6 +23,36 @@ and container ownership labels prevent takeover of another checkout's VM, but
 do not serialize image builds across checkouts.
 The installer suite is trusted privileged tooling; review its scripts first.
 
+## Build the installer yourself
+
+Build on an x86-64 Linux computer with Git, Rustup, a C compiler and linker, Python
+3.11 or later, curl, Docker, mise and pnpm. The checkout has to be below
+`~/Projects/_agent-work/`:
+
+```sh
+mkdir -p ~/Projects/_agent-work
+git clone https://github.com/ItsVej/VegetableOS.git ~/Projects/_agent-work/VegetableOS
+cd ~/Projects/_agent-work/VegetableOS
+
+mise install
+mise run install
+mise exec -- cargo xtask template
+mise exec -- cargo xtask iso
+cargo build --locked --release -p veg-cli
+```
+
+This gives the generic installer `target/iso/vegetableos-live.iso`, without settings or
+secrets, and the command `target/release/veg`. Follow the [install guide](install.md)
+with both, naming your own file so that nothing is downloaded:
+
+```sh
+target/release/veg iso personalize --iso target/iso/vegetableos-live.iso
+```
+
+`veg iso add` and `veg recover stick` take `--iso` too. To use the CLI on a Mac, build it
+there with the same `cargo build` and copy the ISO over. See the
+[image guide](../image/README.md) for what is in the image.
+
 ## Commands
 
 ```sh

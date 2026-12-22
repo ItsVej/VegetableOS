@@ -315,22 +315,6 @@ instead of 25% plus 32 MiB. The ESP is read-only and sized for its fixed payload
 CD-ROM/USB firmware boots verify the smaller ESP. The build logs report squashfs
 and OCI compression times, component sizes and ESP payload/allocation bytes.
 
-### Measured size
-
-| Measurement | T11 before | T12 after |
-| --- | ---: | ---: |
-| Docker-reported image bytes | 4,242,134,330 | 3,297,168,075 |
-| OCI layers | 71 | 64 |
-| ISO bytes | 2,892,953,600 | 2,031,865,856 |
-| ISO GiB | 2.694 | 1.892 |
-| Installed generic initramfs bytes | 109,007,715 | 105,943,937 |
-| Enabled unit files | 52 | 44 |
-
-The measured ISO is 110.3 MiB under 2 GiB. Whether that meets the
-plan's “well under” target is a founder decision. Repeat the image and ISO builds and the
-full installer suite when changing packaging, compression or the boot path;
-use the same QEMU profile and fresh installations for timing comparisons.
-
 ## Generic live installer ISO (Docker only)
 
 Founder decision, 2026-10-27: a tiny Rust installer, **no Anaconda and no Python
@@ -738,7 +722,7 @@ trailing padding as an additional `Gap1` GPT entry; it is preserved too. Partiti
 ESP used for both El Torito and USB firmware boot. The ISO volume boundary
 includes both appended partitions. `veg iso personalize` discovers partition 3
 through the checksummed GPT and changes only that range; all boot metadata stays
-byte-identical. See [personalised install media](../docs/personalised-install.md)
+byte-identical. See the [installer reference](../docs/personalised-install-reference.md)
 for the wizard, schema, security precautions and deterministic FAT byte contract.
 
 ## Personal install and first boot
@@ -766,7 +750,7 @@ hub init and compares the generated config. A match writes the byte-identical
 `ACCESS-POLICY-VERIFIED` and enables the tunnel; absent or mismatched verification
 leaves it off with a secret-free console reason. Later byte changes invalidate
 the acknowledgement. No setup API token enters the hub. See
-[personalised installation](../docs/personalised-install.md) for lifecycle,
+the [installer reference](../docs/personalised-install-reference.md) for lifecycle,
 recovery and read-only media limitations. Node adoption remains Phase 8 work.
 
 ## Installed root and workspace pool (#VOBP3T10)

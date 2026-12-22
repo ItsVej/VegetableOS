@@ -115,12 +115,6 @@ fn personalisation_is_deterministic_private_and_partition_only() {
     let link = dir.path().join("link.iso");
     symlink(&iso, &link).unwrap();
     assert!(personalize_text(&iso, &text, &link).is_err());
-    let saved = dir.path().join("vegos.toml");
-    save_config(&saved, &text).unwrap();
-    assert_eq!(
-        fs::metadata(saved).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
 }
 #[test]
 fn invalid_config_and_gpt_leave_no_output() {
@@ -276,53 +270,6 @@ fn v2_personalisation_scrub_and_corrupt_fat_contract() {
             .iter()
             .all(|b| *b == 0)
     );
-}
-
-#[test]
-fn printed_saved_answers_command_passes_the_cli_parser() {
-    let dir = tempfile::tempdir_in(".").unwrap();
-    let iso = dir.path().join("generic source's.iso");
-    let saved = dir.path().join("saved answer's.toml");
-    // Root/input preflight stops before any device can be inspected/written.
-    fs::write(&saved, CONFIG).unwrap();
-    let command = wizard::saved_device_command(&iso, &saved);
-    assert!(!command.contains('\n'), "{command}");
-    assert!(command.ends_with(" --device /dev/sdX"), "{command}");
-    let absolute_iso = std::path::absolute(&iso).unwrap();
-    let absolute_saved = std::path::absolute(&saved).unwrap();
-    let output = std::process::Command::new("sh")
-        .args(["-c", &format!("set -- {command}; printf '%s\\0' \"$@\"")])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let argv: Vec<String> = output
-        .stdout
-        .split(|b| *b == 0)
-        .filter(|s| !s.is_empty())
-        .map(|s| String::from_utf8(s.to_vec()).unwrap())
-        .collect();
-    assert_eq!(
-        argv,
-        [
-            "veg",
-            "iso",
-            "personalize",
-            "--iso",
-            absolute_iso.to_str().unwrap(),
-            "--config",
-            absolute_saved.to_str().unwrap(),
-            "--device",
-            "/dev/sdX"
-        ]
-    );
-    let error = run(&argv[2..]).unwrap_err();
-    let expected = if rustix::process::geteuid().is_root() {
-        File::open(&iso).unwrap_err().to_string()
-    } else {
-        "Writing a stick needs root: rerun with sudo, or use --out <file> and write it with dd."
-            .into()
-    };
-    assert_eq!(error, expected);
 }
 
 #[test]
@@ -723,7 +670,7 @@ fn personalize_next_steps_are_one_short_block() {
     let text = next_steps("vegos.example.com", "ABCD-EFGH-IJKL");
     assert_eq!(
         text,
-        "Next: boot this stick on your machine. When it's done, open https://vegos.example.com and enter your setup code: ABCD-EFGH-IJKL\nThis code is shown once. Keep it until you have signed in (expires in 14 days)."
+        "When the PC runs, open https://vegos.example.com and enter your setup code: ABCD-EFGH-IJKL\nIt is shown once. Keep it until you have signed in (expires in 14 days)."
     );
     assert!(!text.contains("First login"));
 }

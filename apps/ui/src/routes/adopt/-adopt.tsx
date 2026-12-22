@@ -318,8 +318,8 @@ export function Adoption({ credentialId }: { credentialId: string }) {
       {machines.error &&
         (setupMissing ? (
           <p className="muted">
-            This hub was installed for a single machine, so others cannot join it. Install it again from a
-            fleet stick (<code>veg iso personalize --fleet</code>) to grow your garden.
+            This hub was installed for a single machine, so others cannot join it. Install it again with a stick
+            from <code>veg iso personalize</code> to grow your garden.
           </p>
         ) : (
           <p role="alert">Canopy could not ask your hub which machines are waiting. Try again shortly.</p>

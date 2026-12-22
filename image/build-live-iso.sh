@@ -132,7 +132,7 @@ truncate -s 16M /work/vegconfig.img
 mformat -i /work/vegconfig.img -v VEGCONFIG -N 0x56454731 ::
 printf '%s\n' 'VegetableOS config partition (VEGCONFIG).' \
     'Put a validated version 1 vegos.toml here using veg iso personalize.' \
-    'Treat personalised media as a key until installed. See docs/personalised-install.md.' \
+    'Treat personalised media as a key until installed. See docs/install.md.' \
     > /work/README.txt
 mcopy -i /work/vegconfig.img /work/README.txt ::/README.txt
 # Hybrid image: the EFI system partition is appended as a real GPT partition so UEFI
