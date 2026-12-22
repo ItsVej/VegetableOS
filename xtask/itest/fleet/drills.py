@@ -624,10 +624,16 @@ def cut_first_boot(vm):
     return cuts
 
 
+def runs(fleet, vm, digest):
+    if (booted := fleet.versions()[vm.name]) != digest:
+        raise BenchError(f"{vm.name} runs {booted}, but its installer holds {digest}")
+
+
 @drill
 def hub_rebuilt(fleet):
     """The hub's disk is gone. A member's copy and the owner's code make a blank machine the same hub,
     even when the power fails while it sets itself up."""
+    iso, installed = fleet.installer()
     answering(fleet)
     work = Workspace(fleet)
     owner = fleet.owner_computer()
@@ -636,16 +642,22 @@ def hub_rebuilt(fleet):
         """Every member keeps a copy that is newer than this."""
         wait("every member to keep a new recovery copy", 600, lambda: all(
             int(vm.sh("stat -c %Y /var/lib/vegetableos/recovery-copy", 10)) >= asked for vm in fleet.members), 5)
-    asked = time.time()
     code = re.search(r"recovery code: (\S+)", owner("recover", "code"))[1]
-    copied(asked)
+    given, members = time.time(), {node_id(vm) for vm in fleet.members}
+
+    def locked_again():
+        """The hub sees a new code within a minute. Until then members still fetch a copy for the old one."""
+        kept = fleet.request("GET", "/owner/recovery")
+        return (kept["saved_at"] or 0) > given and members <= set(kept["held_by"])
+    fleet.allow_owner_api()
+    wait("every member to keep a copy that the new code opens", 600, locked_again, 5)
+    fleet.forbid_owner_api()
     running = [vm.boot_id() for vm in fleet.members]
     fleet.hub.cut_power()
     started = time.monotonic()
     stick = fleet.dir / "recover.img"
     stick.unlink(missing_ok=True)
-    log(owner("recover", "stick", "--from", fleet.members[0].ip, "--iso", f"/work/isos/{fleet.running}.iso",
-              "--out", str(stick), code=code))
+    log(owner("recover", "stick", "--from", fleet.members[0].ip, "--iso", iso, "--out", str(stick), code=code))
     (fleet.dir / "hub.install.log").unlink(missing_ok=True)
     install(fleet.hub, stick)
     stick.unlink()
@@ -663,6 +675,7 @@ def hub_rebuilt(fleet):
         raise BenchError("a member restarted; workspaces must keep running without the hub")
     work.intact()
     copied(time.time() - seconds)  # The new hub can be lost as well.
+    runs(fleet, fleet.hub, installed)
     return {"hub_back_after_seconds": round(seconds), "power_cuts_during_setup": cuts}
 
 

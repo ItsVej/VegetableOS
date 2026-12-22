@@ -67,7 +67,8 @@ def drill(name, image=None, target=None):
     fleet = Fleet.from_base(WORK / "base", work)
     started, record = time.time(), {"drill": name, "image": image or "base", "started": time.strftime("%FT%TZ", time.gmtime())}
     try:
-        fleet.target = target or image
+        # Every other drill tests the image that the machines run.
+        fleet.target = target or image if name.startswith("update") else image
         if fleet.target:
             record["digest"] = fleet.files.digest(fleet.target)
         fleet.start()
@@ -83,6 +84,8 @@ def drill(name, image=None, target=None):
         record.update(result="fail", reason=str(error))
     finally:
         fleet.close()
+    if fleet.iso:
+        record["iso"] = fleet.iso
     record["seconds"] = round(time.time() - started)
     (work / "result.json").write_text(json.dumps(record, indent=2) + "\n")
     if record["result"] == "pass":

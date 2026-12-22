@@ -1,4 +1,5 @@
 """A disposable fleet: one hub and its members, installed and enrolled the way an owner would."""
+import hashlib
 import http.client
 import json
 import os
@@ -31,6 +32,7 @@ class Fleet:
         self.running = "base"  # The image the machines were given before the drill.
         self.unplugged = 0  # Members whose cable is out on purpose.
         self.target = None  # The image that update drills offer.
+        self.iso = None  # SHA-256 of the installer that a drill used.
 
     def move(self, directory, members=2):
         """Keep the LAN, but use machines whose disks live in another directory."""
@@ -183,6 +185,21 @@ systemctl restart vegetableos-fleet-agent.service""", 120)
         self.dhcp.wait()
         for link in ["br0", *(f"tap{vm.index}" for vm in self.vms)]:
             subprocess.run(["ip", "link", "del", link], stderr=subprocess.DEVNULL)
+
+    def installer(self):
+        """The ISO of the running image, and how a machine installed from it names that image."""
+        path = f"/work/isos/{self.running}.iso"
+        with open(path, "rb") as iso:
+            self.iso = hashlib.file_digest(iso, "sha256").hexdigest()
+
+        def read(name):
+            return json.loads(run("bsdtar", "-xOf", path, f"veg/image/{name}", stdout=subprocess.PIPE).stdout)
+        digest = read("index.json")["manifests"][0]["digest"]
+        # The ISO packs the same layers smaller, so only the image's configuration keeps its digest.
+        packed = read(f"blobs/{digest.replace(':', '/')}")["config"]["digest"]
+        if packed != self.files.manifest(self.running)[1]["config"]["digest"]:
+            raise BenchError(f"{self.running}.iso holds another image; export it again with its --iso")
+        return path, digest
 
     # Enrolment
 

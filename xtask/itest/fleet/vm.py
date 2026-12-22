@@ -401,7 +401,7 @@ class Files:
         self.server.shutdown()
         self.server.server_close()
 
-    def _manifest(self, image):
+    def manifest(self, image):
         """The digest and content of an image's single manifest."""
         blob = self.images / image / "blobs"
         reference = json.loads((self.images / image / "index.json").read_text())["manifests"][0]["digest"]
@@ -412,7 +412,7 @@ class Files:
         return reference, manifest
 
     def digest(self, image):
-        return self._manifest(image)[0]
+        return self.manifest(image)[0]
 
     def derive(self, image, name, files):
         """The same image with some files replaced, as one more layer."""
@@ -430,7 +430,7 @@ class Files:
                 entry = tarfile.TarInfo(path)
                 entry.size, entry.mode, entry.mtime = len(text), 0o755, int(time.time())
                 tar.addfile(entry, io.BytesIO(text.encode()))
-        _, manifest = self._manifest(image)
+        _, manifest = self.manifest(image)
         config = json.loads((layout / "blobs" / manifest["config"]["digest"].replace(":", "/")).read_text())
         blob = add(layer.getvalue())
         config["rootfs"]["diff_ids"].append(blob["digest"])

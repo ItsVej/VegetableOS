@@ -16,6 +16,7 @@ One folder, uploaded file by file to a GitHub release:
 | `veg-x86_64-unknown-linux-musl`, `veg-aarch64-apple-darwin` | The `veg` command for Linux and for Apple silicon Macs |
 | `manifest.json` | Sizes and SHA-256 checksums of the joined ISO and of each `veg`, and the image digest |
 | `manifest.json.sig` | The owner's Ed25519 signature over the exact manifest bytes |
+| `evidence.json` | Which tests this exact image passed, or why the owner released it anyway |
 
 GitHub refuses files of 2 GiB and more, and the ISO is larger. The signed ISO size
 gives the number of parts and the signed checksum covers them joined, so the parts
@@ -98,37 +99,67 @@ carries the workspace template to ship.
 from that image's digest and uploads it, unsigned, as the artifact `vegetableos-release`. The
 artifact is 6 to 7 GiB and is kept for one day. No workflow holds a signing key.
 
-**2. Collect the files**, on the owner's computer with the tag checked out:
+**2. Get the build**, on the owner's computer with the tag checked out:
 
 ```sh
-gh run download RUN_ID --repo ItsVej/VegetableOS --name vegetableos-release --dir build
-(cd build && sha256sum -c vegetableos-live.iso.sha256 && cat image-digest.txt)
-cargo xtask release cli --out build
-cargo xtask release manifest --tag vX.Y.Z --commit "$(git rev-parse 'vX.Y.Z^{commit}')" \
-  --digest sha256:DIGEST --iso build/vegetableos-live.iso --cli-dir build --out release
+gh run download RUN_ID --repo ItsVej/VegetableOS --name vegetableos-release --dir target/release-build
+(cd target/release-build && sha256sum -c vegetableos-live.iso.sha256)
+IMAGE=$(cat target/release-build/image-digest.txt)
+docker pull "$IMAGE"
+cargo xtask release cli --image "$IMAGE" --out target/release-build
 ```
 
-`release cli` builds both `veg` files in a container from the committed source. Add
-`--workspace-template JSON` to `manifest` to offer a [template update](updates.md).
-An ISO built with `cargo xtask iso` works too.
+`release cli` builds both `veg` files in a container from the commit the image names. An
+image from `cargo xtask image` and its ISO from `cargo xtask iso` work too when they were
+built without local changes; otherwise the image names no commit.
 
-**3. Sign.** Only `manifest.json` is needed, so the key can stay on another computer:
+**3. Test that exact image**, on a computer with KVM:
 
 ```sh
-cargo xtask release sign --dir release --key /secure/offline/vegetableos-release.pk8
+cargo xtask release gate --image "$IMAGE"
+# The machines start from an older version, normally the last release. Check out its tag for this one command:
+cargo xtask itest fleet create --iso path/to/older/vegetableos-live.iso
+cargo xtask itest fleet image candidate "$IMAGE" --iso target/release-build/vegetableos-live.iso
+cargo xtask itest fleet drill --image=candidate hub-hang power-cuts certificates hub-lost \
+  hub-rebuilt update update-bad-network update-broken-hub update-broken-boot
 ```
 
-**4. Check and publish.**
+Without `itest fleet` in that older version, run `create` from the new checkout with the older
+ISO. Do not start from the ISO under test: a machine refuses an update to what it already runs.
+
+`gate` runs `mise run check` on the commit the image was built from. It and every drill
+leave a small `result.json` under `target/itest` with `drill`, `digest`, `started` and
+`result`. `digest` is the image the machines ran, or were updated to in an `update` drill.
+A drill that installs a machine checks that the installer holds that image and that the
+machine boots it, and adds the installer's SHA-256 as `iso`.
+
+**4. Make the release folder and sign it.**
 
 ```sh
-cargo xtask release verify --dir release
-cargo xtask release publish --dir release
+cargo xtask release manifest --tag vX.Y.Z --image "$IMAGE" \
+  --iso target/release-build/vegetableos-live.iso --cli-dir target/release-build --out target/release-out
+cargo xtask release sign --dir target/release-out --key /secure/offline/vegetableos-release.pk8
+```
+
+`manifest` takes the commit and digest from the image, collects the results for that digest
+into `evidence.json` and says what is missing. Add `--workspace-template JSON` to offer a
+[template update](updates.md), and `--evidence DIR` when `target/itest` is in another
+checkout. `sign` needs only `manifest.json` and `evidence.json`, so the key can stay on
+another computer. It refuses unless the newest run of the gate and of every drill above
+passed on this digest, and those that install a machine used this exact ISO. To release anyway, add `--override "the reason"`; the reason and
+what was missing are kept in `evidence.json` and published with the release.
+
+**5. Check and publish.**
+
+```sh
+cargo xtask release verify --dir target/release-out
+cargo xtask release publish --dir target/release-out
 ```
 
 `verify` joins the parts and checks every file as `veg` does. `publish` does that again,
-requires both `veg` files, checks that the GitHub tag still points to the signed commit and
-that GHCR still serves the signed digest, then creates the GitHub release. No step
-overwrites an existing file or release.
+requires the evidence and both `veg` files, checks that the GitHub tag still points to the
+signed commit and that GHCR serves the signed digest, then creates the GitHub release. No
+step overwrites a signed file or a release.
 
 Machines and `veg` only see a release without signing in once the repository and the GHCR
 package are public. Until then, serve the folder from any HTTPS address or copy it, and set
