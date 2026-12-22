@@ -136,6 +136,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         update_rollout: tokio::task::spawn_blocking(api::updates::load).await?,
         ..Default::default()
     }));
+    api::machines::forget_removed(&inbox).await;
     // Built before anything else can hold the inbox: what it finds missing here stays missing.
     let config_path = Path::new("/var/lib/vegetableos-hub-public/owner-access.json");
     let owner_app = configured_owner_router(
@@ -154,6 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if api::sync_network_controls(&maintenance).await.is_err() {
                 eprintln!("network control protection sync unavailable");
             }
+            api::machines::forget_removed(&maintenance).await;
             if let Err(error) =
                 rollup::run(&maintenance, |store| store.maintain(rollup::now())).await
             {
@@ -361,9 +363,15 @@ async fn serve_nodes(
                     return;
                 }
                 drop(permit); // Only TLS handshakes share capacity; generations cannot starve control.
-                let peer = peer.as_ref().to_vec();
+                let peer: Arc<[u8]> = peer.as_ref().into();
+                let presented = nodeapi::Presented(peer.clone());
+                let accepted = move || {
+                    nodeapi::serving_principal(&tls, &peer) != Principal::Anonymous
+                        || adopted(&peer).is_some()
+                };
                 let app = nodeapi::router(Listener::Node, principal, inbox.clone())
-                    .layer(axum::Extension(nodeapi::Presented(peer.as_slice().into())));
+                    .layer(axum::Extension(presented));
+                let app = nodeapi::while_accepted(app, accepted.clone());
                 let builder = hyper::server::conn::http1::Builder::new();
                 let connection = builder.serve_connection(
                     hyper_util::rt::TokioIo::new(stream),
@@ -375,9 +383,7 @@ async fn serve_nodes(
                     tokio::select! {
                         _ = &mut connection => break,
                         _ = revocation.tick() => {
-                            if nodeapi::serving_principal(&tls, &peer) == Principal::Anonymous
-                                && adopted(&peer).is_none()
-                            {
+                            if !accepted() {
                                 break;
                             }
                         }

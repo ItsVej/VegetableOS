@@ -16,6 +16,7 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+pub(crate) mod machines;
 mod passkey;
 pub(crate) mod updates;
 
@@ -77,6 +78,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/owner/nodes/{node}/panic"),
     ("post", "/owner/panic"),
     ("post", "/owner/nodes/{node}/thaw"),
+    ("post", "/owner/nodes/{node}/remove"),
     ("post", "/owner/nodes/{node}/tasks/{task}/clear-pause"),
     ("get", "/owner/openapi.json"),
 ];
@@ -161,6 +163,7 @@ fn routes(inbox: Shared) -> Router {
             ("post", "/owner/nodes/{node}/panic") => post(panic_node),
             ("post", "/owner/panic") => post(panic_fleet),
             ("post", "/owner/nodes/{node}/thaw") => post(thaw),
+            ("post", "/owner/nodes/{node}/remove") => post(machines::prepare_remove),
             ("post", "/owner/nodes/{node}/tasks/{task}/clear-pause") => post(clear_pause),
             ("get", "/owner/openapi.json") => get(|| async { Json(crate::openapi::spec()) }),
             _ => unreachable!("route without a handler"),
@@ -245,7 +248,7 @@ pub(crate) async fn fleet_nodes(s: &Shared) -> Result<Value> {
             let id = format!("node-{}", &machine.fingerprint[..58]);
             rows.insert(
                 id.clone(),
-                json!({"node":id,"name":machine.name,"role":"node","state":if enrolled.contains(&id) && !matches!(machine.state.as_str(), "Ready" | "Offline") { "Offline" } else { machine.state.as_str() }}),
+                json!({"node":id,"name":machine.name,"role":"node","member":enrolled.contains(&id),"state":if enrolled.contains(&id) && !matches!(machine.state.as_str(), "Ready" | "Offline") { "Offline" } else { machine.state.as_str() }}),
             );
         }
     }
@@ -364,6 +367,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/updates"
             | "/owner/updates/packages"
             | "/owner/nodes/{node}/thaw"
+            | "/owner/nodes/{node}/remove"
             | "/owner/nodes/{node}/tasks/{task}/clear-pause",
         ) => Route::PrepareOperation,
         ("POST", "/owner/panic" | "/owner/nodes/{node}/panic") => Route::Panic,
@@ -587,6 +591,15 @@ async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Val
             .retain(|(_, v)| v["operation"] != canonical["operation"]);
         return result;
     }
+    if machine_change(&op.kind) {
+        s.lock()
+            .await
+            .requests
+            .retain(|(_, v)| v["operation"] != canonical["operation"]);
+        // As with a deletion below, all of it happens, also when the browser goes away.
+        let change = tokio::spawn(machines::approve(s, a));
+        return change.await.map_err(|_| outcome_unknown())?;
+    }
     let deletion = op.kind == "workspace-delete";
     let relay = relay_approval(s, a.operation, canonical);
     if deletion {
@@ -595,6 +608,10 @@ async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Val
     } else {
         relay.await
     }
+}
+/// The hub issues and checks these itself; no machine may ask for one.
+pub(crate) fn machine_change(kind: &str) -> bool {
+    kind == machines::REMOVE
 }
 async fn relay_approval(
     s: Shared,
@@ -649,6 +666,10 @@ async fn prepare(s: Shared, node_id: String, args: Vec<String>) -> Result<Value>
                 (status, message)
             }
         })?;
+    queue(&s, node_id, pending.0).await
+}
+/// Show a request in Approvals and tell the owner's devices about it.
+async fn queue(s: &Shared, node_id: String, pending: Value) -> Result<Value> {
     let mut inbox = s.lock().await;
     // Re-preparation must not fill the bounded inbox with expired requests.
     inbox.requests.retain(|(_, body)| {
@@ -656,13 +677,19 @@ async fn prepare(s: Shared, node_id: String, args: Vec<String>) -> Result<Value>
             .as_i64()
             .is_some_and(|e| e > crate::rollup::now())
     });
-    if inbox.requests.len() >= 128 {
+    let operation: veg_common::authz::Operation =
+        serde_json::from_value(pending["operation"].clone()).map_err(error)?;
+    if machine_change(&operation.kind) {
+        // One for each machine, so these need no other limit. A machine must not be able to fill
+        // the queue and so prevent its own removal.
+        inbox.requests.retain(|(node, body)| {
+            *node != node_id || body["operation"]["kind"] != operation.kind.as_str()
+        });
+    } else if inbox.requests.len() >= 128 {
         return Err((StatusCode::TOO_MANY_REQUESTS, "queue full".into()));
     }
-    let operation: veg_common::authz::Operation =
-        serde_json::from_value(pending.0["operation"].clone()).map_err(error)?;
     let push = inbox.push.clone();
-    inbox.requests.push((node_id, pending.0.clone()));
+    inbox.requests.push((node_id, pending.clone()));
     drop(inbox);
     if let Some(push) = push {
         tokio::task::spawn_blocking(move || {
@@ -670,7 +697,7 @@ async fn prepare(s: Shared, node_id: String, args: Vec<String>) -> Result<Value>
             let _ = push.notify(crate::push::Event::Approval(operation.id));
         });
     }
-    Ok(pending)
+    Ok(Json(pending))
 }
 async fn paused_tasks(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
     node(s, n, vec!["paused-tasks".into()]).await

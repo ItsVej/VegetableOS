@@ -642,12 +642,19 @@ async fn wait_healthy(
         // its own deadline so it cannot consume the entire rollout window.
         let attempt =
             deadline.min(tokio::time::Instant::now() + std::time::Duration::from_secs(15));
-        if let Ok(Ok(v)) = tokio::time::timeout_at(
+        let status = tokio::time::timeout_at(
             attempt,
             node(s.clone(), id.into(), vec!["update-status".into()]),
         )
-        .await
-        {
+        .await;
+        if let Ok(Err((StatusCode::NOT_FOUND, _))) = status {
+            return Err((
+                "failed",
+                "This machine was removed from the fleet.".into(),
+                format!("{id}: removed during the update"),
+            ));
+        }
+        if let Ok(Ok(v)) = status {
             // Still staged well after the apply window: the restart never reached it.
             if v.0["state"] == "staged" && started.elapsed() > std::time::Duration::from_secs(60) {
                 let log = format!("{id}: restart not started");
@@ -759,6 +766,15 @@ mod tests {
         }
         assert_eq!(attempts, 2);
         assert!(task.await.unwrap().is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn removed_machine_ends_the_wait_at_once() {
+        let started = tokio::time::Instant::now();
+        let (phase, reason, _) = wait_healthy(&Shared::default(), "a").await.unwrap_err();
+        assert_eq!(phase, "failed");
+        assert!(reason.contains("removed"), "{reason}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(60));
     }
 
     async fn orchestration(

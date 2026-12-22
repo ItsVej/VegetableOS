@@ -2,7 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { type Pending, request } from "@/lib/api";
 import { visibleText } from "@/lib/approval";
 
-export type Machine = { node: string; name: string; state: string; model?: string; role?: string };
+export type Machine = {
+  node: string;
+  name: string;
+  state: string;
+  model?: string;
+  role?: string;
+  member?: boolean;
+};
 export function useMachineNames() {
   const { data } = useQuery({
     queryKey: ["machine-names"],
@@ -38,6 +45,7 @@ export function approvalTitle(op: Pending["operation"], name: string) {
     "workspace-delete": `Permanently delete ${op.parameters.windows === "true" ? "Windows workspace" : "workspace"} ${visibleText(op.target, true)}`,
     "workspace-create": `Create workspace ${visibleText(op.target, true)}`,
     "model-route": `Connect models on ${name}`,
+    "remove-machine": `Remove ${name} from the fleet`,
   };
   return titles[op.kind] ?? "Review this change";
 }

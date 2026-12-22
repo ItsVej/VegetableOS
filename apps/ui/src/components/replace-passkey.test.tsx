@@ -103,6 +103,28 @@ it("shows partial failure, confirms actual pins and retries only old-key machine
   await screen.findByText(/Remote.*New passkey confirmed/);
   expect(mocks.sign.mock.calls[1]?.[1]).toBe("old");
 });
+it("finishes without a machine that was removed meanwhile", async () => {
+  const gone = { node: "node-c", name: "Sold", role: "node" };
+  localStorage.setItem(
+    "veg-passkey-replacement-v1",
+    JSON.stringify({
+      candidate,
+      candidate_json: JSON.stringify(candidate),
+      machines: [...machines, gone],
+      oldId: "old",
+    }),
+  );
+  mocks.request.mockImplementation(async (_m, _p, b) => {
+    if (b.action === "inventory") return machines;
+    if (b.action === "status" && b.node !== gone.node) return { credential: { cred_id: "new" } };
+    throw new Error("unexpected action");
+  });
+  render(<ReplacePasskey />);
+  expect(screen.getByText(/Sold/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Check status / retry remaining machines" }));
+  expect(await screen.findByRole("button", { name: "Finish replacement" })).toBeInTheDocument();
+  expect(screen.queryByText(/Sold/)).toBeNull();
+});
 it("preserves both pins when signing is cancelled", async () => {
   localStorage.setItem(
     "veg-passkey-replacement-v1",

@@ -372,6 +372,11 @@ def node_id(vm):
     return vm.sh("jq -r .node_id /var/lib/vegetableos/tls/local.json").strip()
 
 
+def shown_as(fleet, node):
+    """What Canopy says about a machine; None when it is not listed."""
+    return next((row["state"] for row in fleet.request("GET", "/owner/nodes") if row["node"] == node), None)
+
+
 def refused(what, action):
     try:
         action()
@@ -472,6 +477,42 @@ def finished(veg, settings):
     done = subprocess.run([*veg, "--finish"], timeout=300, **settings)
     log(done.stdout)
     return done.returncode == 0 and "Done." in done.stdout
+
+
+@drill
+def machine_removed(fleet):
+    """One member is removed while it is on, one while it is off. Neither comes back by itself."""
+    work = Workspace(fleet)
+    fleet.allow_owner_api()
+    answering(fleet, time.monotonic())
+    on, off = fleet.members
+    nodes = {vm.name: node_id(vm) for vm in fleet.members}
+    running = on.boot_id()
+    off.shutdown()
+    for vm in (off, on):
+        fleet.approve(fleet.request("POST", f"/owner/nodes/{nodes[vm.name]}/remove"))
+    known = sql(fleet.hub, "/var/lib/vegetableos-hub/adoption.sqlite",
+                "select (select count(*) from machines),(select count(*) from adopted),(select count(*) from addresses)")
+    if known != [[0, 0, 0]]:
+        raise BenchError(f"the hub still knows {known}")
+    off.start()
+    off.wait_boot()
+    stays_out(fleet, [nodes[vm.name] for vm in fleet.members], (None,))
+    if on.boot_id() != running:
+        raise BenchError("removing a machine restarted it")
+    work.intact()  # The owner's work is still theirs.
+    return {"machines": len(nodes)}
+
+
+def stays_out(fleet, nodes, allowed):
+    """Long enough for a restart of the agent, a renewal and the alarm about a silent hub."""
+    fleet.members[0].sh("systemctl restart vegetableos-fleet-agent.service")
+    until = time.monotonic() + 600
+    while time.monotonic() < until:
+        for node in nodes:
+            if (state := shown_as(fleet, node)) not in allowed:
+                raise BenchError(f"{node} came back by itself: {state}")
+        time.sleep(15)
 
 
 # What must not grow while nobody looks: memory, files and threads of the long-running services, and disks.

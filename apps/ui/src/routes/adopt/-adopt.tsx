@@ -285,12 +285,18 @@ export function Adoption({ credentialId }: { credentialId: string }) {
                 </label>
               </>
             )}
-            {!["Ready", "Offline"].includes(machine.state) && (
+            {["Discovered", "Awaiting approval"].includes(machine.state) && (
               <Button
                 variant="outline"
                 onClick={() =>
                   run(async () => {
-                    await request("POST", "/owner/adoption/forget", { fingerprint: machine.fingerprint });
+                    await request("POST", "/owner/adoption/forget", {
+                      fingerprint: machine.fingerprint,
+                    }).catch((e) => {
+                      throw e instanceof ApiError && e.status === 409
+                        ? new Error("This machine may have joined already. Remove it under Machines instead.")
+                        : e;
+                    });
                     setBatch(null);
                     setSelected((old) => {
                       const next = { ...old };

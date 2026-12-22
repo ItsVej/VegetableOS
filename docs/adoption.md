@@ -350,7 +350,8 @@ The owner credential listing returns `id`, `short_id`, `expires`, `cap`,
 Revoking an unknown ID returns 404. Canopy requires a confirmation per row and
 reports the route outcome. Forget accepts a fingerprint for an unactivated
 machine and removes its pending preparations, delivery and channel. Ready or
-Offline machines cannot be forgotten through adoption. Typed fallback can
+Offline machines cannot be forgotten through adoption:
+[removing one](remove-a-machine.md) needs the owner's passkey. Typed fallback can
 replace an unactivated record's address after fetching its matching public key.
 Names and normalized hostnames must be unique in the batch and existing fleet.
 
@@ -428,6 +429,28 @@ installed credential over it.
 A machine switched off for longer than its certificate lasts cannot renew. Renewal
 starts with the release that introduced it, so update every machine within 90 days
 of joining it.
+
+### Removing a member
+
+`POST /owner/nodes/{node}/remove` queues a `remove-machine` operation for that
+node, target `fleet`, for five minutes. The hub issues and checks it itself,
+against the owner pinned in its root store, because a machine that is dead or sold
+cannot. That adds no authority: the hub already decides which machines it accepts,
+and no other machine acts on this operation. It leaves the queue before the check
+and its ID is stored with the change, so an approval works at most once, also after
+a restart. A machine cannot put one in the queue. Fleet MCP has no route to it.
+It works while a passkey replacement is unfinished, and the replacement then
+finishes without the removed machine.
+
+The hub then deletes its record of the machine, except for its last certificate,
+which keeps older ones from ever counting again. Every request on the node listener
+checks that record again, so open connections stop at their next request and close
+within five seconds. Renewal needs the record too. Joining needs a new adoption key
+and another approval.
+
+The fleet CA has no revocation list. Until its certificate expires, at most 90
+days, a removed machine can still open the peer SSH relay on other machines, where
+each workspace still asks for its SSH key.
 
 Canopy's overview includes all adoption records plus the local hub, with display
 names and icons. `/owner/tasks` and `/owner/completions` project per-node reports;

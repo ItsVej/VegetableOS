@@ -232,6 +232,15 @@ operation approval. The CLI does not pull in authz or OpenSSL; every daemon alre
 vendored (Perl and make required at build time) and links statically into veg-node. This does not
 claim that glibc itself links statically.
 
+## Changes to the list of machines
+
+Removing a machine needs your passkey, but no other machine checks that approval.
+The hub does. A machine that is dead or sold could not check it. The list lives in
+the hub's own database, so someone who takes over the hub's web process can change
+the list without your passkey. That changes only whom the hub talks to. It gives the
+hub no authority over any machine: each one still verifies your passkey itself before
+it restores, updates, deletes or resumes anything, and keeps its own pin.
+
 ## Restore integration fixture
 
 `cargo xtask itest restore` builds the opt-in `restore-authenticator` binary

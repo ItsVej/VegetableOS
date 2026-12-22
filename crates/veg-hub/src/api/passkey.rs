@@ -70,15 +70,18 @@ pub(super) async fn action(State(s): State<Shared>, Json(v): Json<Value>) -> Res
             let record = node(s.clone(), hub.into(), vec!["owner-recovery".into()])
                 .await?
                 .0;
-            let mut selected: std::collections::BTreeSet<String> =
+            let recorded: std::collections::BTreeSet<String> =
                 serde_json::from_value(record["nodes"].clone()).map_err(error)?;
-            selected.extend(
-                inventory
-                    .iter()
-                    .filter_map(|m| m["node"].as_str().map(str::to_owned)),
-            );
-            if selected.is_empty() {
+            if recorded.is_empty() {
                 return Err(error("no replacement to complete"));
+            }
+            // Every machine that belongs here now. One that was removed meanwhile never answers.
+            let mut selected: std::collections::BTreeSet<String> = inventory
+                .iter()
+                .filter_map(|m| m["node"].as_str().map(str::to_owned))
+                .collect();
+            if s.lock().await.adoption.is_none() {
+                selected.extend(recorded); // The list is not available, so nothing proves a removal.
             }
             for id in selected {
                 let pin = node(s.clone(), id, vec!["owner-status".into()]).await?.0;
@@ -198,5 +201,40 @@ mod handler_tests {
             }
         });
         tokio::join!(server, client);
+    }
+    #[tokio::test]
+    async fn machine_removed_during_a_replacement_does_not_hold_it_up() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let identity = dir.path().join("identity.json");
+        let socket = dir.path().join("control.sock");
+        std::fs::write(&identity, r#"{"node_id":"hub"}"#).unwrap();
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                stream.read_to_end(&mut bytes).await.unwrap();
+                let args: Vec<String> = serde_json::from_slice(&bytes).unwrap();
+                let answer = match args[0].as_str() {
+                    "owner-recovery" => json!({"candidate":{"rp":"a"},"nodes":["gone","hub"]}),
+                    "owner-status" => json!({"rp":"a"}),
+                    _ => json!({"state":"complete"}),
+                };
+                let answer = json!({"result":answer}).to_string();
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let complete = |state| {
+            let paths = (identity.clone(), socket.clone());
+            let request = Json(json!({"action":"complete"}));
+            super::super::LOCAL_PATHS.scope(paths, action(State(state), request))
+        };
+        // Without its list of machines the hub cannot tell that one is gone.
+        assert!(complete(Shared::default()).await.is_err());
+        let state = Shared::default();
+        state.lock().await.adoption =
+            Some(crate::adopt::tests::hub(std::path::Path::new(":memory:")));
+        assert_eq!(complete(state).await.unwrap().0["state"], "complete");
     }
 }

@@ -6,6 +6,7 @@ import { spaced } from "@/lib/utils";
 import { useMachines } from "@/lib/machines";
 import { Gauge } from "./machine-metrics";
 import { MachineRecovery } from "./machine-recovery";
+import { MachineRemove } from "./machine-remove";
 import { relativeTime } from "./records";
 import { Icon } from "./shell";
 import { StartWork, type Setup } from "./start-work";
@@ -202,6 +203,10 @@ export function Nodes({ welcome, fleetView = false }: { welcome?: ReactNode; fle
               key={selected + "-recovery"}
               node={selected}
               name={nodes.data?.find((n) => n.node === selected)?.name ?? selected}
+            />
+            <MachineRemove
+              key={selected + "-remove"}
+              machine={nodes.data?.find((n) => n.node === selected)}
             />
           </aside>
         )}

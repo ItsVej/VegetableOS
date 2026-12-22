@@ -36,6 +36,18 @@ pub struct Inbox {
     pub(crate) update_rollout: serde_json::Value,
     pub(crate) requests: Vec<(String, serde_json::Value)>,
 }
+impl Inbox {
+    /// Drop what a removed machine left behind.
+    pub(crate) fn forget(&mut self, node: &str) {
+        self.relay.seen.remove(node);
+        self.relay.pending.retain(|_, (n, _, _)| n != node);
+        self.telemetry.remove(node);
+        self.instruction_delivery.remove(node);
+        self.instruction_status.remove(node);
+        self.requests.retain(|(n, _)| n != node);
+        self.recovery.forget(node);
+    }
+}
 #[derive(Clone, Debug)]
 struct Connection {
     listener: Listener,
@@ -79,6 +91,32 @@ pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>
             principal,
             inbox,
         })
+}
+/// Ask again for every request, so a machine the owner removes stops at once.
+pub(crate) fn while_accepted(
+    app: Router,
+    accepted: impl Fn() -> bool + Clone + Send + Sync + 'static,
+) -> Router {
+    app.layer(axum::middleware::from_fn(
+        move |mut request: axum::extract::Request, next: axum::middleware::Next| {
+            let still = Accepted(Arc::new(accepted.clone()));
+            async move {
+                if !(still.0)() {
+                    return Err(StatusCode::FORBIDDEN);
+                }
+                request.extensions_mut().insert(still);
+                Ok(next.run(request).await)
+            }
+        },
+    ))
+}
+/// Whether the machine still belongs here. Its report can arrive slowly, so this is checked again
+/// when something is written or handed out; removing the machine clears whatever came before that.
+#[derive(Clone)]
+struct Accepted(Arc<dyn Fn() -> bool + Send + Sync>);
+type Current = Option<axum::Extension<Accepted>>;
+fn removed(current: &Current) -> bool {
+    current.as_ref().is_some_and(|accepted| !(accepted.0.0)())
 }
 async fn model_infer(
     State(c): State<Connection>,
@@ -141,32 +179,38 @@ async fn workspace_ssh_key(
 }
 async fn shell(
     State(c): State<Connection>,
+    current: Current,
     Path(id): Path<String>,
     axum::Json(report): axum::Json<crate::shell::NodeReport>,
 ) -> Result<axum::Json<serde_json::Value>, (StatusCode, &'static str)> {
     if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
         return Err((StatusCode::FORBIDDEN, "Node identity required"));
     }
-    c.inbox
-        .lock()
-        .await
-        .shells
-        .node(&id, report)
-        .map(axum::Json)
+    let mut inbox = c.inbox.lock().await;
+    if removed(&current) {
+        return Err((StatusCode::FORBIDDEN, "This machine was removed"));
+    }
+    inbox.shells.node(&id, report).map(axum::Json)
 }
 async fn desktop(
     State(c): State<Connection>,
+    current: Current,
     Path(id): Path<String>,
     axum::Json(report): axum::Json<veg_common::desktop::Report>,
 ) -> Result<axum::Json<serde_json::Value>, StatusCode> {
     if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
         return Err(StatusCode::FORBIDDEN);
     }
-    Ok(axum::Json(c.inbox.lock().await.desktops.node(&id, report)))
+    let mut inbox = c.inbox.lock().await;
+    if removed(&current) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(axum::Json(inbox.desktops.node(&id, report)))
 }
 
 async fn control(
     State(c): State<Connection>,
+    current: Current,
     Path(id): Path<String>,
     axum::Json(reply): axum::Json<serde_json::Value>,
 ) -> axum::response::Response {
@@ -174,12 +218,11 @@ async fn control(
     if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    axum::Json(crate::aggregate::exchange(
-        &mut *c.inbox.lock().await,
-        &id,
-        &reply,
-    ))
-    .into_response()
+    let mut inbox = c.inbox.lock().await;
+    if removed(&current) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    axum::Json(crate::aggregate::exchange(&mut inbox, &id, &reply)).into_response()
 }
 /// The certificate this connection was opened with.
 #[derive(Clone, Debug)]
@@ -241,8 +284,13 @@ async fn recovery_copy(
         .map(axum::Json)
         .ok_or(StatusCode::NOT_FOUND)
 }
-async fn telemetry(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
-    submit(c, id, body, false).await
+async fn telemetry(
+    State(c): State<Connection>,
+    current: Current,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> StatusCode {
+    submit(c, &current, id, body, false).await
 }
 async fn template_index(
     State(c): State<Connection>,
@@ -262,7 +310,12 @@ async fn template_part(
     }
     crate::template_store::part(part).await
 }
-async fn metrics(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
+async fn metrics(
+    State(c): State<Connection>,
+    current: Current,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> StatusCode {
     if !authz::permitted(c.listener, &c.principal, Route::Metrics(&id)) {
         return StatusCode::FORBIDDEN;
     }
@@ -295,15 +348,32 @@ async fn metrics(State(c): State<Connection>, Path(id): Path<String>, body: Byte
         return StatusCode::BAD_REQUEST;
     }
     let received = crate::rollup::now();
-    match crate::rollup::run(&c.inbox, move |store| store.ingest(&id, &sample, received)).await {
+    let ingest = move |store: &mut crate::rollup::Store| {
+        if removed(&current) {
+            return Err("this machine was removed".into());
+        }
+        store.ingest(&id, &sample, received)
+    };
+    match crate::rollup::run(&c.inbox, ingest).await {
         Ok(()) => StatusCode::NO_CONTENT,
         Err(_) => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
-async fn request(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
-    submit(c, id, body, true).await
+async fn request(
+    State(c): State<Connection>,
+    current: Current,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> StatusCode {
+    submit(c, &current, id, body, true).await
 }
-async fn submit(c: Connection, id: String, body: Bytes, request: bool) -> StatusCode {
+async fn submit(
+    c: Connection,
+    current: &Current,
+    id: String,
+    body: Bytes,
+    request: bool,
+) -> StatusCode {
     let route = if request {
         Route::PendingRequest(&id)
     } else {
@@ -316,14 +386,23 @@ async fn submit(c: Connection, id: String, body: Bytes, request: bool) -> Status
         return StatusCode::BAD_REQUEST;
     };
     let mut inbox = c.inbox.lock().await;
+    if removed(current) {
+        return StatusCode::FORBIDDEN;
+    }
     if request {
         // Inert transport cache; node retains durable pending operations.
+        let too_late = crate::rollup::now().unsigned_abs() + 2 * veg_common::authz::MAX_TTL;
         let Ok(op) =
             serde_json::from_value::<veg_common::authz::Operation>(value["operation"].clone())
         else {
             return StatusCode::BAD_REQUEST;
         };
-        if op.node != id || value["digest"] != identity::hex(&op.digest()) {
+        if op.node != id
+            || crate::api::machine_change(&op.kind)
+            // One that never expires would never leave the queue. The machine's clock may be ahead.
+            || op.expires > too_late
+            || value["digest"] != identity::hex(&op.digest())
+        {
             return StatusCode::BAD_REQUEST;
         }
         if inbox.requests.len() >= 128 {

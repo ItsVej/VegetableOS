@@ -224,10 +224,19 @@ pub async fn renew(
     minted.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 // Read the authoritative root store for each batch, including after a publication crash.
-async fn current_owner(hub: &Shared) -> Result<Owner> {
+// Adoption hands the pin out, so it waits for a passkey replacement to finish.
+pub(crate) async fn current_owner(hub: &Shared) -> Result<Owner> {
+    pinned_owner(hub, "owner-adoption-pin").await
+}
+/// The pin that approves a change to the hub's list of machines, also during a replacement: a
+/// machine that is gone for good must not be able to hold one up.
+pub(crate) async fn approving_owner(hub: &Shared) -> Result<Owner> {
+    pinned_owner(hub, "owner-status").await
+}
+async fn pinned_owner(hub: &Shared, verb: &str) -> Result<Owner> {
     #[cfg(test)]
     {
-        std::future::ready(()).await;
+        std::future::ready(verb).await;
         let hub = hub.lock().map_err(|_| ERROR)?;
         Ok(hub
             .current_owner
@@ -244,7 +253,7 @@ async fn current_owner(hub: &Shared) -> Result<Owner> {
         .map_err(|_| ERROR)?;
         let pin = crate::api::local_node(
             id["node_id"].as_str().ok_or(ERROR)?.into(),
-            vec!["owner-adoption-pin".into()],
+            vec![verb.into()],
         )
         .await
         .map_err(|_| ERROR)?
@@ -312,6 +321,10 @@ impl Hub {
             CREATE TABLE IF NOT EXISTS adopted (fingerprint TEXT PRIMARY KEY, issued INTEGER NOT NULL);
             -- Where a member last connected from, for `veg owner recover`.
             CREATE TABLE IF NOT EXISTS addresses (fingerprint TEXT PRIMARY KEY, address TEXT NOT NULL);
+            -- The last certificate of a machine that the owner removed: an older one never counts again.
+            CREATE TABLE IF NOT EXISTS removed (fingerprint TEXT PRIMARY KEY, client BLOB NOT NULL);
+            -- Approvals that changed this list. None works twice.
+            CREATE TABLE IF NOT EXISTS approved (id BLOB PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS joins (credential TEXT NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY(credential,fingerprint));
             CREATE TABLE IF NOT EXISTS deliveries (fingerprint TEXT PRIMARY KEY, envelope BLOB NOT NULL);").map_err(|_| ERROR)?;
         // Upgrade legacy verifier-as-ID rows without resetting use counts or revocation.
@@ -487,6 +500,17 @@ impl Hub {
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|_| ERROR)
     }
+    /// Machines the owner removed.
+    pub(crate) fn removed(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT 'node-' || substr(fingerprint,1,58) FROM removed")
+            .map_err(|_| ERROR)?;
+        stmt.query_map([], |r| r.get(0))
+            .map_err(|_| ERROR)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|_| ERROR)
+    }
     pub fn principal(&self, certificate: &[u8]) -> Option<String> {
         // Only the hub may hold a leaf usable as veg-hub.local.
         if certificate
@@ -602,9 +626,7 @@ impl Hub {
         Ok(())
     }
     fn remember_discovery(&mut self, machine: &Machine) -> Result<()> {
-        if self.list()?.iter().any(|m| {
-            m.fingerprint == machine.fingerprint && matches!(m.state.as_str(), "Ready" | "Offline")
-        }) {
+        if self.joined(&machine.fingerprint)? {
             return Err(ERROR);
         }
         self.pending
@@ -615,8 +637,38 @@ impl Hub {
                 [&machine.fingerprint],
             )
             .map_err(|_| ERROR)?;
-        self.db.execute("INSERT INTO machines(fingerprint,record) VALUES(?1,?2) ON CONFLICT(fingerprint) DO UPDATE SET record=excluded.record,client=NULL", params![machine.fingerprint,serde_json::to_string(machine).map_err(|_| ERROR)?]).map_err(|_| ERROR)?;
+        self.db.execute("INSERT INTO machines(fingerprint,record) VALUES(?1,?2) ON CONFLICT(fingerprint) DO UPDATE SET record=excluded.record", params![machine.fingerprint,serde_json::to_string(machine).map_err(|_| ERROR)?]).map_err(|_| ERROR)?;
         self.discover(machine)
+    }
+    /// Whether a machine joined. It can have its certificate long before it reports, and only the
+    /// owner's passkey ends that.
+    fn joined(&self, fingerprint: &str) -> Result<bool> {
+        self.db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM machines WHERE fingerprint=?1 AND (client IS NOT NULL OR last_seen IS NOT NULL))",
+                [fingerprint],
+                |r| r.get(0),
+            )
+            .map_err(|_| ERROR)
+    }
+    /// Stop trusting a member. Every certificate it holds or could still obtain ends here.
+    pub(crate) fn remove(&mut self, approval: &Operation) -> Result<()> {
+        let (fingerprint, certificate) = self.member(&approval.node).ok_or(ERROR)?;
+        self.renewals.remove(&approval.node);
+        self.disconnect(&fingerprint);
+        let tx = self.db.transaction().map_err(|_| ERROR)?;
+        spend(&tx, approval)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO removed VALUES(?1,?2)",
+            params![fingerprint, certificate],
+        )
+        .map_err(|_| ERROR)?;
+        delete(&tx, &fingerprint)?;
+        tx.commit().map_err(|_| ERROR)
+    }
+    fn disconnect(&mut self, fp: &str) {
+        self.pending.retain(|_, b| !b.payloads.contains_key(fp));
+        self.channels.remove(fp);
     }
     fn state(&self, fp: &str, state: &str) -> Result<()> {
         let record: String = self
@@ -650,6 +702,20 @@ impl Hub {
         }
         Ok(())
     }
+}
+/// An approval changes the list of machines once, together with the change itself.
+fn spend(tx: &rusqlite::Transaction<'_>, approval: &Operation) -> Result<()> {
+    tx.execute("INSERT INTO approved VALUES(?1)", [approval.id])
+        .map_err(|_| "this approval was used already")?;
+    Ok(())
+}
+/// Forget a machine and everything that would let it act as a member.
+fn delete(tx: &rusqlite::Transaction<'_>, fp: &str) -> Result<()> {
+    for table in ["deliveries", "adopted", "addresses", "machines"] {
+        tx.execute(&format!("DELETE FROM {table} WHERE fingerprint=?1"), [fp])
+            .map_err(|_| ERROR)?;
+    }
+    Ok(())
 }
 fn now() -> u64 {
     u64::try_from(crate::rollup::now()).unwrap_or(0)
@@ -1005,6 +1071,13 @@ async fn deliver(
                 return Err(StatusCode::BAD_REQUEST);
             }
             let credential: Provisioning = serde_json::from_slice(payload).map_err(fail)?;
+            // The name was free when this was prepared. Another machine may have it by now.
+            if machines.iter().any(|m| {
+                !batch.payloads.contains_key(&m.fingerprint)
+                    && hostname(&m.name).ok() == credential.hostname
+            }) {
+                return Err(StatusCode::CONFLICT);
+            }
             let certificate: Vec<u8> =
                 serde_json::from_value(credential.node_credential["client"].clone())
                     .map_err(fail)?;
@@ -1014,8 +1087,10 @@ async fn deliver(
         for (fp, address, envelope, bytes, certificate) in sealed {
             // Register only the exact issued certificate; no authority is inferred from discovery.
             // Certificates from an earlier adoption end here.
-            h.db.execute("DELETE FROM adopted WHERE fingerprint=?1", [&fp])
-                .map_err(fail)?;
+            for table in ["adopted", "removed"] {
+                h.db.execute(&format!("DELETE FROM {table} WHERE fingerprint=?1"), [&fp])
+                    .map_err(fail)?;
+            }
             h.db.execute(
                 "UPDATE machines SET client=?2 WHERE fingerprint=?1",
                 params![fp, certificate],
@@ -1139,28 +1214,17 @@ async fn forget(
     Json(input): Json<Forget>,
 ) -> std::result::Result<Json<Value>, StatusCode> {
     let mut h = hub.lock().map_err(fail)?;
-    let machine = h
-        .list()
-        .map_err(fail)?
-        .into_iter()
-        .find(|m| m.fingerprint == input.fingerprint)
-        .ok_or(StatusCode::NOT_FOUND)?;
-    if matches!(machine.state.as_str(), "Ready" | "Offline") {
+    let known = h.list().map_err(fail)?;
+    if !known.iter().any(|m| m.fingerprint == input.fingerprint) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    if h.joined(&input.fingerprint).map_err(fail)? {
         return Err(StatusCode::CONFLICT);
     }
-    h.pending
-        .retain(|_, b| !b.payloads.contains_key(&input.fingerprint));
-    h.channels.remove(&input.fingerprint);
-    h.db.execute(
-        "DELETE FROM deliveries WHERE fingerprint=?1",
-        [&input.fingerprint],
-    )
-    .map_err(fail)?;
-    h.db.execute(
-        "DELETE FROM machines WHERE fingerprint=?1",
-        [&input.fingerprint],
-    )
-    .map_err(fail)?;
+    h.disconnect(&input.fingerprint);
+    let tx = h.db.transaction().map_err(fail)?;
+    delete(&tx, &input.fingerprint).map_err(fail)?;
+    tx.commit().map_err(fail)?;
     Ok(Json(json!({"forgotten":true})))
 }
 
@@ -1392,7 +1456,7 @@ impl Drop for Delivery {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Discovery runs only on the operator-selected physical LAN interface. It
 /// inserts untrusted candidates; comparison and the console MAC remain mandatory.

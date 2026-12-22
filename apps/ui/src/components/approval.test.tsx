@@ -498,6 +498,28 @@ it("handles transport loss after dispatch as Result unconfirmed and forbids re-s
   await waitFor(() => expect(onDismiss).toHaveBeenCalledOnce());
 });
 
+it.each([
+  ["remove-machine", 409, "Nothing changed."],
+  ["remove-machine", 504, "Result unconfirmed"],
+  ["restore", 409, "Result unconfirmed"],
+])("shows the hub's own refusal of %s with status %i", async (kind, status, shown) => {
+  const { ApiError } = await import("@/lib/api");
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "signOperation").mockResolvedValue({
+    id: "pinned",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AA", authenticatorData: "AA", signature: "AA", userHandle: null },
+  });
+  const operation = { ...(await pending()).operation, kind, target: "fleet", parameters: {} };
+  const value = { operation, digest: hex(await operationDigest(operation)) };
+  const submit = vi.fn().mockRejectedValue(new ApiError(status, "Nothing changed."));
+  render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(shown);
+});
+
 it("permits retry when signing is cancelled BEFORE dispatch without claiming outcome unknown", async () => {
   const passkey = await import("@/lib/passkey");
   const sign = vi

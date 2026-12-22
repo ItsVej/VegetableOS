@@ -181,7 +181,8 @@ and reachable on the LAN. Install before the join credential expires. When
 each machine powers off after installing, remove the stick and power it on.
 In Canopy, open **Machines → Welcome a machine**. Select the new machine,
 compare its fingerprint with the one on its console, and review the selection.
-Choose **Approve with passkey**. [Fleet adoption](adoption.md)
+Choose **Approve with passkey**. [Fleet adoption](adoption.md) explains the
+checks. You can [remove a machine](remove-a-machine.md) later.
 
 After the final installation, scrub the stick and each saved ISO. On Linux,
 check the USB path again before running the scrub. These commands clear the
