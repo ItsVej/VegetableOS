@@ -114,8 +114,8 @@ grep -q 'S12d-PINNED-HUB-PROOF:' s12-primitives.log || exit 1
 res S12b-duplicate-hub-preflight PASS
 res S12d-pinned-hub-identity PASS
 # Release earlier successful VM scratch before the largest-target installs.
-if grep -q FAIL results.txt || [[ $(grep -c PASS results.txt) != 22 ]]; then exit 1; fi
+if grep -q FAIL results.txt || [[ $(grep -c PASS results.txt) != 23 ]]; then exit 1; fi
 rm -f s9-personal.iso s12-personal.iso s*.qcow2 s*-stick.img
 bash /suite/suite-largest.sh || exit 1
 echo DONE
-if grep -q FAIL results.txt || [ "$(grep -c PASS results.txt)" != 27 ]; then exit 1; fi
+if grep -q FAIL results.txt || [ "$(grep -c PASS results.txt)" != 28 ]; then exit 1; fi

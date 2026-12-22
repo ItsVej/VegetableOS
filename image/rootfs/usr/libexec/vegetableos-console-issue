@@ -1,17 +1,66 @@
 #!/bin/sh
 # Render a reduced, non-secret overview above the local console login prompt so an
-# owner at the machine sees first-boot, network and pool status without logging in.
+# owner at the machine sees first-boot, network and pool status without logging in,
+# and what to do when something is wrong.
 # /etc/issue.d/50-vegetableos.issue links here (agetty skips /run/issue.d while
 # /etc/issue exists).
 set -u
+facts=/run/vegetableos/facts.json
 out=/run/vegetableos/console.issue
 tmp=$(mktemp /run/vegetableos/.console.XXXXXX) || exit 0
+
+# Each problem is what happened and what to do. Only fixed text, checked facts and the
+# fingerprint of a machine that waits to join are shown.
+problems() {
+    network=$(LC_ALL=C nmcli -t -f STATE general 2>/dev/null) || network=unknown
+    joining=
+    [ ! -r /run/vegetableos/joining ] || IFS= read -r joining < /run/vegetableos/joining || :
+    jq -r --arg network "$network" --arg joining "$joining" '
+        [ (.firstboot // "" | gsub("[[:cntrl:]]"; "")) as $setup |
+          if .setup_resumes == true then
+            ["Setup was cut short.", "Restart this PC. Setup then starts again."]
+          elif ($setup | startswith("failed:")) then
+            ["Setup did not finish (\($setup)). Remote access stays off.",
+             if .node_role == "node" then "Run `veg iso add` on your own computer and install this PC\nagain from the new stick."
+             elif $setup == "failed:restore" then "Run `veg recover stick` on your own computer, with --wipe-disk and the serial\nof this disk, and install this PC again from the new stick."
+             else "Run `veg iso personalize` on your own computer and install this PC\nagain from the new stick." end]
+          else empty end,
+          if $network == "disconnected" then
+            ["This PC has no network.",
+             "Plug in a network cable. If it uses Wi-Fi, check that the network is in\nreach. A wrong name or password needs a new stick."]
+          elif $network == "connected (local only)" or $network == "connected (site only)" then
+            ["This PC is on the network but cannot reach the internet.", "Check your router."]
+          else empty end,
+          if .virtualisation == false then
+            ["Virtualisation is off, so this PC cannot run workspaces.",
+             "Restart it, open the firmware setup (often F2 or Del) and turn on\nIntel VT-x or AMD SVM."]
+          else empty end,
+          if (.pool_setup // "" | . != "" and . != "pool: ready") then
+            ["The workspace storage is not ready (\(.pool_setup | gsub("[[:cntrl:]]"; ""))).",
+             "Restart this PC once. If this stays, read docs/storage-pool.md."]
+          else empty end,
+          if (.tunnel_setup // "" | startswith("tunnel off")) then
+            ["Remote access is off, because this PC could not confirm that Cloudflare\nAccess protects it.",
+             "Run `veg iso personalize` on your own computer and install this PC\nagain from the new stick, or finish docs/runbooks/hub-bootstrap.md."]
+          else empty end,
+          if ($joining | test("^[0-9a-f]{64}$")) then
+            ["This PC waits until you let it join your hub.",
+             "Open Canopy on your own computer, check that this PC shows the same\nfingerprint there, and approve it. If it is not there, check that the hub is\non and on the same network.\nFingerprint: \($joining)"]
+          elif $joining == "expired" then
+            ["The time to join the hub with this stick is over.",
+             "Make a new stick for your hub and install this PC again."]
+          else empty end
+        ] | .[] | "\u001b[1;33m\(.[0])\u001b[0m\nWhat to do: \(.[1])\n"' "$facts" 2>/dev/null
+}
 cols=$(stty -F /dev/tty1 size 2>/dev/null | cut -d' ' -f2)
 case "$cols" in ''|*[!0-9]*|0) cols=100 ;; esac
 if COLUMNS=$cols /usr/bin/fastfetch --config /usr/share/vegetableos/fastfetch/console.jsonc --pipe false >"$tmp" 2>/dev/null; then
-    if [ "$(jq -r '.node_role // ""' /run/vegetableos/facts.json 2>/dev/null)" = hub ]; then
+    # A hub whose setup failed has no address to greet with.
+    if jq -e '.node_role == "hub" and (.firstboot // "" | startswith("failed:") | not)' "$facts" >/dev/null 2>&1; then
         /usr/bin/veg-node dashboard-console >>"$tmp" 2>/dev/null || :
     fi
+    # Last, so it stands right above the login prompt.
+    problems >>"$tmp"
     # agetty expands backslash escapes; keep the logo and values literal.
     sed -i 's/\\/\\\\/g' "$tmp"
     printf '\n' >>"$tmp"

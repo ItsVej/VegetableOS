@@ -97,9 +97,21 @@ pub fn image(text: &str) -> Result<Zeroizing<Vec<u8>>, String> {
     Ok(b)
 }
 
+/// Expects the partition exactly as it was written.
 /// # Errors
 /// Rejects malformed filesystems, unexpected entries and oversized configs.
 pub fn config(bytes: &[u8]) -> Result<Option<Zeroizing<String>>, String> {
+    read(bytes, true)
+}
+/// The same after a computer may have mounted the stick: macOS and Windows add folders of their
+/// own, and Linux marks the partition as in use. A fleet's `vegos.toml` must still have the
+/// checksum it was written with.
+/// # Errors
+/// Rejects malformed filesystems, a changed fleet config and oversized configs.
+pub fn mounted_config(bytes: &[u8]) -> Result<Option<Zeroizing<String>>, String> {
+    read(bytes, false)
+}
+fn read(bytes: &[u8], exact: bool) -> Result<Option<Zeroizing<String>>, String> {
     if bytes.len() != SIZE {
         return Err("invalid VEGCONFIG partition size".into());
     }
@@ -112,13 +124,18 @@ pub fn config(bytes: &[u8]) -> Result<Option<Zeroizing<String>>, String> {
     if fs.volume_label() != "VEGCONFIG" {
         return Err("config partition is not labelled VEGCONFIG".into());
     }
+    let v2 = &bytes[3..11] == b"VEGOS2  ";
     let root = fs.root_dir();
     for entry in root.iter() {
         let entry = entry.map_err(|_| "cannot read VEGCONFIG directory")?;
+        let name = entry.file_name();
+        if !exact && (v2 || name.starts_with('.') || name == "System Volume Information") {
+            continue;
+        }
         if !entry.is_file()
             || !["vegos.toml", "readme.txt"]
                 .iter()
-                .any(|n| entry.file_name().eq_ignore_ascii_case(n))
+                .any(|n| name.eq_ignore_ascii_case(n))
         {
             return Err("unexpected entry in VEGCONFIG".into());
         }
@@ -126,7 +143,7 @@ pub fn config(bytes: &[u8]) -> Result<Option<Zeroizing<String>>, String> {
     let mut file = match root.open_file("vegos.toml") {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return if &bytes[3..11] == b"VEGOS2  " {
+            return if v2 {
                 Err("incomplete or corrupt fleet VEGCONFIG".into())
             } else {
                 Ok(None)
@@ -142,9 +159,14 @@ pub fn config(bytes: &[u8]) -> Result<Option<Zeroizing<String>>, String> {
     if text.len() > 1024 * 1024 {
         return Err("vegos.toml exceeds 1 MiB".into());
     }
-    if (&bytes[3..11] == b"VEGOS2  " || is_v2(&text))
-        && (!is_v2(&text) || image(&text)?.as_slice() != bytes)
-    {
+    let as_written = || -> Result<bool, String> {
+        if exact {
+            return Ok(image(&text)?.as_slice() == bytes);
+        }
+        let sha256 = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
+        Ok(v2 && bytes[62..94] == *sha256.as_ref())
+    };
+    if (v2 || is_v2(&text)) && !(is_v2(&text) && as_written()?) {
         return Err("incomplete or corrupt fleet VEGCONFIG".into());
     }
     Ok(Some(text))
@@ -177,6 +199,37 @@ mod tests {
             include_str!("../../tests/fixtures/fleet-fat16.sha256").trim()
         );
         assert_eq!(config(&bytes).unwrap().unwrap().as_str(), text);
+    }
+    /// The installer suite does the same with a real mount (S12 and S12f).
+    #[test]
+    fn a_computer_may_mount_the_stick_but_not_change_the_settings() {
+        use std::io::Write;
+        let text = include_str!("../../tests/fixtures/fleet-v2.toml");
+        let mut bytes = image(text).unwrap();
+        {
+            let fs =
+                fatfs::FileSystem::new(Cursor::new(bytes.as_mut_slice()), fatfs::FsOptions::new())
+                    .unwrap();
+            let folder = fs.root_dir().create_dir(".fseventsd").unwrap();
+            folder
+                .create_file("fseventsd-uuid")
+                .unwrap()
+                .write_all(b"mac")
+                .unwrap();
+        }
+        bytes[37] |= 1; // Linux: in use, not ejected.
+        assert_eq!(mounted_config(&bytes).unwrap().unwrap().as_str(), text);
+        assert!(config(&bytes).is_err(), "a read-back stays exact");
+        let mut changed = bytes.clone();
+        changed[DATA + text.find("blank").unwrap()] ^= 1;
+        assert!(mounted_config(&changed).is_err());
+        let mut other = bytes.clone();
+        other[62] ^= 1;
+        assert!(mounted_config(&other).is_err());
+        // Without its mark, a fleet config has no checksum to trust.
+        other.copy_from_slice(&bytes);
+        other[3..11].copy_from_slice(b"VEGOS1  ");
+        assert!(mounted_config(&other).is_err());
     }
     #[test]
     fn multi_cluster_roundtrip_and_bounds() {

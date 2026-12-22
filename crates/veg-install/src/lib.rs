@@ -121,6 +121,39 @@ impl Snapshot {
     }
 }
 
+impl Snapshot {
+    /// The drives as an owner at the screen knows them; `candidates` has every fact.
+    #[must_use]
+    pub fn drives(&self) -> String {
+        let mut out = String::new();
+        for d in &self.blockdevices {
+            if d.kind != "disk" || is_virtual(d) || d.size == 0 {
+                continue;
+            }
+            let state = if in_use(d) {
+                "in use, or the installer stick"
+            } else if d.size < MIN_SIZE {
+                "too small"
+            } else if blank(d) {
+                "empty"
+            } else {
+                "holds data"
+            };
+            let _ = write!(
+                out,
+                "\n  {} GB, {}, serial {}: {state}",
+                d.size / 1_000_000_000,
+                terminal_text(d.model.as_deref().map_or("unknown model", str::trim)),
+                terminal_text(d.serial.as_deref().unwrap_or("unknown")),
+            );
+        }
+        if out.is_empty() {
+            out.push_str("\n  none found");
+        }
+        out
+    }
+}
+
 fn fact(value: Option<bool>) -> &'static str {
     match value {
         Some(true) => "true",
@@ -235,6 +268,8 @@ fn blank(device: &Device) -> bool {
     device.children.is_empty() && device.fstype.is_none() && device.pttype.is_none()
 }
 
+const EMPTY_DISK: &str = "empty disk of at least 64 GiB";
+
 /// Smallest disk the installer will target.
 const MIN_SIZE: u64 = 64 * 1024_u64.pow(3);
 
@@ -273,9 +308,9 @@ pub fn select(snapshot: &Snapshot, serial: Option<&str>) -> Result<Device, Diagn
     finish_selection(
         snapshot,
         if serial.is_some() {
-            "exact serial match"
+            "disk with the chosen serial number"
         } else {
-            "blank eligible disk"
+            EMPTY_DISK
         },
         &matches,
     )
@@ -319,23 +354,21 @@ fn finish_selection(
             .iter()
             .filter(|d| eligible(d) && !blank(d))
             .count();
-        let hint = if match_kind == "blank eligible disk" && holding_data > 0 {
-            format!(
-                "; {holding_data} eligible disk(s) already hold data and are only installed to when named \
-                 explicitly with veg.disk=<serial>"
-            )
-        } else {
-            String::new()
+        let mut message = match matches.len() {
+            0 => format!("found no {match_kind}"),
+            n => format!("found {n} disks where only one may match: {match_kind}"),
         };
-        return Err(fail(format!(
-            "expected exactly one {}; found {} (ambiguous or absent){hint}",
-            match_kind,
-            matches.len()
-        )));
+        if match_kind == EMPTY_DISK && holding_data > 0 {
+            let _ = write!(
+                message,
+                ". Disks that already hold data: {holding_data}. They are never erased unless you choose them"
+            );
+        }
+        return Err(fail(message));
     };
     if !eligible(device) {
         return Err(fail(
-            "match is a mounted, installer, virtual or undersized disk".into(),
+            "the chosen disk is a mounted, installer, virtual or undersized disk".into(),
         ));
     }
     Ok((*device).clone())
@@ -408,8 +441,9 @@ pub fn select_target(
             }
             if snapshot.thunderbolt_attached != Some(false) {
                 return Err(Diagnostic(format!(
-                    "largest internal SSD aborted: Thunderbolt/USB4 device attached or topology unknown; \
-                     unplug all external storage before installing.\nCandidate disks: {}",
+                    "the largest internal SSD cannot be chosen safely while a Thunderbolt/USB4 device is attached\n\
+                     What to do: unplug all external storage and docks, then start this PC from the stick again.\n\
+                     Candidate disks: {}",
                     snapshot.candidates()
                 )));
             }
@@ -428,9 +462,8 @@ pub fn select_target(
                     && u128::from(d.size) * 100 >= u128::from(max) * 98
             }) {
                 return Err(Diagnostic(format!(
-                    "largest internal SSD aborted: {} is at least as large as the best candidate \
-                     but its internal, non-removable SSD status could not be proved; \
-                     select the target disk by serial instead.\nCandidate disks: {}",
+                    "the largest internal SSD cannot be chosen safely: {} is as large as the best candidate, \
+                     but its internal, non-removable SSD status could not be proved\nCandidate disks: {}",
                     terminal_text(&unproved.name),
                     snapshot.candidates()
                 )));
@@ -442,7 +475,7 @@ pub fn select_target(
                 .collect();
             finish_selection(
                 snapshot,
-                "largest internal SSD (>= 64 GiB; within 2% is a tie)",
+                "largest internal SSD of at least 64 GiB (sizes within 2% count as equal)",
                 &largest,
             )
         }
@@ -475,7 +508,7 @@ pub fn select_target(
                     && d.model.as_deref().map(str::trim) == Some(t.rule.model.as_str())
             });
             let matches: Vec<_> = candidates.blockdevices.iter().collect();
-            finish_selection(&candidates, "bus/size/model rule match", &matches)
+            finish_selection(&candidates, "disk for the bus/size/model rule", &matches)
         }
     }
 }

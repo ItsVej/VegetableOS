@@ -79,7 +79,8 @@ fn contained_groups(
                 && !device_name(&field(row, "pv_name")?).is_ok_and(|pv| physical.contains(&pv))
             {
                 return Err(format!(
-                    "volume group {} spans another disk or has a missing physical volume; refusing to release storage",
+                    "volume group {} spans another disk or has a missing physical volume; refusing to release storage\n\
+                     What to do: this disk was used together with another one. Choose another disk, or erase both yourself first.",
                     field(row, "vg_name")?
                 ));
             }
@@ -206,7 +207,9 @@ pub fn release(
                 ));
             } else {
                 return Err(
-                    "RAID or encrypted target storage or multi-device filesystem cannot be proved contained; refusing".into(),
+                    "RAID or encrypted target storage or multi-device filesystem cannot be proved contained; refusing\n\
+                     What to do: to erase this disk anyway, start this PC from the stick again, press `e` in the boot menu, \
+                     add veg.force to the end of the line and press Enter.".into(),
                 );
             }
         }

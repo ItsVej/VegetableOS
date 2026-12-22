@@ -164,18 +164,8 @@ matches, including a replacement disk in the same machine. Empty,
 all-zero, all-ones and the known AMI placeholder UUID are ignored. Firmware UUIDs
 can also be duplicated or misleading. For per-machine `dmi` overrides only,
 verify the UUID on each machine and prefer disk-serial overrides if it is
-unreliable. Claim matching always checks both recorded identities. A UUID-only
-match refuses with guidance for both cases, in this order:
-
-- If the hub is already running: this is a different machine with a duplicate
-  firmware UUID. Keep that hub and its tunnel credential. This stick will refuse
-  this machine on every boot; compare `/sys/class/dmi/id/product_uuid` on the hub
-  to confirm.
-- If no hub is running because the hub install failed: rerun
-  `veg cloudflare setup` and personalise again. If the stick was to bring back an
-  earlier hub, run `veg recover stick` again instead, with `--wipe-disk`.
-
-A serial match gives hub recovery guidance.
+unreliable. Claim matching always checks both recorded identities. Either match
+refuses and says what to do on the screen.
 
 The write is flushed and every byte compared through aligned `O_DIRECT`
 read-back before bootc may run. Read-only media refuse the hub role. The config
@@ -521,6 +511,10 @@ raw SHA-256 of the exact UTF-8 `vegos.toml` bytes. After independent FAT reading
 the reader reconstructs the entire canonical 16 MiB image and requires byte
 identity: nonzero slack, mismatched FAT copies, a missing file, a checksum change
 or an OEM downgrade is rejected. All 39 GPT rejection vectors run on both versions.
+A computer that mounts the stick may add its own files and a dirty flag. When the
+installer and `inspect` read a stick later, they accept that, and still refuse it
+unless `vegos.toml` matches the checksum. Checks right after writing and the hub
+claim compare every byte.
 The additional [v2 FAT vectors](../crates/veg-common/tests/fixtures/fat-rejections.v2.txt)
 patch one partition-relative byte; every vector must reject with its listed static
 diagnostic. The [v2 SHA-256](../crates/veg-common/tests/fixtures/fleet-fat16.sha256)

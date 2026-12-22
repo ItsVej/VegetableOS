@@ -214,10 +214,23 @@ fn backup_config(file: &mut File, lba: u64, sectors: u64) -> Result<Partition, S
 /// # Errors
 /// Rejects invalid filesystems, unexpected entries and oversized files.
 pub fn read_config(file: &mut File, p: &Partition) -> Result<Option<Zeroizing<String>>, String> {
+    fat::config(&config_bytes(file, p)?)
+}
+fn config_bytes(file: &mut File, p: &Partition) -> Result<Zeroizing<Vec<u8>>, String> {
     if p.size != fat::SIZE as u64 {
         return Err("invalid config partition size".into());
     }
-    fat::config(&Zeroizing::new(read_at(file, p.offset, fat::SIZE)?))
+    read_at(file, p.offset, fat::SIZE).map(Zeroizing::new)
+}
+
+/// The same from a stick that another computer may have mounted, see [`fat::mounted_config`].
+/// # Errors
+/// As for [`read_config`], but an operating system's own additions are accepted.
+pub fn read_mounted_config(
+    file: &mut File,
+    p: &Partition,
+) -> Result<Option<Zeroizing<String>>, String> {
+    fat::mounted_config(&config_bytes(file, p)?)
 }
 
 /// Replace the entire fixed partition with one write, fsync, evict cache, and

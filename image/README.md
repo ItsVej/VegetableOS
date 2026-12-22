@@ -592,7 +592,9 @@ probes under these restrictions; see the task evidence for before/after exposure
 | `install_time` | Unix seconds from the installed root filesystem’s birth time; null if unsupported |
 | `pools` | Thin pools only: `name` (VG/LV), `size_bytes`, `data_percent`, `metadata_percent`; empty array means not configured only when `lvm_ok` is true |
 | `pool_setup`, `tunnel_setup` | Allowlisted, secret-free automatic setup results, including refusal reasons |
-| `firstboot` | `not-configured`, `ok`, or `failed:<step>`; steps are `interrupted`, `config`, `config-permissions`, `write`, `owner-keys`, `hostname`, `hub-init`, `adoption`, `cleanup`, `command`, `result`. An unrecognised result becomes `failed:result`; a pending config without a result is `failed:interrupted` |
+| `firstboot` | `not-configured`, `ok`, or `failed:<step>`, where the step is a fixed name of lowercase letters and dashes. Anything else becomes `failed:result`; a pending config without a result is `failed:interrupted` |
+| `setup_resumes` | Whether an interrupted setup starts again on the next start |
+| `virtualisation` | Whether the kernel can run virtual machines (`/sys/class/misc/kvm`) |
 | `tunnel_access` | Local state: `not-configured`, `awaiting-owner-access-check`, or `acknowledged`; never proof of remote policy or connectivity |
 | `node_role` | First line of `/etc/vegetableos/role`, a maximum 48-character ASCII identifier (`A-Z a-z 0-9 _ -`), otherwise `unassigned` |
 

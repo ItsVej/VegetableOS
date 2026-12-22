@@ -72,7 +72,7 @@ fn save_config(path: &Path, text: &str) -> Result<(), String> {
 pub const USAGE: &str = "usage: veg iso personalize [--iso <installer>] [--config <vegos.toml>] [--hub-block <hub.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--fleet] [--plain] [--force-wipe] | veg iso inspect <iso> | veg iso scrub [--full] <device|iso>";
 #[cfg(test)]
 use veg_common::media::{BASIC_DATA, number};
-use veg_common::media::{Partition, locate, read_config};
+use veg_common::media::{Partition, locate, read_config, read_mounted_config};
 
 #[derive(serde::Deserialize)]
 struct Version {
@@ -530,7 +530,7 @@ fn inspect(path: &Path) -> Result<(), String> {
     let size = file.metadata().map_err(|e| e.to_string())?.len();
     let p = veg_common::media::locate_device(&mut file, size)?;
     println!("VEGCONFIG: offset={} size={}", p.offset, p.size);
-    match read_config(&mut file, &p)? {
+    match read_mounted_config(&mut file, &p)? {
         None => println!(
             "Generic installer; no vegos.toml.\n{}",
             Storage::summary(None)

@@ -590,8 +590,12 @@ pub fn run() -> Result<()> {
     }
     let pending = super::Pending::new()?;
     let mut backoff = 1;
+    if now()? < media.join.expires_at {
+        show_on_console(&identity::digest_hex(&pending.public));
+    }
     while now()? < media.join.expires_at {
         if connect_once(&media, &pending, &mut store).is_ok() {
+            let _ = std::fs::remove_file(JOINING);
             return Ok(());
         }
         let remaining = media.join.expires_at.saturating_sub(now()?);
@@ -601,9 +605,22 @@ pub fn run() -> Result<()> {
     // Commit is durable even when no ack ever flushed; the hub reconciles via telemetry.
     if settle_committed(&store, super::apply_hostname)? {
         eprintln!("adoption committed; hub ack unconfirmed");
+        let _ = std::fs::remove_file(JOINING);
         return Ok(());
     }
+    show_on_console("expired");
     Err(ERROR)
+}
+
+/// What the console tells an owner who is about to approve this machine: the fingerprint to compare
+/// in Canopy, or that the time to join is over.
+const JOINING: &str = "/run/vegetableos/joining";
+fn show_on_console(state: &str) {
+    let written = std::fs::create_dir_all("/run/vegetableos")
+        .and_then(|()| std::fs::write(JOINING, format!("{state}\n")));
+    if written.is_err() {
+        eprintln!("the console cannot show the state of joining the hub");
+    }
 }
 
 /// For an adopted node, re-apply the receipt's hostname (idempotent) and report success.

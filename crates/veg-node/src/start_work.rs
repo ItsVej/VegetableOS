@@ -197,9 +197,19 @@ pub(crate) fn capacity() -> Result<(u16, u16), String> {
         u16::try_from(kib / 1024 / 1024).map_err(|_| "memory capacity overflow")?,
     ))
 }
+fn no_storage(reserved: bool) -> &'static str {
+    if reserved {
+        "Workspace storage was not set up on this machine. Its own screen shows the reason."
+    } else {
+        "This machine was installed without workspace storage. Install it again on a drive of 120 GB or more."
+    }
+}
 fn availability_reason(resource: &str, error: &str) -> String {
     if resource == "storage" {
-        if error.contains("minimum 1 GiB") || error.contains("POOL-REFUSED") {
+        if error.contains("Volume group") && error.contains("not found") {
+            // The installer leaves this behind when it reserved room for workspaces.
+            no_storage(std::path::Path::new("/var/lib/vegetableos/installer-pool").exists())
+        } else if error.contains("minimum 1 GiB") || error.contains("POOL-REFUSED") {
             "No workspace disk capacity remains after storage safety headroom. Free storage and refresh availability."
         } else {
             "Workspace storage availability could not be measured. Check the storage pool in machine settings and refresh availability."
@@ -237,6 +247,9 @@ fn availability_failures_are_specific_and_do_not_expose_raw_errors() {
         availability_reason("compute", "private socket path").contains("could not be measured")
     );
     assert!(!availability_reason("storage", "secret path").contains("secret"));
+    let missing = "lvs failed (exit status: 5): Volume group \"veg-workspaces\" not found";
+    assert_eq!(availability_reason("storage", missing), no_storage(false));
+    assert!(no_storage(false).contains("120 GB") && !no_storage(true).contains("drive"));
 }
 
 pub(crate) fn status() -> Result<Value, String> {
@@ -244,6 +257,10 @@ pub(crate) fn status() -> Result<Value, String> {
     let resources = crate::incus::resources();
     // Presentation only: admission recomputes these values before preparing approval.
     let sizing = (|| -> Result<Value, String> {
+        // The kernel registers this device only when the processor and firmware allow it.
+        if !std::path::Path::new("/sys/class/misc/kvm").exists() {
+            return Err("Virtualisation is off on this machine. Restart it, open its firmware setup (often F2 or Del) and turn on Intel VT-x or AMD SVM.".into());
+        }
         let rows = instances().map_err(|_| "VM availability could not be read. Check the machine’s VM service, then refresh availability.")?;
         let (available_cpu, available_memory) =
             whole_capacity(&rows).map_err(|e| availability_reason("compute", &e))?;
