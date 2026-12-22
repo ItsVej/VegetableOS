@@ -153,6 +153,16 @@ fn verify_owner(owner: &Owner, media: Option<&OwnerPin>) -> Result<()> {
     }
     Ok(())
 }
+/// Only the IPv4 addresses, because that is all a hub listens on.
+fn reachable(
+    addresses: impl Iterator<Item = std::net::IpAddr>,
+    port: u16,
+) -> Vec<std::net::SocketAddr> {
+    addresses
+        .filter(std::net::IpAddr::is_ipv4)
+        .map(|ip| std::net::SocketAddr::new(ip, port))
+        .collect()
+}
 /// Resolve only matching fleet IDs. Addresses remain untrusted until Session.
 /// Daemon must be restricted to the LAN uplink by the service caller.
 /// # Errors
@@ -183,21 +193,21 @@ fn discover_hubs(
     timeout: Duration,
 ) -> Result<Vec<std::net::SocketAddr>> {
     let receiver = daemon.browse(crate::fleet::SERVICE).map_err(|_| ERROR)?;
-    let deadline = Instant::now() + timeout;
-    let mut hubs = std::collections::BTreeMap::new();
-    while Instant::now() < deadline {
+    let started = Instant::now();
+    let mut hubs = std::collections::BTreeSet::new();
+    // Wi-Fi loses multicast, and an answer can arrive without its IPv4 address.
+    while started.elapsed() < timeout || (hubs.is_empty() && started.elapsed() < timeout * 3) {
         if let Ok(ServiceEvent::ServiceResolved(info)) =
             receiver.recv_timeout(Duration::from_millis(100))
             && fleet_id.is_none_or(|id| info.get_property_val_str("fleet") == Some(id))
             && info.get_property_val_str("role") == Some("hub")
         {
-            hubs.insert(
-                info.get_fullname().to_owned(),
+            hubs.extend(reachable(
                 info.get_addresses()
                     .iter()
-                    .map(|ip| std::net::SocketAddr::new(ip.to_ip_addr(), info.get_port()))
-                    .collect::<Vec<_>>(),
-            );
+                    .map(mdns_sd::ScopedIp::to_ip_addr),
+                info.get_port(),
+            ));
         }
     }
     daemon
@@ -206,17 +216,20 @@ fn discover_hubs(
     if hubs.is_empty() {
         return Err(ERROR);
     }
-    let addresses: Vec<_> = hubs.into_values().flatten().collect();
-    if addresses.is_empty() {
-        Err(ERROR)
-    } else {
-        Ok(addresses)
-    }
+    Ok(hubs.into_iter().collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_hub_is_only_reached_over_ipv4() {
+        let found = ["fe80::1", "2001:db8::1", "192.168.1.20"].map(|a| a.parse().unwrap());
+        assert_eq!(
+            reachable(found.into_iter(), 443),
+            ["192.168.1.20:443".parse().unwrap()]
+        );
+    }
     #[test]
     fn hub_supplied_owner_replacements_are_rejected() {
         let owner = super::super::tests::owner();

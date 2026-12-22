@@ -9,10 +9,12 @@ use std::{
     net::TcpStream,
     os::unix::fs::OpenOptionsExt,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
-static HUB: Mutex<Option<std::net::SocketAddr>> = Mutex::new(None);
+/// Where the hub last answered. Finding it again takes seconds and multicast,
+/// which Wi-Fi loses, so every process on this machine shares one answer.
+const HUB: &str = "/run/vegetableos/hub-address";
 pub(crate) fn push(sample: &veg_common::monitoring::Sample) -> Result<(), String> {
     send(
         "metrics",
@@ -25,6 +27,12 @@ pub(crate) fn submit_approval(value: &serde_json::Value) -> Result<(), String> {
 }
 pub(crate) fn workspace_ssh_key() -> Result<serde_json::Value, String> {
     send("workspace-ssh-key", &serde_json::json!({}))
+}
+fn last_address(cache: &Path) -> Option<std::net::SocketAddr> {
+    fs::read_to_string(cache).ok()?.parse().ok()
+}
+pub(crate) fn hub_address() -> Option<std::net::SocketAddr> {
+    last_address(Path::new(HUB)).or_else(|| hub_addresses().ok()?.into_iter().next())
 }
 /// Shared discovery for telemetry and the separate credential-isolated model relay.
 pub(crate) fn hub_addresses() -> Result<Vec<std::net::SocketAddr>, String> {
@@ -70,7 +78,7 @@ pub(crate) fn connect(
             .map_err(|e| e.to_string())?;
     let config = Arc::new(config);
     let stream = cached_connection(
-        &HUB,
+        Path::new(HUB),
         || {
             let addresses =
                 if fs::read_to_string("/etc/vegetableos/role").is_ok_and(|r| r.trim() == "hub") {
@@ -362,20 +370,19 @@ pub(crate) fn serve() -> Result<(), String> {
 }
 
 fn cached_connection<T>(
-    cache: &Mutex<Option<std::net::SocketAddr>>,
+    cache: &Path,
     discover: impl FnOnce() -> Result<Vec<std::net::SocketAddr>, String>,
     mut connect: impl FnMut(std::net::SocketAddr) -> Result<T, String>,
 ) -> Result<T, String> {
-    let cached = *cache.lock().map_err(|_| "hub cache")?;
-    if let Some(address) = cached {
-        if let Ok(connection) = connect(address) {
-            return Ok(connection);
-        }
-        *cache.lock().map_err(|_| "hub cache")? = None;
+    if let Some(address) = last_address(cache)
+        && let Ok(connection) = connect(address)
+    {
+        return Ok(connection);
     }
     for address in discover()? {
         if let Ok(connection) = connect(address) {
-            *cache.lock().map_err(|_| "hub cache")? = Some(address);
+            // Best effort: a sandboxed caller looks again next time.
+            let _ = fs::write(cache, address.to_string());
             return Ok(connection);
         }
     }
@@ -635,6 +642,7 @@ fn completions_from(
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::Mutex;
     #[test]
     fn old_ledger_completions_are_closed_and_reported() {
         let (_dir, path, owner) = crate::ledger::old_ledger();
@@ -678,7 +686,8 @@ mod tests {
     }
     #[test]
     fn cache_reuses_authenticated_hub_and_falls_back() {
-        let cache = Mutex::new(None);
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("hub-address");
         let bad = "127.0.0.1:1".parse().unwrap();
         let good = "127.0.0.1:2".parse().unwrap();
         assert_eq!(

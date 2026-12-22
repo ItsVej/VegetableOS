@@ -93,6 +93,24 @@ def hub_hang(fleet):
     return {"hub_replaced_seconds": round(replaced), "all_reporting_seconds": round(total)}
 
 
+@drill
+def flaky_wifi(fleet):
+    """Wi-Fi loses the announcements that members find the hub with. Ordinary traffic still gets through."""
+    wait("a healthy fleet", 240, fleet.all_fresh, 3)
+    for vm in fleet.members:
+        vm.sh("nft 'add table inet drill; add chain inet drill lost { type filter hook input priority -300; }; "
+              "add rule inet drill lost udp dport 5353 drop'")
+    log("members hear no announcements any more")
+    slowest = 0
+    for _ in range(4):
+        moment = time.monotonic()
+        _, waited = wait("another report from every machine", 150, lambda: reporting_since(fleet, moment), 3)
+        slowest = max(slowest, waited)
+    for vm in fleet.members:
+        vm.sh("nft delete table inet drill")
+    return {"slowest_report_seconds": round(slowest)}
+
+
 def reporting_since(fleet, moment):
     """Every machine has reported to the hub since a moment of time.monotonic()."""
     ages = fleet.report_ages()
