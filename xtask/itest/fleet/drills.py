@@ -4,6 +4,7 @@ import os
 import random
 import re
 import shlex
+import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -416,15 +417,57 @@ def inject(fleet, dice, what):
     return vm.name
 
 
+PAGES = [f"/owner/{page}" for page in
+         ("status", "approvals", "nodes", "metrics", "updates", "recovery", "push", "models")]
+
+
 def visit(fleet):
     """An owner opens Canopy: sign in and load what its screens load, all at once."""
     if fleet.hub.sh("mountpoint -q /usr/bin/veg-hub", check=False)[0]:  # A reboot removed it.
         fleet.allow_owner_api()
     fleet.sign_in()
-    pages = ["status", "approvals", "nodes", "metrics", "updates", "recovery", "push", "models"] * 5
     with ThreadPoolExecutor(10) as pool:
-        list(pool.map(lambda page: fleet.request("GET", f"/owner/{page}"), pages))
+        list(pool.map(lambda page: fleet.request("GET", page), PAGES * 5))
     return "hub"
+
+
+@drill
+def busy_hub(fleet):
+    """Forty tabs reload without pause for ten minutes, while strangers hold connections to the members' port."""
+    fleet.allow_owner_api()
+    answering(fleet)
+    before, sample = hub_pid(fleet), json.loads(fleet.hub.python(SAMPLE))["vegetableos-hub"]
+    took, until = [], time.monotonic() + 600
+
+    def tab(first):
+        turn = first
+        while time.monotonic() < until:
+            asked = time.monotonic()
+            fleet.request("GET", PAGES[turn % len(PAGES)])
+            took.append(time.monotonic() - asked)
+            turn += 1
+    with ThreadPoolExecutor(40) as pool:
+        tabs = [pool.submit(tab, n) for n in range(40)]
+        while time.monotonic() < until:
+            # Silent for longer than the hub's patience, and fewer than it can hold.
+            strangers = [socket.create_connection((fleet.hub.ip, 9443), 10) for _ in range(40)]
+            time.sleep(15)
+            for stranger in strangers:
+                stranger.close()
+            if not fleet.all_fresh(150):
+                raise BenchError(f"a machine fell silent: {fleet.report_ages()}")
+        for one in tabs:
+            one.result()
+    if hub_pid(fleet) != before:
+        raise BenchError("the hub restarted under load")
+    after, took = json.loads(fleet.hub.python(SAMPLE))["vegetableos-hub"], sorted(took)
+    slow = took[len(took) * 99 // 100]
+    if slow > 2:
+        raise BenchError(f"one page in a hundred took {slow:.1f}s")
+    if after["rss_kib"] - sample["rss_kib"] > 64 * 1024 or after["files"] > sample["files"] + 60:
+        raise BenchError(f"the hub grew: {sample} -> {after}")
+    return {"requests": len(took), "median_ms": round(took[len(took) // 2] * 1000), "p99_ms": round(slow * 1000),
+            "grown_mib": (after["rss_kib"] - sample["rss_kib"]) // 1024}
 
 
 @drill
