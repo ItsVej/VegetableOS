@@ -2280,15 +2280,4 @@ mod tests {
                 .contains("already exists; refusing to overwrite")
         );
     }
-    /// Test-only PTY entry point used by scripts/record-config-wizard.py.
-    #[test]
-    #[ignore = "run through the local fixture PTY recorder"]
-    fn recording_driver() {
-        let mut args = vec!["personalize".to_owned()];
-        if std::env::var("VEG_TEST_PLAIN_FLAG").as_deref() == Ok("1") {
-            args.push("--plain".into());
-        }
-        println!("Recording CLI: veg iso {}", args.join(" "));
-        super::super::run(&args).unwrap();
-    }
 }
