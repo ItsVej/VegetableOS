@@ -134,7 +134,7 @@ fn stick(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let mut copy = recovery::unlock(&code, &locked)?;
     println!(
-        "This copy of {} was made on {}. Machines that joined later have to be installed again; one that you removed later, removed again. A passkey that you replaced later signs in again: run veg owner recover once more.",
+        "This copy of {} was made on {}. Machines that joined later ask to come back: let them in from Canopy. Remove a machine again if you removed it later. A passkey that you replaced later signs in again: run veg owner recover once more.",
         copy.restore.hostname,
         iso::utc_date(copy.restore.created)
     );

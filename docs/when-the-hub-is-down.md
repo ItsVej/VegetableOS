@@ -51,9 +51,12 @@ What does not come back:
 - **Workspaces that lived on the hub itself.** Push your work to Git.
 - **Model sign-ins.** They never leave the hub. Connect them again under
   **Models**.
-- **Changes since the copy was made**, usually a minute or two. Install a machine that
-  joined after it again, from the same stick. A machine or passkey that you
-  removed after it is back; remove it once more.
+- **Changes since the copy was made**, usually a minute or two. Canopy shows a
+  machine that joined after it as **Wants to come back** within a few minutes.
+  [Let it back in](remove-a-machine.md#let-a-machine-back-in) with your passkey; its
+  workspaces are still there. A machine that you removed after it is back; remove it
+  once more. If you replaced your passkey after it, run
+  [`veg owner recover`](owner-authorisation.md#i-lost-my-passkey).
 - **The hub's console password.** Sign in with your SSH key and set a new one.
 - Usage history and notifications you had already dismissed.
 

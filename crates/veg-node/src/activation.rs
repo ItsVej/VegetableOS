@@ -158,18 +158,26 @@ pub fn validate_identity(node_id: &str, public: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
+/// The public key behind this machine's name in the fleet, from its adoption.
+/// # Errors
+/// Requires root and a committed adoption.
+pub fn adoption_key() -> Result<Vec<u8>, String> {
+    receipt_credential(&receipt()?).map(|(_, public)| public)
+}
+fn receipt() -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+    Store::open(Path::new("/var/lib/vegetableos/authorization"), "local")
+        .map_err(|e| e.to_string())?
+        .adoption_receipt()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "no committed adoption".into())
+}
 /// # Errors
 /// Requires root and the durable local authorization store; retries safely on boot.
 pub fn run() -> Result<(), String> {
     if !rustix::process::geteuid().is_root() {
         return Err("activation requires root".into());
     }
-    let store = Store::open(Path::new("/var/lib/vegetableos/authorization"), "local")
-        .map_err(|e| e.to_string())?;
-    let receipt = store
-        .adoption_receipt()
-        .map_err(|e| e.to_string())?
-        .ok_or("no committed adoption")?;
+    let receipt = receipt()?;
     let dir = Path::new("/var/lib/vegetableos/tls");
     for path in dir.ancestors() {
         if let Ok(meta) = fs::symlink_metadata(path) {
@@ -211,6 +219,9 @@ mod tests {
 
         // Nothing installed and the receipt has expired: refuse, as before.
         assert!(select(&[b""], &receipt).is_err());
+        // Off since it joined: it still starts, so it can ask the hub to come back.
+        let lapsed = select(&[bytes(&node)], &receipt).unwrap();
+        assert_eq!(lapsed.client, node.client);
         let mut renewed = copy(&node);
         renewed.issue_node_leaves(days_ago(10)).unwrap();
         let chosen = |saved: &[Vec<u8>]| select(saved, &receipt).unwrap().client.clone();

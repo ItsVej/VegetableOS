@@ -54,14 +54,26 @@ pub(crate) fn send(route: &str, value: &serde_json::Value) -> Result<serde_json:
     stream.write_all(&body).map_err(|e| e.to_string())?;
     receive(&mut stream)
 }
-pub(crate) fn connect(
+const TLS: &str = "/var/lib/vegetableos/tls";
+fn installed() -> Result<veg_common::tls::FleetTls, String> {
+    let path = Path::new(TLS).join("local.json");
+    crate::init::safe_path(&path)?;
+    serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+        .map_err(|_| "installed certificate is unreadable".into())
+}
+fn is_hub() -> bool {
+    fs::read_to_string("/etc/vegetableos/role").is_ok_and(|role| role.trim() == "hub")
+}
+type Stream = StreamOwned<ClientConnection, TcpStream>;
+pub(crate) fn connect(read_timeout: Duration) -> Result<(Stream, String), String> {
+    let tls = installed()?;
+    Ok((connect_as(&tls, 9443, read_timeout)?, tls.node_id.clone()))
+}
+fn connect_as(
+    tls: &veg_common::tls::FleetTls,
+    port: u16,
     read_timeout: Duration,
-) -> Result<(StreamOwned<ClientConnection, TcpStream>, String), String> {
-    let path = Path::new("/var/lib/vegetableos/tls/local.json");
-    crate::init::safe_path(path)?;
-    let tls: veg_common::tls::FleetTls =
-        serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+) -> Result<Stream, String> {
     let mut roots = RootCertStore::empty();
     roots
         .add(tls.ca.clone().into())
@@ -77,18 +89,17 @@ pub(crate) fn connect(
             )
             .map_err(|e| e.to_string())?;
     let config = Arc::new(config);
-    let stream = cached_connection(
+    cached_connection(
         Path::new(HUB),
         || {
-            let addresses =
-                if fs::read_to_string("/etc/vegetableos/role").is_ok_and(|r| r.trim() == "hub") {
-                    vec!["127.0.0.1:9443".parse().map_err(|_| "address")?]
-                } else {
-                    hub_addresses()?
-                };
-            Ok(addresses)
+            if is_hub() {
+                Ok(vec!["127.0.0.1:9443".parse().map_err(|_| "address")?])
+            } else {
+                hub_addresses()
+            }
         },
-        |address| {
+        |mut address| {
+            address.set_port(port);
             let socket = TcpStream::connect_timeout(&address, Duration::from_secs(3))
                 .map_err(|_| "hub unavailable")?;
             socket
@@ -111,8 +122,36 @@ pub(crate) fn connect(
             }
             Ok(stream)
         },
+    )
+}
+/// The hub answers nothing on its ordinary port, neither when it is down nor when it no longer
+/// accepts this machine. Ask on the port where machines join whether it is the second, and pick
+/// up a new certificate once the owner approved. True when the hub is up and heard this machine.
+pub(crate) fn come_back() -> Result<bool, String> {
+    if is_hub() {
+        return Ok(false);
+    }
+    let current = installed()?;
+    let mut stream = connect_as(&current, 443, Duration::from_secs(10))?;
+    let name = fs::read_to_string("/etc/hostname").map_err(|e| e.to_string())?;
+    let facts = fs::read("/var/lib/vegetableos/fleet.json").unwrap_or_default();
+    let mut answer = veg_node::adopt::fleet::ask_to_return(
+        &mut stream,
+        &veg_node::activation::adoption_key()?,
+        name.trim(),
+        &serde_json::from_slice(&facts).unwrap_or_default(),
     )?;
-    Ok((stream, tls.node_id.clone()))
+    if answer["status"] == "approved" {
+        let next = veg_node::activation::accept_renewal(&current, answer["credential"].take())?;
+        veg_node::activation::install_renewal(Path::new(TLS), &next)?;
+        eprintln!("the owner let this machine back into the fleet");
+        // It could not start with the expired certificate.
+        let _ = std::process::Command::new("/usr/bin/systemctl")
+            .args(["--no-block", "restart", "vegetableos-peer-ssh.service"])
+            .status();
+        return Ok(true);
+    }
+    Ok(answer["status"] == "waiting")
 }
 /// Template index only. This is a separate GET: `receive` stays capped at 1 MiB.
 pub(crate) fn get(route: &str, limit: usize) -> Result<Vec<u8>, String> {
@@ -296,21 +335,16 @@ pub(crate) fn receive(stream: &mut impl Read) -> Result<serde_json::Value, Strin
 /// Ask the hub for the next certificate once this one nears its end.
 fn renew_certificate() -> Result<(), String> {
     // The hub renews its own certificate when it starts.
-    if fs::read_to_string("/etc/vegetableos/role").is_ok_and(|role| role.trim() == "hub") {
+    if is_hub() {
         return Ok(());
     }
-    let dir = Path::new("/var/lib/vegetableos/tls");
-    let path = dir.join("local.json");
-    crate::init::safe_path(&path)?;
-    let current: veg_common::tls::FleetTls =
-        serde_json::from_slice(&fs::read(&path).map_err(|e| e.to_string())?)
-            .map_err(|_| "installed certificate is unreadable")?;
+    let current = installed()?;
     if !current.needs_renewal()? {
         return Ok(());
     }
     let issued = send("renew", &serde_json::json!({}))?;
     let next = veg_node::activation::accept_renewal(&current, issued)?;
-    veg_node::activation::install_renewal(dir, &next)
+    veg_node::activation::install_renewal(Path::new(TLS), &next)
 }
 pub(crate) fn serve() -> Result<(), String> {
     if crate::init::effective_uid()? != "0" {

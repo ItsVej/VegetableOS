@@ -389,6 +389,23 @@ fn read_frame<T: serde::de::DeserializeOwned>(
     read_before(stream, &mut bytes, deadline)?;
     serde_json::from_slice(&bytes).map_err(|_| ERROR)
 }
+/// Ask the hub to take this machine back. The caller connected to the listener where machines
+/// join, checked the hub's certificate and showed its own, which may have expired.
+/// # Errors
+/// An older hub, or one that already accepts this machine, closes the connection.
+pub fn ask_to_return(
+    stream: &mut rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream>,
+    node_key: &[u8],
+    name: &str,
+    facts: &serde_json::Value,
+) -> Result<serde_json::Value> {
+    let fact = |key: &str| facts[key].as_str().unwrap_or_default();
+    write_frame(
+        stream,
+        &serde_json::json!({"node_key":node_key,"name":name,"model":fact("model"),"disk_serial":fact("disk_serial")}),
+    )?;
+    read_frame(stream, Duration::from_secs(10))
+}
 fn write_frame(stream: &mut impl Write, value: &impl serde::Serialize) -> Result<()> {
     let bytes = Zeroizing::new(serde_json::to_vec(value).map_err(|_| ERROR)?);
     if bytes.len() > 262_144 {

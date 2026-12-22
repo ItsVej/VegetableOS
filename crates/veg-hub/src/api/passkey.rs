@@ -7,11 +7,21 @@ use serde_json::{Value, json};
 pub(super) async fn action(State(s): State<Shared>, Json(v): Json<Value>) -> Result<Value> {
     let _owner_change = crate::adopt::OWNER_CHANGES.lock().await;
     let machines = nodes(State(s.clone())).await?.0;
+    // One that wants to come back still belongs here unless it was removed. It has the old passkey.
+    let adoption = s.lock().await.adoption.clone();
+    let enrolled = match adoption {
+        Some(hub) => hub.lock().map_err(error)?.enrolled().map_err(error)?,
+        None => Vec::new(),
+    };
     let inventory: Vec<&Value> = machines
         .as_array()
         .ok_or_else(|| error("invalid inventory"))?
         .iter()
-        .filter(|m| matches!(m["state"].as_str(), Some("Ready" | "Offline")) || m["role"] == "hub")
+        .filter(|m| {
+            matches!(m["state"].as_str(), Some("Ready" | "Offline"))
+                || m["role"] == "hub"
+                || enrolled.iter().any(|member| m["node"] == *member)
+        })
         .collect();
     let hub = inventory
         .iter()

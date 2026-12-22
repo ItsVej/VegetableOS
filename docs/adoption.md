@@ -426,9 +426,39 @@ machine's identity; it cannot admit another machine or bring back one the owner
 removed. The adoption receipt never changes, so activation prefers a newer
 installed credential over it.
 
-A machine switched off for longer than its certificate lasts cannot renew. Renewal
-starts with the release that introduced it, so update every machine within 90 days
-of joining it.
+### Coming back
+
+A machine that was off for longer than its certificate lasts cannot renew. One that
+joined after the copy a hub was rebuilt from, or that the owner removed, is unknown
+to the hub. The node listener refuses all of them. Within a minute such a machine
+connects to the listener where machines join and shows its last certificate there.
+Canopy lists it as **Wants to come back**.
+[Let a machine back in](remove-a-machine.md#let-a-machine-back-in) has the owner's
+steps.
+
+That listener accepts no client certificate, for machines that join, or one that the
+fleet CA issued to a machine, whatever its age. TLS proves that the machine holds its
+key. The certificate only says who is asking; it permits nothing. The machine sends
+the adoption key its identity is derived from, its name and its hardware.
+
+`POST /owner/nodes/{node}/return` queues a `return-machine` operation, checked like a
+removal. It names the exact certificate the machine showed, so another certificate
+needs another approval. Only a machine's newest known certificate can ask. The hub
+remembers the last certificate of a machine the owner removed, so an older copy cannot
+ask in its place. The operation also carries the name the machine gets, and the model
+and disk serial that it reports.
+
+The hub makes one new certificate when the owner approves, and from then on accepts
+only that one and its renewals. The hub keeps it until the machine first uses it, also
+if the hub restarts meanwhile. Only the holder of the approved certificate can pick it
+up. The machine checks it like a renewal: same CA, same identity, newer. It keeps its
+identity, owner pin, used approvals and workspaces.
+
+The hub does not know which passkey a returning machine trusts. If the owner replaced
+a lost one meanwhile, `veg owner recover --finish` tells the machine.
+
+Both the hub and the machine must run a release that has this. An older machine needs
+that update before the hub stops accepting it, or [locally](remove-a-machine.md#it-does-not-ask).
 
 ### Removing a member
 

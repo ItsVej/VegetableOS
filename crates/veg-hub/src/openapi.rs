@@ -327,6 +327,7 @@ fn response_schema(method: &str, path: &str) -> Value {
             "post",
             "/owner/nodes/{node}/thaw"
             | "/owner/nodes/{node}/remove"
+            | "/owner/nodes/{node}/return"
             | "/owner/nodes/{node}/tasks/{task}/clear-pause"
             | "/owner/nodes/{node}/workspaces/{name}/restore",
         ) => {

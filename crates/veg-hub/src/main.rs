@@ -250,15 +250,7 @@ fn start_adoption_with_fence(
         }
         let address = config.listen;
         let fleet = privilege::serving()?;
-        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
-        let mut bootstrap_tls = tokio_rustls::rustls::ServerConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&tokio_rustls::rustls::version::TLS13])?
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![fleet.server.clone().into()],
-                tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(fleet.server_key.clone())
-                    .into(),
-            )?;
+        let mut bootstrap_tls = fleet.joining_config()?;
         bootstrap_tls.max_early_data_size = 0;
         let hub = adopt::Hub::open(&state.join("adoption.sqlite"), config, fleet)?;
         if let Some(verifier) = installed.get("verifier").filter(|v| !v.is_null()) {

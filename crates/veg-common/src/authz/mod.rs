@@ -1265,7 +1265,9 @@ impl Owner {
         assertion: serde_json::Value,
         time: u64,
     ) -> Result<()> {
-        if operation.kind != "remove-machine" || operation.target != "fleet" {
+        if !matches!(operation.kind.as_str(), "remove-machine" | "return-machine")
+            || operation.target != "fleet"
+        {
             return Err("invalid machine operation".into());
         }
         if time >= operation.expires || operation.expires > time.saturating_add(MAX_TTL) {

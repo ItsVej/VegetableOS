@@ -500,6 +500,7 @@ it("handles transport loss after dispatch as Result unconfirmed and forbids re-s
 
 it.each([
   ["remove-machine", 409, "Nothing changed."],
+  ["return-machine", 409, "Nothing changed."],
   ["remove-machine", 504, "Result unconfirmed"],
   ["restore", 409, "Result unconfirmed"],
 ])("shows the hub's own refusal of %s with status %i", async (kind, status, shown) => {

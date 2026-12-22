@@ -79,6 +79,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/owner/panic"),
     ("post", "/owner/nodes/{node}/thaw"),
     ("post", "/owner/nodes/{node}/remove"),
+    ("post", "/owner/nodes/{node}/return"),
     ("post", "/owner/nodes/{node}/tasks/{task}/clear-pause"),
     ("get", "/owner/openapi.json"),
 ];
@@ -164,6 +165,7 @@ fn routes(inbox: Shared) -> Router {
             ("post", "/owner/panic") => post(panic_fleet),
             ("post", "/owner/nodes/{node}/thaw") => post(thaw),
             ("post", "/owner/nodes/{node}/remove") => post(machines::prepare_remove),
+            ("post", "/owner/nodes/{node}/return") => post(machines::prepare_return),
             ("post", "/owner/nodes/{node}/tasks/{task}/clear-pause") => post(clear_pause),
             ("get", "/owner/openapi.json") => get(|| async { Json(crate::openapi::spec()) }),
             _ => unreachable!("route without a handler"),
@@ -274,6 +276,14 @@ pub(crate) async fn fleet_nodes(s: &Shared) -> Result<Value> {
             "Ready"
         });
     }
+    if let Some(hub) = &inbox.adoption {
+        for (id, name) in hub.lock().map_err(error)?.returning() {
+            let row = rows
+                .entry(id.to_owned())
+                .or_insert_with(|| json!({"node":id,"name":name,"role":"node"}));
+            row["state"] = json!("Wants to come back");
+        }
+    }
     Ok(Json(json!(rows.into_values().collect::<Vec<_>>())))
 }
 async fn ledgers(State(s): State<Shared>) -> Result<Value> {
@@ -368,6 +378,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/updates/packages"
             | "/owner/nodes/{node}/thaw"
             | "/owner/nodes/{node}/remove"
+            | "/owner/nodes/{node}/return"
             | "/owner/nodes/{node}/tasks/{task}/clear-pause",
         ) => Route::PrepareOperation,
         ("POST", "/owner/panic" | "/owner/nodes/{node}/panic") => Route::Panic,
@@ -611,7 +622,7 @@ async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Val
 }
 /// The hub issues and checks these itself; no machine may ask for one.
 pub(crate) fn machine_change(kind: &str) -> bool {
-    kind == machines::REMOVE
+    matches!(kind, machines::REMOVE | machines::RETURN)
 }
 async fn relay_approval(
     s: Shared,

@@ -762,6 +762,7 @@ function ChangeParameters({
     publish: ["repo", "branch", "expected_head", "new_head"],
     egress: ["host", "port", "expiry"],
     "workspace-delete": ["size", "created_at", "identity", "disk_identity", "windows"],
+    "return-machine": ["name", "certificate", "model", "disk_serial"],
   };
   Object.entries(parameters).forEach(([key, raw]) => {
     if (kind === "thaw" && key === "epoch") return;

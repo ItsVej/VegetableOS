@@ -1,6 +1,11 @@
 //! Fleet-only TLS. The installer identity is deliberately not a TLS key.
 use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair};
-use rustls::{RootCertStore, ServerConfig, pki_types::CertificateDer};
+use rustls::{
+    RootCertStore, ServerConfig,
+    client::danger::HandshakeSignatureValid,
+    pki_types::{CertificateDer, UnixTime},
+    server::danger::{ClientCertVerified, ClientCertVerifier},
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -131,18 +136,30 @@ impl ServingTls {
                 return Err("expired fleet leaf certificate; renewal required".into());
             }
         }
+        self.config(self.members()?)
+    }
+    /// TLS 1.3 for the listener where machines join. They have no certificate yet. A member the
+    /// hub no longer accepts shows its last one there, expired or not, to ask to come back.
+    /// Whoever serves this must treat such a certificate as a name, never as permission.
+    /// # Errors
+    /// Invalid persisted certificate or key material is fatal.
+    pub fn joining_config(&self) -> Result<ServerConfig, String> {
+        self.config(Arc::new(AnyAge(self.members()?)))
+    }
+    fn members(&self) -> Result<Arc<dyn ClientCertVerifier>, String> {
         let mut roots = RootCertStore::empty();
         roots
             .add(CertificateDer::from(self.ca.clone()))
             .map_err(error)?;
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        rustls::server::WebPkiClientVerifier::builder_with_provider(
             Arc::new(roots),
-            provider.clone(),
+            Arc::new(rustls::crypto::ring::default_provider()),
         )
         .build()
-        .map_err(error)?;
-        ServerConfig::builder_with_provider(provider)
+        .map_err(error)
+    }
+    fn config(&self, verifier: Arc<dyn ClientCertVerifier>) -> Result<ServerConfig, String> {
+        ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(error)?
             .with_client_cert_verifier(verifier)
@@ -151,6 +168,50 @@ impl ServingTls {
                 rustls::pki_types::PrivatePkcs8KeyDer::from(self.server_key.clone()).into(),
             )
             .map_err(error)
+    }
+}
+/// Checks everything about a member's certificate and its key except whether it has expired.
+#[derive(Debug)]
+struct AnyAge(Arc<dyn ClientCertVerifier>);
+impl ClientCertVerifier for AnyAge {
+    fn root_hint_subjects(&self) -> &[rustls::DistinguishedName] {
+        self.0.root_hint_subjects()
+    }
+    fn client_auth_mandatory(&self) -> bool {
+        false
+    }
+    fn verify_client_cert(
+        &self,
+        leaf: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        _now: UnixTime,
+    ) -> Result<ClientCertVerified, rustls::Error> {
+        // Judge it as of the moment the fleet CA issued it.
+        let issued = member_leaf(leaf)
+            .ok()
+            .and_then(|leaf| u64::try_from(leaf.issued).ok())
+            .ok_or(rustls::CertificateError::BadEncoding)?;
+        let issued = UnixTime::since_unix_epoch(std::time::Duration::from_secs(issued));
+        self.0.verify_client_cert(leaf, intermediates, issued)
+    }
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        leaf: &CertificateDer<'_>,
+        signature: &rustls::DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.0.verify_tls12_signature(message, leaf, signature)
+    }
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        leaf: &CertificateDer<'_>,
+        signature: &rustls::DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        self.0.verify_tls13_signature(message, leaf, signature)
+    }
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        self.0.supported_verify_schemes()
     }
 }
 fn leaves_need_renewal(server: &[u8], client: &[u8]) -> Result<bool, String> {
@@ -264,6 +325,14 @@ mod tests {
         pki_types::{PrivatePkcs8KeyDer, ServerName},
     };
     fn handshake(server: &FleetTls, client: Option<&FleetTls>, tls12: bool) -> bool {
+        handshake_with(server.server_config().unwrap(), server, client, tls12)
+    }
+    fn handshake_with(
+        config: ServerConfig,
+        server: &FleetTls,
+        client: Option<&FleetTls>,
+        tls12: bool,
+    ) -> bool {
         let mut roots = RootCertStore::empty();
         roots.add(server.ca.clone().into()).unwrap();
         let builder =
@@ -275,22 +344,21 @@ mod tests {
                 }])
                 .unwrap()
                 .with_root_certificates(roots);
-        let config = if let Some(c) = client {
-            builder
-                .with_client_auth_cert(
-                    vec![c.client.clone().into()],
-                    PrivatePkcs8KeyDer::from(c.client_key.clone()).into(),
-                )
-                .unwrap()
+        let client_config = if let Some(c) = client {
+            // Unlike the ordinary way, this also lets a client show a certificate it has no key for.
+            let key = PrivatePkcs8KeyDer::from(c.client_key.clone()).into();
+            let key = rustls::crypto::ring::sign::any_supported_type(&key).unwrap();
+            let shown = rustls::sign::CertifiedKey::new(vec![c.client.clone().into()], key);
+            builder.with_client_cert_resolver(Arc::new(rustls::sign::SingleCertAndKey::from(shown)))
         } else {
             builder.with_no_client_auth()
         };
         let mut client = ClientConnection::new(
-            Arc::new(config),
+            Arc::new(client_config),
             ServerName::try_from("veg-hub.local").unwrap(),
         )
         .unwrap();
-        let mut server = ServerConnection::new(Arc::new(server.server_config().unwrap())).unwrap();
+        let mut server = ServerConnection::new(Arc::new(config)).unwrap();
         for _ in 0..8 {
             let mut wire = Vec::new();
             client.write_tls(&mut wire).unwrap();
@@ -381,6 +449,35 @@ mod tests {
         assert!(member_leaf(&fleet.server).is_err());
         assert!(member_leaf(&fleet.ca).is_err());
         assert!(member_leaf(&[fleet.client.as_slice(), &[0]].concat()).is_err());
+    }
+    #[test]
+    fn joining_takes_an_expired_member_but_no_other_certificate_or_key() {
+        let fleet = FleetTls::generate("veg-hub-01").unwrap();
+        let copy = |tls: &FleetTls| -> FleetTls {
+            serde_json::from_slice(&serde_json::to_vec(tls).unwrap()).unwrap()
+        };
+        let joins = |client| {
+            let config = fleet.serving().joining_config().unwrap();
+            handshake_with(config, &fleet, client, false)
+        };
+        assert!(joins(None));
+        let mut member = copy(&fleet);
+        member.node_id = "veg-node-01".into();
+        let long_ago = time::OffsetDateTime::now_utc() - time::Duration::days(100);
+        member.issue_node_leaves(long_ago).unwrap();
+        assert!(joins(Some(&member)));
+        assert!(!handshake(&fleet, Some(&member), false));
+
+        let mut without_key = copy(&member);
+        without_key.client_key.clone_from(&fleet.client_key);
+        assert!(!joins(Some(&without_key)));
+        let mut server_leaf = copy(&member);
+        server_leaf.client.clone_from(&member.server);
+        server_leaf.client_key.clone_from(&member.server_key);
+        assert!(!joins(Some(&server_leaf)));
+        let mut stranger = FleetTls::generate("veg-node-01").unwrap();
+        stranger.issue_node_leaves(long_ago).unwrap();
+        assert!(!joins(Some(&stranger)));
     }
     #[test]
     fn tls_requires_current_fleet_client_and_tls13() {

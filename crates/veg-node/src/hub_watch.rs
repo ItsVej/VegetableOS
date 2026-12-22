@@ -20,6 +20,8 @@ const KEPT: &str = "/var/lib/vegetableos/hub-messages.json";
 enum Hub {
     /// Any complete answer proves it works. An older or busy hub sends no messages.
     Answers(Option<HubMessages>),
+    /// It works, but this machine does not belong to it, or not yet again.
+    Refuses,
     /// Also when it closes the connection: that is how a hub dies in the middle of a request.
     Silent,
 }
@@ -50,9 +52,16 @@ fn accepts(answer: &Result<serde_json::Value, String>) -> bool {
         .as_ref()
         .map_or_else(|error| error == crate::telemetry::UNKNOWN, |_| true)
 }
-fn understand(answer: Result<serde_json::Value, String>) -> Hub {
+fn understand(
+    answer: Result<serde_json::Value, String>,
+    come_back: impl FnOnce() -> Result<bool, String>,
+) -> Hub {
     match answer {
-        Err(error) if error == crate::telemetry::INCOMPLETE => Hub::Silent,
+        // It may be up and no longer accept this machine. That is not worth an alarm.
+        Err(error) if error == crate::telemetry::INCOMPLETE => match come_back() {
+            Ok(true) => Hub::Refuses,
+            _ => Hub::Silent,
+        },
         answer => Hub::Answers(answer.ok().and_then(|a| serde_json::from_value(a).ok())),
     }
 }
@@ -97,6 +106,11 @@ impl Watch {
                     self.down = true;
                     self.unsent.clone_from(&self.kept.messages.down);
                 }
+            }
+            Hub::Refuses => {
+                self.heard(Hub::Answers(None), now);
+                // The phone is not this machine's to warn any more.
+                self.kept.messages = HubMessages::default();
             }
             Hub::Answers(messages) => {
                 self.since = now;
@@ -212,8 +226,9 @@ pub(crate) fn serve() {
         .ok()
         .map(|bytes| veg_common::identity::digest_hex(&bytes));
     loop {
-        let hub = understand(ask(copy.as_deref()));
+        let hub = understand(ask(copy.as_deref()), crate::telemetry::come_back);
         let silent = matches!(hub, Hub::Silent);
+        let settled = matches!(hub, Hub::Answers(Some(_)));
         if !is_hub
             && let Hub::Answers(Some(messages)) = &hub
             && let Err(error) = keep_copy(&mut copy, messages.copy.as_deref())
@@ -232,7 +247,7 @@ pub(crate) fn serve() {
                 Err(error) => eprintln!("hub alert: cannot keep messages: {error}"),
             }
         }
-        std::thread::sleep(if silent { RETRY } else { EVERY });
+        std::thread::sleep(if settled { EVERY } else { RETRY });
     }
 }
 
@@ -293,6 +308,21 @@ mod tests {
         assert!(waiting(&watch).is_empty());
     }
     #[test]
+    fn a_machine_the_hub_does_not_accept_raises_no_alarm_later() {
+        let start = Instant::now();
+        let mut watch = Watch::new(Kept::default(), start);
+        watch.heard(answers(), start);
+        // Someone may still have to hear that the hub is back.
+        watch.heard(Hub::Silent, start + minutes(5));
+        watch.send(|_| Ok(true));
+        watch.heard(Hub::Refuses, start + minutes(6));
+        assert_eq!(waiting(&watch), ["back"]);
+        watch.send(|_| Ok(true));
+        // Sold and plugged in elsewhere, for example.
+        watch.heard(Hub::Silent, start + minutes(20));
+        assert!(waiting(&watch).is_empty());
+    }
+    #[test]
     fn nobody_hears_back_without_having_heard_down() {
         let start = Instant::now();
         let mut watch = Watch::new(Kept::default(), start);
@@ -318,7 +348,11 @@ mod tests {
     }
     #[test]
     fn a_hub_that_dies_during_the_request_is_silent() {
-        let hear = |bytes: &[u8]| understand(crate::telemetry::receive(&mut { bytes }));
+        let answer = |bytes: &[u8]| crate::telemetry::receive(&mut { bytes });
+        let hear = |bytes| understand(answer(bytes), || Err("refused".into()));
+        // The hub is up, but this machine does not belong to it any more, or not yet again.
+        let refused = understand(answer(b""), || Ok(true));
+        assert!(matches!(refused, Hub::Refuses));
         for cut in [
             "",
             "HTTP/1.1 200 OK\r\nconte",

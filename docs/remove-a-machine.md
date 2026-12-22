@@ -24,3 +24,39 @@ You cannot remove the hub this way. If its disk died, see
 [When the hub is down](when-the-hub-is-down.md#its-disk-died). If you ever rebuild
 the hub from a recovery copy made before you removed a machine, remove that
 machine again.
+
+## Let a machine back in
+
+The hub stops accepting a machine that was off for one to three months, and it does
+not know one that joined after the recovery copy it was rebuilt from. You do not
+need to install either again. Leave it on. Within a few minutes Canopy shows it as
+**Wants to come back**.
+
+1. In Canopy, open **Machines** and choose the machine.
+2. Choose **Let garlic back in**.
+3. Review it in **Approvals** and approve with your passkey. The model and the disk
+   shown there are what the machine says about itself.
+
+It is online again within a minute or so, with its workspaces.
+
+**Did you [replace a lost passkey](owner-authorisation.md#i-lost-my-passkey) while it
+was away?** It may still trust the lost one, and Canopy cannot see that. Run
+`veg owner recover --finish` once it is back.
+
+A machine you removed asks the same while it is on. It gets nothing until you approve.
+If you sold it or do not recognise it, leave it. It disappears from the list a few
+minutes after it is turned off.
+
+If another machine has taken its name, remove that machine first.
+
+### It does not ask
+
+Both the hub and the machine need a release that has this. The hub cannot update a
+machine that it does not accept, so update the hub in Canopy first. `sudo bootc status`
+on the hub then shows the image it runs, ending in `@sha256:…`. Sign in to the machine
+with your SSH key, or with a screen and keyboard, and give it the same image:
+
+```sh
+sudo bootc switch IMAGE-FROM-THE-HUB
+sudo systemctl reboot
+```

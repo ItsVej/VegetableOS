@@ -69,8 +69,8 @@ cargo xtask itest fleet image candidate veg:dev --iso target/iso/vegetableos-liv
 cargo xtask itest fleet drill --image=candidate hub-rebuilt
 # The owner's passkey is lost while a member is off; their SSH key makes a new one:
 cargo xtask itest fleet drill --image=candidate lost-passkey
-# The owner removes a machine that is on and one that is off:
-cargo xtask itest fleet drill --image=candidate machine-removed
+# The owner removes machines, and lets one back in; every certificate expired:
+cargo xtask itest fleet drill --image=candidate machine-removed machine-returns
 # Three days of random faults, watching for leaks; the same seed repeats the same faults:
 SOAK_HOURS=72 SOAK_SEED=72 cargo xtask itest fleet drill --image=candidate soak
 ```

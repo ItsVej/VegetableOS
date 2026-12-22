@@ -68,6 +68,8 @@ pub struct Hub {
     channels: BTreeMap<String, tokio::sync::watch::Sender<Option<Vec<u8>>>>,
     /// When each member last asked for a certificate.
     renewals: BTreeMap<String, u64>,
+    /// Machines that want to come back.
+    asking: BTreeMap<String, returning::Asking>,
 }
 struct Batch {
     operation: Operation,
@@ -325,6 +327,8 @@ impl Hub {
             CREATE TABLE IF NOT EXISTS removed (fingerprint TEXT PRIMARY KEY, client BLOB NOT NULL);
             -- Approvals that changed this list. None works twice.
             CREATE TABLE IF NOT EXISTS approved (id BLOB PRIMARY KEY);
+            -- What a machine that the owner let back in still has to pick up, and the certificate it has now.
+            CREATE TABLE IF NOT EXISTS let_back (fingerprint TEXT PRIMARY KEY, certificate BLOB NOT NULL, credential BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS joins (credential TEXT NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY(credential,fingerprint));
             CREATE TABLE IF NOT EXISTS deliveries (fingerprint TEXT PRIMARY KEY, envelope BLOB NOT NULL);").map_err(|_| ERROR)?;
         // Upgrade legacy verifier-as-ID rows without resetting use counts or revocation.
@@ -364,6 +368,7 @@ impl Hub {
             pending: BTreeMap::new(),
             channels: BTreeMap::new(),
             renewals: BTreeMap::new(),
+            asking: BTreeMap::new(),
         })))
     }
     /// Called only by the local installer/operator, never an owner or MCP route.
@@ -577,6 +582,10 @@ impl Hub {
             "INSERT INTO addresses SELECT fingerprint,?2 FROM machines WHERE 'node-' || substr(fingerprint,1,58)=?1 ON CONFLICT(fingerprint) DO UPDATE SET address=excluded.address WHERE address!=excluded.address",
             params![node_id, address.to_canonical().to_string()],
         );
+        let _ = self.db.execute(
+            "DELETE FROM let_back WHERE 'node-' || substr(fingerprint,1,58)=?1",
+            [node_id],
+        );
     }
     pub fn seen(&self, fingerprint: &str, _report: &Value) {
         if let Ok(fp) = self.db.query_row("SELECT fingerprint FROM machines WHERE 'node-' || substr(fingerprint,1,58)=?1 AND client IS NOT NULL", [fingerprint], |r| r.get::<_, String>(0)) {
@@ -653,8 +662,12 @@ impl Hub {
     }
     /// Stop trusting a member. Every certificate it holds or could still obtain ends here.
     pub(crate) fn remove(&mut self, approval: &Operation) -> Result<()> {
-        let (fingerprint, certificate) = self.member(&approval.node).ok_or(ERROR)?;
+        let (fingerprint, mut certificate) = self.member(&approval.node).ok_or(ERROR)?;
+        if let Some((shown, _)) = self.picks_up(&fingerprint)? {
+            certificate = shown; // It never had the newer one, so it asks with this one.
+        }
         self.renewals.remove(&approval.node);
+        self.asking.remove(&approval.node);
         self.disconnect(&fingerprint);
         let tx = self.db.transaction().map_err(|_| ERROR)?;
         spend(&tx, approval)?;
@@ -711,7 +724,7 @@ fn spend(tx: &rusqlite::Transaction<'_>, approval: &Operation) -> Result<()> {
 }
 /// Forget a machine and everything that would let it act as a member.
 fn delete(tx: &rusqlite::Transaction<'_>, fp: &str) -> Result<()> {
-    for table in ["deliveries", "adopted", "addresses", "machines"] {
+    for table in ["deliveries", "adopted", "addresses", "let_back", "machines"] {
         tx.execute(&format!("DELETE FROM {table} WHERE fingerprint=?1"), [fp])
             .map_err(|_| ERROR)?;
     }
@@ -1246,7 +1259,12 @@ pub async fn bootstrap(
                         .await
                         .map_err(|_| ERROR)?
                         .map_err(|_| ERROR)?;
-                exchange(&mut stream, &hub).await
+                let shown = stream.get_ref().1.peer_certificates();
+                let shown = shown.and_then(|c| c.first()).map(|c| c.to_vec());
+                match shown {
+                    Some(certificate) => returning::answer(&mut stream, &hub, &certificate).await,
+                    None => exchange(&mut stream, &hub).await,
+                }
             })
             .await;
         });
@@ -1455,6 +1473,8 @@ impl Drop for Delivery {
     }
 }
 
+mod returning;
+pub(crate) use returning::let_back;
 #[cfg(test)]
 pub(crate) mod tests;
 

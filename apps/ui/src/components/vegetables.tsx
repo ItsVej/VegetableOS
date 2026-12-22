@@ -46,6 +46,7 @@ export function approvalTitle(op: Pending["operation"], name: string) {
     "workspace-create": `Create workspace ${visibleText(op.target, true)}`,
     "model-route": `Connect models on ${name}`,
     "remove-machine": `Remove ${name} from the fleet`,
+    "return-machine": `Let ${visibleText(op.parameters.name ?? name, true)} back into the fleet`,
   };
   return titles[op.kind] ?? "Review this change";
 }
