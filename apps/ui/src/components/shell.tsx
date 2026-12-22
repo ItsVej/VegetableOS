@@ -13,6 +13,7 @@ import { LostPasskey } from "./lost-passkey";
 import { HubLinkNotice } from "./hub-link";
 import { Panic } from "./panic";
 import { Button } from "./ui/button";
+import { UpdateBadge } from "./updates";
 
 export function Icon({ name = "machines" }: { name?: string }) {
   const paths: Record<string, string> = {
@@ -43,8 +44,9 @@ export function Icon({ name = "machines" }: { name?: string }) {
   );
 }
 const areas = [
-  ["/models", "Models", "key"],
   ["/workspaces", "Workspaces", "workspaces"],
+  ["/machines", "Machines", "drive"],
+  ["/models", "Models", "key"],
   ["/settings", "Settings", "settings"],
 ] as const;
 export function FirstRun({ onSuccess }: { onSuccess: () => Promise<void> }) {
@@ -189,21 +191,12 @@ function ShellContent() {
         <Link
           key={to}
           to={to === "/settings" ? "/settings/approvals" : to}
-          aria-label={to === "/workspaces" ? label : undefined}
           aria-current={to === "/settings" && pathname.startsWith("/settings") ? "page" : undefined}
           activeProps={{ "aria-current": "page" }}
         >
           <Icon name={icon} />
-          {to === "/workspaces" ? (
-            <>
-              <span className="nav-full-label">{label}</span>
-              <span className="nav-short-label" aria-hidden="true">
-                {label}
-              </span>
-            </>
-          ) : (
-            label
-          )}
+          {label}
+          {to === "/machines" && <UpdateBadge />}
           {to === "/settings" && <ApprovalBadge />}
         </Link>
       ))}

@@ -64,7 +64,7 @@ function PendingApprovals() {
         <strong>{count === 1 ? "1 request is" : `${count} requests are`} waiting for your passkey.</strong>{" "}
         <span>Review what will change before a machine acts.</span>
       </span>
-      <span className="go">
+      <span className="go" aria-hidden="true">
         Review
         <Icon name="arrow-right" />
       </span>

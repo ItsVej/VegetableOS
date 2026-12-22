@@ -61,6 +61,18 @@ person: open `/__fixture/use/attention` to pick a scenario.
 Passkey ceremonies need the exact HTTPS origin, so the fixture never signs in for you. Keep
 evidence outside the tracked tree.
 
+Against a real hub, run the built suite directly so it does not rebuild first:
+
+```sh
+CANOPY_BASE_URL=https://vegos.example.com CANOPY_INSECURE_TLS=1 \
+  CANOPY_STORAGE_STATE=owner.json pnpm --filter ui exec playwright test screens
+```
+
+Every scenario test skips itself, and one walk remains. It reads which machines and workspaces
+the hub has, opens each screen that needs no chosen state (the main screens, one machine's
+sheet, one workspace's tabs) and presses nothing. Any request that would change the hub is
+stopped in the browser before it leaves, and the test fails if one was attempted.
+
 ## Founder phone evidence (pending)
 
 The parent review record must record the date, phone/browser, exact HTTPS origin

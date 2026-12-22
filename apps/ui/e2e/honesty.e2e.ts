@@ -66,7 +66,7 @@ test("a machine that stopped reporting shows when it last did, not its old gauge
   garden,
 }) => {
   await garden.use("stale");
-  await page.goto("/settings/machines");
+  await page.goto("/machines");
   await settled(page);
   const quiet = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Pumpkin" }) });
   await expect(quiet).toContainText("Offline");
@@ -82,7 +82,7 @@ test("old readings from a machine that still answers are dated", async ({ page, 
   await garden.use("normal");
   // Monitoring stalled an hour ago although the machine is otherwise reachable.
   await garden.change({ machine: { [SECOND]: { readingsAgo: 3600 } } });
-  await page.goto("/settings/machines");
+  await page.goto("/machines");
   await settled(page);
   const card = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Pumpkin" }) });
   await expect(card).toContainText(/No readings for 1 hour/);
@@ -92,7 +92,7 @@ test("old readings from a machine that still answers are dated", async ({ page, 
 test("health that has not loaded is not reported as healthy", async ({ page, garden }) => {
   await garden.use("normal");
   await garden.change({ hub: "hang", only: "/metrics" });
-  await page.goto(`/settings/machines#machine-${HUB}`);
+  await page.goto(`/machines#machine-${HUB}`);
   const details = page.getByRole("complementary", { name: "Machine details" });
   await expect(details).toBeVisible();
   await expect(details.getByText("No issues reported.")).toHaveCount(0);
@@ -118,7 +118,7 @@ test("a machine too small for a workspace pool says so instead of showing an emp
 }) => {
   await garden.use("normal");
   await garden.change({ machine: { [SECOND]: { gauges: { cpu_percent: 9, memory_percent: 30 } } } });
-  await page.goto("/settings/machines");
+  await page.goto("/machines");
   await settled(page);
   const card = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Pumpkin" }) });
   await expect(card).toContainText("No room for workspaces on this machine");

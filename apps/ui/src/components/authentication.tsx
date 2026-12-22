@@ -215,41 +215,6 @@ export function Authentication({
         <>
           <h1>Welcome to your garden</h1>
           <p className="welcome-intro muted">Create your passkey to securely manage your computers.</p>
-          <details id="bootstrap-code-provenance" className="provenance-disclosure my-2 text-sm text-muted">
-            <summary>Where do I find my setup code?</summary>
-            <p className="mt-1">
-              Your setup code was generated when you ran <code>veg iso personalize --fleet</code> on your
-              personal computer. It was shown once at the end of installer preparation; look for your saved
-              copy. This single-use code expires after 14 days and completes when your passkey is saved. If
-              registration is cancelled or interrupted before finishing, you can try again with the same code;
-              only the latest ceremony can finish. Your passkey stays securely on your device or chosen
-              password manager. Your hub verifies your passkey; agents cannot approve changes.
-            </p>
-          </details>
-          <details className="lost-code-disclosure my-2 text-sm text-muted">
-            <summary>Lost code?</summary>
-            <p className="mt-1">
-              If you did not save your setup code or it was lost, you can recover access locally from the hub
-              root console. Follow the{" "}
-              <a
-                href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/access.md#root-console-recovery-fallback"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                console fallback runbook
-              </a>
-              . Recovery commands and secrets are never displayed or reset remotely over the network.
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="mt-2"
-              onClick={() => setShowRecoveryBridge((v) => !v)}
-            >
-              {showRecoveryBridge ? "Hide root console recovery" : "Use root console recovery on this device"}
-            </Button>
-          </details>
         </>
       )}
       {!registered && (
@@ -315,6 +280,45 @@ export function Authentication({
         </p>
       ) : null}
       {result && <p role="status">{result}</p>}
+      {!replacing && (
+        <>
+          <details id="bootstrap-code-provenance" className="provenance-disclosure my-2 text-sm text-muted">
+            <summary>Where do I find my setup code?</summary>
+            <p className="mt-1">
+              Your setup code was generated when you ran <code>veg iso personalize --fleet</code> on your
+              personal computer. It was shown once at the end of installer preparation; look for your saved
+              copy. This single-use code expires after 14 days and completes when your passkey is saved. If
+              registration is cancelled or interrupted before finishing, you can try again with the same code;
+              only the latest ceremony can finish. Your passkey stays securely on your device or chosen
+              password manager. Your hub verifies your passkey; agents cannot approve changes.
+            </p>
+          </details>
+          <details className="lost-code-disclosure my-2 text-sm text-muted">
+            <summary>Lost code?</summary>
+            <p className="mt-1">
+              If you did not save your setup code or it was lost, you can recover access locally from the hub
+              root console. Follow the{" "}
+              <a
+                href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/access.md#root-console-recovery-fallback"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                console fallback runbook
+              </a>
+              . Recovery commands and secrets are never displayed or reset remotely over the network.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-2"
+              onClick={() => setShowRecoveryBridge((v) => !v)}
+            >
+              {showRecoveryBridge ? "Hide root console recovery" : "Use root console recovery on this device"}
+            </Button>
+          </details>
+        </>
+      )}
       {showRecoveryBridge && (
         <ConsoleRegistration credentialId={credentialId} setCredentialId={setCredentialId} />
       )}

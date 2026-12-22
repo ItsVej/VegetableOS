@@ -180,7 +180,7 @@ export function T3Login({
                 ? status.url && status.code
                   ? "Approve in T3"
                   : "Preparing T3 Connect…"
-                : "Sign in with a dedicated T3 account for the fleet. Canopy installs T3 and starts its service. This page cannot see whether an earlier sign-in is still online; check the T3 app, and sign in again to reconnect."}
+                : "Sign in with a dedicated T3 account for the fleet. Canopy installs T3 and starts its service. If T3 ever shows this workspace as offline, sign in here again."}
       </p>
       {notice && <p role="status">{notice}</p>}
       {waiting && status.url && status.code && (

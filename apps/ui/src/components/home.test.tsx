@@ -682,50 +682,53 @@ it("dismisses an unconfirmed deletion from the queue across reloads", async () =
   }
 });
 
-it.each(["established", "empty", "waiting"])("opens welcome only when needed (%s)", async (state) => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => ({
-      ok: true,
-      json: async () =>
-        url === "/owner/nodes"
-          ? state === "empty"
-            ? []
-            : [{ node: "one", name: "Basil", state: "Ready" }]
-          : url === "/owner/adoption"
-            ? state === "waiting"
-              ? [
-                  {
-                    fingerprint: "a".repeat(64),
-                    name: "",
-                    state: "Discovered",
-                    model: "Laptop",
-                    disk_serial: "disk",
-                  },
-                ]
-              : []
-            : url.endsWith("/start-work")
-              ? { workspaces: [] }
-              : url.endsWith("/metrics") && url !== "/owner/metrics"
-                ? { points: [] }
-                : [],
-    })),
-  );
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <Home area="machines" />
-    </QueryClientProvider>,
-  );
-  await screen.findByText(
-    state === "empty" ? "No machines here yet. Adopt a machine below to begin." : "0 workspaces",
-  );
-  const button = screen.getByRole("button", { name: "Welcome a machine" });
-  await waitFor(() =>
-    expect(button).toHaveAttribute("aria-expanded", state === "established" ? "false" : "true"),
-  );
-  if (state === "established") {
-    expect(screen.queryByRole("heading", { name: /Welcome a machine to/ })).toBeNull();
-    fireEvent.click(button);
-  }
-  expect(await screen.findByRole("heading", { name: /Welcome a machine to/ })).toBeVisible();
-});
+it.each(["established", "empty", "waiting"])(
+  "opens adding a machine only when needed (%s)",
+  async (state) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => ({
+        ok: true,
+        json: async () =>
+          url === "/owner/nodes"
+            ? state === "empty"
+              ? []
+              : [{ node: "one", name: "Basil", state: "Ready" }]
+            : url === "/owner/adoption"
+              ? state === "waiting"
+                ? [
+                    {
+                      fingerprint: "a".repeat(64),
+                      name: "",
+                      state: "Discovered",
+                      model: "Laptop",
+                      disk_serial: "disk",
+                    },
+                  ]
+                : []
+              : url.endsWith("/start-work")
+                ? { workspaces: [] }
+                : url.endsWith("/metrics") && url !== "/owner/metrics"
+                  ? { points: [] }
+                  : [],
+      })),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Home area="machines" />
+      </QueryClientProvider>,
+    );
+    await screen.findByText(
+      state === "empty" ? "No machines here yet. Add one below to begin." : "0 workspaces",
+    );
+    const button = screen.getByRole("button", { name: "Add a machine" });
+    await waitFor(() =>
+      expect(button).toHaveAttribute("aria-expanded", state === "established" ? "false" : "true"),
+    );
+    if (state === "established") {
+      expect(screen.queryByRole("heading", { name: /Add a machine to/ })).toBeNull();
+      fireEvent.click(button);
+    }
+    expect(await screen.findByRole("heading", { name: /Add a machine to/ })).toBeVisible();
+  },
+);

@@ -116,6 +116,11 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
   if (path === "/auth/status") return json(world.auth);
   // Passkey ceremonies need the exact HTTPS origin, so the fixture offers none: tests that need a
   // signed-in owner start signed in, or change `auth` to stand in for the ceremony.
+  // A hub nobody has claimed yet is waiting for its setup code.
+  if (!world.auth.owner && method === "POST" && path === "/auth/bootstrap") {
+    const asked = (await body(req)) as { action?: string };
+    if (asked?.action === "status") return json({ attempts_left: 5, expired: false });
+  }
   if (!world.auth.signed_in) return send(res, 403, "");
 
   // The models each kind of account brings to the hub.
@@ -167,10 +172,10 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
   }
   if (method === "POST" && path === "/owner/passkey") {
     // Safety asks once whether a passkey replacement was left unfinished. Here none was: the hub
-    // refuses "resume" when nothing is saved and lists no archives.
+    // answers null for "resume" and lists no archives.
     const wanted = (await body(req)) as { action?: string };
     if (wanted?.action === "archives") return json([]);
-    if (wanted?.action === "resume") return send(res, 400, "Query returned no rows");
+    if (wanted?.action === "resume") return json(null);
   }
 
   const match = /^\/owner\/nodes\/([^/]+)(\/.*)?$/.exec(path);

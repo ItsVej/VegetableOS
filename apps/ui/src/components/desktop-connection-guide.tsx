@@ -208,7 +208,7 @@ export function DesktopConnectionGuide({
   return (
     <div className="connection-guide">
       <ol className="steps">
-        <li data-step={enabled ? "done" : "active"}>
+        <li data-step={enabled ? "done" : "active"} aria-current={enabled ? undefined : "step"}>
           <span className="step-number" aria-hidden="true">
             1
           </span>
@@ -221,7 +221,7 @@ export function DesktopConnectionGuide({
             )}
           </div>
         </li>
-        <li data-step={enabled ? "active" : undefined}>
+        <li data-step={enabled ? "active" : undefined} aria-current={enabled ? "step" : undefined}>
           <span className="step-number" aria-hidden="true">
             2
           </span>
@@ -265,7 +265,7 @@ export function WindowsConnectionGuide({ node, workspaceName }: { node: string; 
   return (
     <div className="connection-guide" id="connect">
       <ol className="steps">
-        <li data-step="active">
+        <li data-step="active" aria-current="step">
           <span className="step-number" aria-hidden="true">
             1
           </span>

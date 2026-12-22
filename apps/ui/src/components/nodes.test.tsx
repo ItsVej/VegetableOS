@@ -25,7 +25,7 @@ it("shows each machine's display name, identity and offline state", async () => 
   expect(await screen.findByRole("heading", { name: "Carrot" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "Broccoli" })).toBeVisible();
   expect(screen.getByText("Offline")).toBeVisible();
-  const opener = screen.getAllByRole("button", { name: "View machine →" })[1]!;
+  const opener = screen.getAllByRole("button", { name: "View machine" })[1]!;
   opener.focus();
   fireEvent.click(opener);
   expect(screen.getByRole("complementary", { name: "Machine details" })).toHaveFocus();
@@ -180,7 +180,6 @@ it("counts stopped workspaces from the listing even when telemetry is empty", as
     </QueryClientProvider>,
   );
   expect(await screen.findByText("1 workspace")).toBeVisible();
-  expect(await screen.findByText(/1 workspace ·/)).toBeVisible();
 });
 
 it("names an interrupted whole-machine reservation on the machine card", async () => {
@@ -203,7 +202,7 @@ it("names an interrupted whole-machine reservation on the machine card", async (
       <Nodes />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText("Workspace partial takes the whole machine")).toBeVisible();
+  expect(await screen.findByText("partial uses the whole machine")).toBeVisible();
 });
 
 it("shows paused work on the card before opening machine recovery", async () => {

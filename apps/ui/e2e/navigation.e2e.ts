@@ -22,11 +22,19 @@ test("moving between the main screens never reloads the app", async ({ page, gar
   await page.getByRole("link", { name: /waiting for your passkey/ }).click();
   await expect(page).toHaveURL(/\/settings\/approvals$/);
   await expect(page.getByRole("heading", { name: "Approvals", level: 1 })).toBeVisible();
+  // Machines is a place of its own, reached from the main navigation at either width.
   await page
-    .getByRole("navigation", { name: "Settings sections" })
-    .getByRole("link", { name: /Machines/ })
+    .getByRole("link", { name: /^Machines/ })
+    .locator("visible=true")
+    .first()
     .click();
+  await expect(page).toHaveURL(/\/machines$/);
   await expect(page.getByRole("heading", { name: "Machines", level: 1 })).toBeVisible();
+  await page
+    .getByRole("link", { name: /^Settings/ })
+    .locator("visible=true")
+    .first()
+    .click();
   await page
     .getByRole("navigation", { name: "Settings sections" })
     .getByRole("link", { name: "Safety" })
@@ -52,7 +60,7 @@ test("a link to a machine opens that machine's details", async ({ page, garden }
   await settled(page);
   await mark(page);
   await page.getByRole("link", { name: "Thaw this machine" }).first().click();
-  await expect(page).toHaveURL(new RegExp(`/settings/machines#machine-${SECOND}$`));
+  await expect(page).toHaveURL(new RegExp(`/machines#machine-${SECOND}$`));
   await expect(page.getByRole("complementary", { name: "Machine details" })).toContainText("Pumpkin");
   await sameDocument(page);
 });
@@ -109,4 +117,20 @@ test("an address Canopy does not have says so and leads back to Workspaces", asy
   await page.getByRole("link", { name: "Back to Workspaces" }).click();
   await expect(page).toHaveURL(/\/workspaces$/);
   await expect(page.getByRole("heading", { name: "Workspaces", level: 1 })).toBeVisible();
+});
+
+test("the address Machines used to have still opens it, without a reload", async ({ page, garden }) => {
+  await garden.use("attention");
+  await page.goto("/workspaces");
+  await settled(page);
+  await mark(page);
+  // An old link, as a bookmark or a notification would carry it.
+  await page.evaluate((href) => {
+    const link = Object.assign(document.createElement("a"), { href, textContent: "old link" });
+    document.querySelector("main")?.append(link);
+  }, `/settings/machines#machine-${SECOND}`);
+  await page.getByRole("link", { name: "old link" }).click();
+  await expect(page).toHaveURL(new RegExp(`/machines#machine-${SECOND}$`));
+  await expect(page.getByRole("complementary", { name: "Machine details" })).toContainText("Pumpkin");
+  await sameDocument(page);
 });

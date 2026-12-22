@@ -163,9 +163,8 @@ export function Instructions() {
   return (
     <section className="bare" aria-label="Global instructions">
       <p>
-        Every agent in every workspace reads these, after VegetableOS’s built-in guidance. A workspace can add
-        its own text in its Instructions tab. AGENTS.md and CLAUDE.md files in your repositories stay as they
-        are, and agents read them as usual.
+        They come after VegetableOS’s built-in guidance. A workspace can add its own in its Instructions tab,
+        and agents still read the AGENTS.md and CLAUDE.md files in your repositories.
       </p>
       {query.isPending && <p role="status">Loading global instructions…</p>}
       {query.isError && (
@@ -173,8 +172,7 @@ export function Instructions() {
       )}
       {query.data?.store_error && <p role="alert">{query.data.store_error}</p>}
       {config && (
-        <fieldset disabled={busy}>
-          <legend>Instructions and skills</legend>
+        <fieldset disabled={busy} aria-label="Instructions and skills">
           <label>
             Global instructions
             <textarea

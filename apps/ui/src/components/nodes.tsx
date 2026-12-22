@@ -61,17 +61,11 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
       <h2 id="nodes-title" className="sr-only">
         Machines
       </h2>
-      {nodes.data && (
-        <p className="subtitle">
-          {nodes.data.length} {nodes.data.length === 1 ? "machine" : "machines"} ·{" "}
-          <FleetCounts nodes={nodes.data.map((n) => n.node)} />
-        </p>
-      )}
       {nodes.isPending && <p role="status">Checking on your machines…</p>}
       {nodes.error && !nodes.data && (
         <p role="alert">Machines unavailable. Try again when the hub returns.</p>
       )}
-      {nodes.data?.length === 0 && <p>No machines here yet. Adopt a machine below to begin.</p>}
+      {nodes.data?.length === 0 && <p>No machines here yet. Add one below to begin.</p>}
       <div>
         <div className="fleet-overview">
           <ul className="node-grid">
@@ -81,15 +75,12 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
                   <VegIcon name={n.name} />
                   <div className="machine-card-title">
                     <div className="name-line">
-                      <h3>{n.name || "Unnamed machine"}</h3>
+                      <h3 id={`machine-name-${n.node}`}>{n.name || "Unnamed machine"}</h3>
                       {n.role === "hub" && <span className="state-pill state-hub">Hub</span>}
                     </div>
                     {hardwareName(n) && <p className="machine-hardware">{hardwareName(n)}</p>}
                   </div>
-                  <p className={`state-pill ${stateClass(n.state)}`}>
-                    <span className="state-dot" aria-hidden="true" />
-                    {machineState(n.state)}
-                  </p>
+                  <MachineStatePill machine={n} />
                 </div>
                 {n.state === "Offline" ? (
                   // A machine that is not reporting has no current readings to show.
@@ -97,14 +88,19 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
                 ) : (
                   <MachineMeters node={n.node} onAlert={() => setSelected(n.node)} />
                 )}
-                <button
-                  type="button"
-                  className="card-open"
-                  aria-expanded={selected === n.node}
-                  onClick={() => setSelected(selected === n.node ? "" : n.node)}
-                >
-                  View machine →
-                </button>
+                <div className="machine-card-foot">
+                  {n.state !== "Offline" && <MachineCounts node={n.node} />}
+                  <button
+                    type="button"
+                    className="card-open"
+                    aria-expanded={selected === n.node}
+                    // Three buttons with one name tell a screen reader nothing: each says whose it is.
+                    aria-describedby={`machine-name-${n.node}`}
+                    onClick={() => setSelected(selected === n.node ? "" : n.node)}
+                  >
+                    View machine <span aria-hidden="true">→</span>
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -153,10 +149,7 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
                         {sel?.role === "hub" && <span className="state-pill state-hub">Hub</span>}
                       </div>
                       <div className="drawer-status-meta">
-                        <span className={`state-pill ${stateClass(sel?.state)}`}>
-                          <span className="state-dot" aria-hidden="true" />
-                          {machineState(sel?.state ?? "Unknown")}
-                        </span>
+                        {sel && <MachineStatePill machine={sel} />}
                         {sel && sel.role !== "hub" && (
                           <span className="muted seen-stamp">{lastReport(sel, now)}</span>
                         )}
@@ -243,14 +236,6 @@ function MachineWork({ node }: { node: string }) {
   );
 }
 function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void }) {
-  const tasks = useTasks();
-  const paused = useQuery({
-    queryKey: ["paused-tasks", node],
-    queryFn: () => api.get("/owner/nodes/{node}/paused-tasks", node),
-    retry: false,
-    refetchInterval: 30000,
-  });
-
   const metrics = useQuery({
     queryKey: ["metrics", node],
     queryFn: () =>
@@ -273,10 +258,6 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
   const hasPool = points.some((p) => Number.isFinite(p.metrics.pool_data_percent));
   const whole =
     workspaces.data?.whole_machine ?? workspaces.data?.workspaces?.find((w) => w.whole_machine)?.name;
-  const count = Array.isArray(workspaces.data?.workspaces) ? workspaces.data.workspaces.length : undefined;
-  const taskCount = Array.isArray(tasks.data)
-    ? tasks.data.find((n) => n.node === node)?.items?.length
-    : undefined;
   return (
     <div className="machine-meters">
       {staleAt !== undefined ? (
@@ -301,43 +282,54 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
       {staleAt === undefined && points.some((p) => Number.isFinite(p.metrics.battery_percent)) && (
         <Gauge name="battery_percent" points={points} />
       )}
-      {whole && <p className="whole-machine-tag">Workspace {whole} takes the whole machine</p>}
-      <div className="machine-counts">
-        {count !== undefined && (
-          <span className="count-pill">
-            {count} {count === 1 ? "workspace" : "workspaces"}
-          </span>
-        )}
-        {taskCount !== undefined && (
-          <span className="count-pill">
-            {taskCount} {taskCount === 1 ? "task" : "tasks"}
-          </span>
-        )}
-        {Array.isArray(paused.data) && paused.data.length > 0 && (
-          <span className={`count-pill ${paused.data.length ? "paused" : ""}`}>
-            {paused.data.length} paused
-          </span>
-        )}
-      </div>
+      {whole && <p className="whole-machine-tag">{whole} uses the whole machine</p>}
     </div>
   );
 }
 
-function FleetCounts({ nodes }: { nodes: string[] }) {
-  const tasks = useTasks();
-  const listings = useQueries({
-    queries: nodes.map(startWorkQuery),
-  });
-  const workspaces = listings.every((m) => Array.isArray(m.data?.workspaces))
-    ? listings.reduce((n, m) => n + (m.data?.workspaces?.length ?? 0), 0)
-    : undefined;
-  const rows = Array.isArray(tasks.data) ? tasks.data : [];
+/** A machine's state in a word. Frosted outranks Online: its agents are stopped. */
+function MachineStatePill({ machine }: { machine: Machine }) {
+  const listing = useQuery(startWorkQuery(machine.node));
+  if (listing.data?.frozen && machine.state !== "Offline")
+    return <span className="state-pill state-frost">Frosted</span>;
   return (
-    <span>
-      {workspaces !== undefined && `${workspaces} ${workspaces === 1 ? "workspace" : "workspaces"} · `}
-      {tasks.isSuccess &&
-        `${rows.reduce((n, r) => n + (r.items?.length ?? 0), 0)} ${rows.reduce((n, r) => n + (r.items?.length ?? 0), 0) === 1 ? "task" : "tasks"}`}
+    <span className={`state-pill ${stateClass(machine.state)}`}>
+      <span className="state-dot" aria-hidden="true" />
+      {machineState(machine.state)}
     </span>
+  );
+}
+
+/** What is on a machine, in a few words, at the foot of its card. */
+function MachineCounts({ node }: { node: string }) {
+  const tasks = useTasks();
+  const paused = useQuery({
+    queryKey: ["paused-tasks", node],
+    queryFn: () => api.get("/owner/nodes/{node}/paused-tasks", node),
+    retry: false,
+    refetchInterval: 30000,
+  });
+  const workspaces = useQuery(startWorkQuery(node));
+  const count = Array.isArray(workspaces.data?.workspaces) ? workspaces.data.workspaces.length : undefined;
+  const taskCount = Array.isArray(tasks.data)
+    ? tasks.data.find((n) => n.node === node)?.items?.length
+    : undefined;
+  return (
+    <p className="machine-counts">
+      {count !== undefined && (
+        <span>
+          {count} {count === 1 ? "workspace" : "workspaces"}
+        </span>
+      )}
+      {taskCount !== undefined && (
+        <span>
+          {taskCount} {taskCount === 1 ? "task" : "tasks"}
+        </span>
+      )}
+      {Array.isArray(paused.data) && paused.data.length > 0 && (
+        <span className="paused">{paused.data.length} paused</span>
+      )}
+    </p>
   );
 }
 
@@ -430,8 +422,7 @@ export function Workspaces({
       {header}
       {wholeMachine && (
         <p className="machine-note" id={noticeId}>
-          {visibleText(wholeMachine, true)} has this whole machine. Delete it to make room for another
-          workspace.
+          {visibleText(wholeMachine, true)} uses the whole machine.
         </p>
       )}
       {createOpen && (
@@ -447,7 +438,7 @@ export function Workspaces({
       {data?.frozen && !offline && newWorkspace && (
         <p className="machine-note">
           Every agent on this machine is stopped.{" "}
-          <a href={`/settings/machines#machine-${encodeURIComponent(node)}`}>Thaw {machineName}</a>
+          <a href={`/machines#machine-${encodeURIComponent(node)}`}>Thaw {machineName}</a>
         </p>
       )}
       {status.isPending && <p role="status">Checking workspaces…</p>}
@@ -492,11 +483,11 @@ export function Workspaces({
                   {workspace.delete_blocked_reason && <span className="tag warn">Incomplete</span>}
                 </p>
                 <div className="workspace-card-foot">
-                  {workspace.state === "Stopped" && <WorkspaceCardStart node={node} name={workspace.name} />}
-                  <span className="workspace-card-open" aria-hidden="true">
-                    {workspace.state === "Stopped" ? "Set up" : "Open"}
-                    <Icon name="arrow-right" />
-                  </span>
+                  <WorkspaceCardFoot
+                    node={node}
+                    name={workspace.name}
+                    stopped={workspace.state === "Stopped"}
+                  />
                 </div>
               </li>
             ))}
@@ -519,9 +510,6 @@ export function Workspaces({
                 </p>
                 <div className="workspace-card-foot">
                   <WorkspaceAction node={node} name={pilot.name} state={pilot.state} kind="windows" />
-                  <span className="workspace-card-open" aria-hidden="true">
-                    Set up <Icon name="arrow-right" />
-                  </span>
                 </div>
               </li>
             ))}
@@ -554,7 +542,7 @@ function FirstSteps({
     <section className="first-steps" aria-labelledby={headingId}>
       <h3 id={headingId}>Three steps to your first agent</h3>
       <ol className="steps">
-        <li data-step={connected ? "done" : "active"}>
+        <li data-step={connected ? "done" : "active"} aria-current={connected ? undefined : "step"}>
           <span className="step-number" aria-hidden="true">
             1
           </span>
@@ -570,7 +558,7 @@ function FirstSteps({
             )}
           </div>
         </li>
-        <li data-step={connected ? "active" : undefined}>
+        <li data-step={connected ? "active" : undefined} aria-current={connected ? "step" : undefined}>
           <span className="step-number" aria-hidden="true">
             2
           </span>
@@ -603,24 +591,43 @@ function WorkingPill({ state, doing }: { state: string; doing?: "start" | "stop"
   return <StatusPill state={state} busy={!!doing} busyLabel={doing === "stop" ? "Stopping…" : "Starting…"} />;
 }
 
-function WorkspaceCardStart({ node, name }: { node: string; name: string }) {
+/**
+ * One thing to do with a card: start a stopped workspace, open any other. What the start did is
+ * said here whichever of the two is showing, so it is still announced once the button has gone.
+ */
+function WorkspaceCardFoot({ node, name, stopped }: { node: string; name: string; stopped: boolean }) {
   const action = useWorkspaceAction(node, name, "Stopped");
+  const held = useRef(false);
+  const open = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    // The button the keyboard was on has gone: carry on from the workspace's own link.
+    if (!stopped && held.current) open.current?.closest("li")?.querySelector("a")?.focus();
+    held.current = false;
+  }, [stopped]);
   return (
     <>
-      <Button
-        type="button"
-        variant="outline"
-        size="xs"
-        aria-label={action.accessibleLabel}
-        aria-busy={action.busy}
-        disabled={action.busy}
-        onClick={(e) => {
-          e.stopPropagation();
-          void action.run();
-        }}
-      >
-        {action.label}
-      </Button>
+      {stopped ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={action.accessibleLabel}
+          aria-busy={action.busy}
+          disabled={action.busy}
+          onClick={(e) => {
+            e.stopPropagation();
+            held.current = true;
+            void action.run();
+          }}
+        >
+          {action.label}
+        </Button>
+      ) : (
+        <span ref={open} className="workspace-card-open" aria-hidden="true">
+          Open
+          <Icon name="arrow-right" />
+        </span>
+      )}
       <ActionMessages message={action.message} failed={action.failed} />
     </>
   );

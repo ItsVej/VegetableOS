@@ -6,7 +6,7 @@ export const Route = createFileRoute("/settings/")({
       : ["owner", "advanced-recovery"].includes(location.hash)
         ? "/settings/safety"
         : location.hash === "updates"
-          ? "/settings/machines"
+          ? "/machines"
           : "/settings/approvals";
     throw redirect({ href: path + (location.hash === "updates" ? "#updates" : ""), replace: true });
   },

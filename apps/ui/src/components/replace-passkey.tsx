@@ -50,6 +50,7 @@ export function ReplacePasskey() {
   const [message, setMessage] = useState("");
   // Whether the hub holds a replacement that was started earlier. Asked once, and only when this
   // browser has none of its own; nothing is offered to resume unless there is something to resume.
+  // The hub answers null when nothing is in progress.
   const [resumable, setResumable] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: asked once, on arrival
   useEffect(() => {

@@ -116,8 +116,8 @@ export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; 
         {listing.data?.frozen && (
           <p role="alert">
             This machine is frosted.{" "}
-            <a href={`/settings/machines#machine-${encodeURIComponent(node)}`}>Thaw this machine</a> before
-            starting work again.
+            <a href={`/machines#machine-${encodeURIComponent(node)}`}>Thaw this machine</a> before starting
+            work again.
           </p>
         )}
         <WorkspaceRecovery node={node} workspace={workspace.name} />
