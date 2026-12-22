@@ -1066,10 +1066,55 @@ fn remember_restarts(record: &mut Value, workspaces: Vec<String>, windows: Vec<S
     }
     record[RESTART] = json!({"workspaces":workspaces,"windows":windows});
 }
-/// Start the workspaces an update stopped, once, after a healthy (or rolled
-/// back) boot. Each start is the owner start path, with its lock and refusals.
-/// Runs at every boot after the health check and does nothing without a list.
+/// At every boot, after the health check. Each start is the owner start path, with its lock
+/// and refusals.
 pub(crate) fn resume() -> Result<(), String> {
+    let updated = resume_updated();
+    resume_running().and(updated)
+}
+/// Start the workspaces that ran when the machine lost power or was restarted. Incus keeps
+/// that; one that the owner, frost or an update stopped is recorded as stopped.
+fn resume_running() -> Result<(), String> {
+    if !crate::pool::exists()
+        || read().is_ok_and(|r| r["state"] == "restarting" || r["state"] == "rollback_requested")
+    {
+        return Ok(());
+    }
+    let instances = crate::incus::api("GET", "/instances?recursion=1", None, false)?;
+    for instance in instances.iter().filter_map(Value::as_array).flatten() {
+        let Some(name) = instance["name"].as_str().filter(|_| {
+            instance["status_code"] == 102
+                && instance["config"]["volatile.last_state.power"] == "RUNNING"
+        }) else {
+            continue;
+        };
+        let status = if crate::windows_workspace::is_pilot(instance) {
+            start_patiently(&|| crate::windows_workspace::lifecycle(true, name))
+        } else if let Some(name) = name.strip_prefix("ws-") {
+            start_patiently(&|| ws::owner_lifecycle("start", name))
+        } else {
+            continue;
+        };
+        eprintln!("veg-node: {name} was running before the restart: start {status}");
+    }
+    Ok(())
+}
+/// Just after boot the lifecycle lock is often taken, and the model broker may not answer yet.
+fn start_patiently(start: &dyn Fn() -> Result<Value, String>) -> Value {
+    let mut status = json!("busy");
+    for _ in 0..10 {
+        status = start().map_or_else(|_| json!("failed"), |v| v["status"].clone());
+        if status != "busy" && status != "refused" && status != "failed" {
+            break;
+        }
+        #[cfg(not(test))]
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    }
+    status
+}
+/// Start the workspaces an update stopped, once, after a healthy (or rolled back) boot.
+/// Does nothing without a list.
+fn resume_updated() -> Result<(), String> {
     let lock = || ws::operation_lock_within(std::time::Duration::from_secs(120));
     let names = |restart: &Value, key: &str| -> Vec<String> {
         restart[key]
@@ -1110,18 +1155,6 @@ pub(crate) fn resume() -> Result<(), String> {
         save(&record)?;
         (record["operation_digest"].clone(), workspaces, windows)
     };
-    // Boot-time jobs briefly hold the lifecycle lock; retry a busy start.
-    let start = |start: &dyn Fn() -> Result<Value, String>| {
-        for _ in 0..10 {
-            let status = start().map_or_else(|_| json!("failed"), |v| v["status"].clone());
-            if status != "busy" {
-                return status;
-            }
-            #[cfg(not(test))]
-            std::thread::sleep(std::time::Duration::from_secs(3));
-        }
-        json!("busy")
-    };
     let report = |name: &str, status: Value| -> Result<(), String> {
         let _lock = lock()?;
         let mut record = read()?;
@@ -1139,12 +1172,15 @@ pub(crate) fn resume() -> Result<(), String> {
         }
     };
     for name in workspaces {
-        report(&name, start(&|| ws::owner_lifecycle("start", &name)));
+        report(
+            &name,
+            start_patiently(&|| ws::owner_lifecycle("start", &name)),
+        );
     }
     for name in windows {
         report(
             &name,
-            start(&|| crate::windows_workspace::lifecycle(true, &name)),
+            start_patiently(&|| crate::windows_workspace::lifecycle(true, &name)),
         );
     }
     audit("workspaces_restarted", digest.as_str().map(str::to_owned))
@@ -1629,6 +1665,57 @@ mod tests {
         let mut idle = json!({"state":"restarting"});
         remember_restarts(&mut idle, vec![], vec![]);
         assert!(idle.get(RESTART).is_none());
+    }
+    #[test]
+    fn a_start_that_comes_too_early_is_tried_again() {
+        let answers = std::cell::RefCell::new(vec!["never asked", "ok", "refused", "busy"]);
+        let start = || Ok(json!({"status": answers.borrow_mut().pop()}));
+        assert_eq!(start_patiently(&start), "ok");
+        assert_eq!(answers.borrow().len(), 1);
+        assert_eq!(
+            start_patiently(&|| Ok(json!({"status":"refused"}))),
+            "refused"
+        );
+    }
+    #[test]
+    fn a_restart_brings_back_only_what_was_running() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        fs::create_dir_all(dir.path().join("var/lib/incus/storage-pools/workspaces")).unwrap();
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = asked.clone();
+        crate::incus::TEST_API.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |_, path| {
+                if path != "/instances?recursion=1" {
+                    seen.borrow_mut().push(path.to_owned());
+                    return Ok(None);
+                }
+                let instance = |name: &str, status: u64, before: &str| {
+                    json!({"name":name,"status_code":status,"config":{"volatile.last_state.power":before}})
+                };
+                Ok(Some(json!([
+                    instance("ws-cut-off", 102, "RUNNING"),
+                    instance("ws-stopped", 102, "STOPPED"),
+                    instance("ws-started", 103, "RUNNING"),
+                    instance("other", 102, "RUNNING"),
+                ])))
+            }));
+        });
+        resume().unwrap();
+        assert!(!asked.borrow().is_empty());
+        assert!(
+            asked
+                .borrow()
+                .iter()
+                .all(|path| path.contains("ws-cut-off"))
+        );
+        // This version failed its check, and the machine is about to leave it.
+        asked.borrow_mut().clear();
+        save(&json!({"state":"rollback_requested","pending_health":true})).unwrap();
+        resume().unwrap();
+        assert!(asked.borrow().is_empty());
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        crate::incus::TEST_API.with(|slot| *slot.borrow_mut() = None);
     }
     #[test]
     fn resume_starts_stopped_workspaces_once_after_a_settled_boot() {
