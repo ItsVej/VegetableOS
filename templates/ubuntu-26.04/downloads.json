@@ -3854,18 +3854,21 @@
     },
     {
       "name": "brave-browser-archive-keyring.gpg",
+      "file": "assets/brave-browser-archive-keyring.gpg",
       "url": "https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg",
       "sha256": "c85e85aa3d1783ffaa649ee8dbbc22af7f87192d304602d37e3018226b394788"
     },
     {
       "name": "brave-InRelease",
+      "file": "assets/brave-InRelease",
       "url": "https://brave-browser-apt-release.s3.brave.com/dists/stable/InRelease",
-      "sha256": "b0e4fe0ef5dc7d986a0c79b6e0c25bc24fe3708bc30459b75bd870c6d7be0898"
+      "sha256": "ebd7f00f36d9631d1dda95afd08a0e05c7ba0aec2192dfc0841c2e5ecc86aa22"
     },
     {
       "name": "brave-Packages",
+      "file": "assets/brave-Packages",
       "url": "https://brave-browser-apt-release.s3.brave.com/dists/stable/main/binary-amd64/Packages",
-      "sha256": "ce8f958d573d51cd473112f7db5b5a8f99e64392fa0df86a57b5445a3d312bb1"
+      "sha256": "582ac7e5e543256a1bea0cc8d09547d479c702c69091fec15f45bc1e8a2759ef"
     },
     {
       "name": "brave-browser_1.100.58_amd64.deb",
