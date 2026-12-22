@@ -25,12 +25,12 @@ def drill(function):
 
 
 class Workspace:
-    """A real workspace on the first member, made from Canopy, with something writing in it."""
+    """A real workspace on the first member, or another one, made from Canopy, with something writing in it."""
 
-    def __init__(self, fleet):
+    def __init__(self, fleet, vm=None):
         fleet.allow_owner_api()
         answering(fleet, time.monotonic())
-        self.vm = fleet.members[0]
+        self.vm = vm or fleet.members[0]
         node = self.vm.sh("jq -r .node_id /var/lib/vegetableos/tls/local.json").strip()
         path = f"/owner/nodes/{node}/workspaces"
         # A machine that has just started still unpacks the template, and says so.
@@ -318,6 +318,21 @@ def fleet_state(vm):
     return vm.sh("jq -r .state /var/lib/vegetableos/update.json", 10).strip()
 
 
+def first_to_update(fleet):
+    return min(fleet.members, key=lambda vm: vm.sh("jq -r .node_id /var/lib/vegetableos/tls/local.json").strip())
+
+
+@drill
+def update_broken_member(fleet):
+    """The new version boots, but its workspaces cannot reach a model. Work survives there and back."""
+    first = first_to_update(fleet)
+    answering(fleet)
+    work = Workspace(fleet, first)
+    measured = returns(fleet, first, {"usr/bin/veg-broker": "#!/bin/sh\nexit 1\n"}, 25)
+    work.intact(restarted=True)
+    return measured
+
+
 @drill
 def update_broken_hub(fleet):
     """The new version boots, but its hub does not run."""
@@ -327,8 +342,7 @@ def update_broken_hub(fleet):
 @drill
 def update_broken_boot(fleet):
     """The new version's kernel panics on every start. The first machine to get it must recover alone."""
-    first = min(fleet.members, key=lambda vm: vm.sh(
-        "jq -r .node_id /var/lib/vegetableos/tls/local.json").strip())
+    first = first_to_update(fleet)
     measured = returns(fleet, first, {"usr/lib/systemd/systemd": "#!/bin/sh\nexit 1\n"}, 25, again=True)
     panics = (fleet.dir / f"{first.name}.serial.log").read_text(errors="replace").count("Kernel panic - not syncing")
     if panics != 2:
