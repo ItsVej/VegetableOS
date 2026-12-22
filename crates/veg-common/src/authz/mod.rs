@@ -853,16 +853,28 @@ impl Store {
     pub fn rotation_active(&self) -> Result<bool> {
         Ok(self.db.query_row("SELECT EXISTS(SELECT 1 FROM rotation_candidate WHERE json_array_length(json_extract(value,'$.nodes'))>0)",[],|r|r.get(0))?)
     }
+    /// The last node-validated public candidate, or `None` when no replacement is in progress.
+    /// A read for showing state; every step that acts on a replacement uses `rotation_recovery`.
+    /// # Errors
+    /// Storage failures and corrupt recovery state refuse.
+    pub fn rotation_saved(&self) -> Result<Option<serde_json::Value>> {
+        let value: Option<String> = self
+            .db
+            .query_row("SELECT value FROM rotation_candidate WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(match value {
+            Some(value) => Some(serde_json::from_str(&value)?),
+            None => None,
+        })
+    }
     /// Read the last node-validated public candidate, retained through partial rotation.
     /// # Errors
     /// Refuses absent or corrupt recovery state.
     pub fn rotation_recovery(&self) -> Result<serde_json::Value> {
-        let value: String =
-            self.db
-                .query_row("SELECT value FROM rotation_candidate WHERE id=1", [], |r| {
-                    r.get(0)
-                })?;
-        Ok(serde_json::from_str(&value)?)
+        self.rotation_saved()?
+            .ok_or_else(|| "no replacement in progress".into())
     }
     /// Clear public recovery metadata after the local pin was replaced. No key changes.
     /// The owner transport additionally confirms every recorded machine first.
