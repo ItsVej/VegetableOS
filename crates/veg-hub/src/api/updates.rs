@@ -31,7 +31,7 @@ pub(super) async fn plan(State(s): State<Shared>) -> Result<Value> {
         .as_array()
         .ok_or_else(|| error("invalid node inventory"))?
         .clone();
-    // A machine runs relay commands one at a time; never let one busy machine
+    // A machine runs its changes one at a time; never let one busy machine
     // serialise every other check behind it.
     let mut checks = tokio::task::JoinSet::new();
     for (index, machine) in machines.iter().enumerate() {

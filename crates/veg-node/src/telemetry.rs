@@ -886,6 +886,52 @@ mod tests {
         let first = agent.reply["id"].clone();
         assert!(first == 1 || first == 2, "{first}");
     }
+    /// A start can take minutes. Canopy follows it by asking for the machine's workspaces, so what
+    /// it reads without the workspace lock must be answered while the start still runs.
+    #[test]
+    fn answers_what_canopy_asks_while_a_start_runs() {
+        static BUSY: Mutex<bool> = Mutex::new(false);
+        static WAKE: std::sync::Condvar = std::sync::Condvar::new();
+        #[allow(clippy::needless_pass_by_value)] // Matches the worker runner signature.
+        fn run(args: Vec<String>) -> serde_json::Value {
+            if args[0] == "workspace-start" {
+                let mut busy = BUSY.lock().unwrap();
+                *busy = true;
+                WAKE.notify_all();
+                while *busy {
+                    busy = WAKE.wait(busy).unwrap();
+                }
+            }
+            json!({"answered":args[0]})
+        }
+        let mut agent = Agent::with_runner(run);
+        agent.poll(|_| Ok(json!({"id":1,"args":["workspace-start","atlas"]})));
+        let busy = BUSY.lock().unwrap();
+        let (busy, timeout) = WAKE
+            .wait_timeout_while(busy, Duration::from_secs(2), |b| !*b)
+            .unwrap();
+        assert!(!timeout.timed_out());
+        drop(busy);
+        let mut answered = Vec::new();
+        let asked = [
+            "start-work-status",
+            "paused-tasks",
+            "workspace-network-show",
+            "workspace-skills-list",
+        ];
+        for verb in asked {
+            agent.poll(|_| Ok(json!({"id":verb,"args":[verb,"atlas"]})));
+            let reply = agent.completed.recv_timeout(Duration::from_secs(2));
+            answered.push(reply.map(|r| r["result"]["answered"].clone()).ok());
+        }
+        // A change to the machine still waits its turn.
+        agent.poll(|_| Ok(json!({"id":9,"args":["workspace-stop","atlas"]})));
+        let queued = agent.completed.recv_timeout(Duration::from_millis(200));
+        *BUSY.lock().unwrap() = false;
+        WAKE.notify_all();
+        assert_eq!(answered, asked.map(|verb| Some(json!(verb))));
+        assert!(queued.is_err());
+    }
     #[test]
     fn relay_refuses_host_setup_entry_points() {
         for args in [

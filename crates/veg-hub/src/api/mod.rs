@@ -16,6 +16,7 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+mod lifecycle;
 pub(crate) mod machines;
 mod passkey;
 pub(crate) mod updates;
@@ -1378,7 +1379,15 @@ async fn workspace_restore(
 }
 
 async fn start_work(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
-    node(s, n, vec!["start-work-status".into()]).await
+    // The machine reports each workspace's state; only the hub knows which starts it still awaits.
+    // Read that list first: a stop that ends while the machine answers must not leave an old
+    // "Running" standing alone.
+    let waiting = lifecycle::waiting(&n);
+    let mut status = node(s, n, vec!["start-work-status".into()]).await?;
+    if status.0.is_object() {
+        status.0["operations"] = waiting;
+    }
+    Ok(status)
 }
 async fn create_workspace(
     State(s): State<Shared>,
@@ -2132,14 +2141,24 @@ async fn workspace_action(
         Some(WorkspaceKind::Windows) => "windows",
         None => "workspace",
     };
-    let value = node(s, n, vec![format!("{prefix}-{action}"), name])
-        .await
-        .map_err(|(code, _)| {
-            (
-                code,
-                "Workspace result unknown. Refresh its state before trying again.".into(),
-            )
-        })?;
+    let action: &'static str = if action == "start" { "start" } else { "stop" };
+    let waiting = lifecycle::begin(&n, &name, action);
+    // Wait in a task of its own: the machine carries on when the owner's request goes away,
+    // and the wait must stay listed until the machine answers.
+    let value = tokio::spawn(async move {
+        let result = node(s, n, vec![format!("{prefix}-{action}"), name]).await;
+        drop(waiting);
+        result
+    })
+    .await
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, String::new()))
+    .and_then(|result| result)
+    .map_err(|(code, _)| {
+        (
+            code,
+            "Workspace result unknown. Refresh its state before trying again.".into(),
+        )
+    })?;
     workspace_result(value)
 }
 fn workspace_result(value: Json<Value>) -> Result<Value> {
@@ -2257,6 +2276,98 @@ mod workspace_lifecycle_tests {
                 }
             }
         }
+    }
+    #[tokio::test]
+    async fn a_start_stays_listed_after_its_request_goes_away() {
+        let node = "waits-after-request";
+        let inbox: Shared = Arc::default();
+        inbox
+            .lock()
+            .await
+            .relay
+            .seen
+            .insert(node.into(), crate::rollup::now());
+        let request = |method: &str, path: &str| {
+            let app = router_session(inbox.clone(), "/unused".into(), 0);
+            let request = Request::builder()
+                .method(method)
+                .uri(format!("/owner/nodes/{node}/{path}"))
+                .header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)))
+                .body(Body::empty())
+                .unwrap();
+            tokio::spawn(async move { app.oneshot(request).await.unwrap() })
+        };
+        let next_command = || async {
+            loop {
+                let command =
+                    crate::aggregate::exchange(&mut *inbox.lock().await, node, &json!({}));
+                if !command.is_null() {
+                    break command;
+                }
+                tokio::task::yield_now().await;
+            }
+        };
+
+        let start = request("POST", "workspaces/demo/start");
+        let starting = next_command().await;
+        assert_eq!(starting["args"], json!(["workspace-start", "demo"]));
+        // The owner reloads the page: their request ends, the machine carries on.
+        start.abort();
+        let _ = start.await;
+
+        let status = request("GET", "start-work");
+        let asked = next_command().await;
+        assert_eq!(asked["args"], json!(["start-work-status"]));
+        crate::aggregate::exchange(
+            &mut *inbox.lock().await,
+            node,
+            &json!({"id":asked["id"],"result":{"workspaces":[{"name":"demo","state":"Running"}]}}),
+        );
+        let body = to_bytes(status.await.unwrap().into_body(), 16384)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["workspaces"][0]["name"], "demo");
+        assert_eq!(body["operations"].as_array().unwrap().len(), 1);
+        assert_eq!(body["operations"][0]["workspace"], "demo");
+        assert_eq!(body["operations"][0]["action"], "start");
+        assert!(body["operations"][0]["started_at"].as_i64().unwrap() > 0);
+
+        // The machine finishes; nothing is waited on any more.
+        crate::aggregate::exchange(
+            &mut *inbox.lock().await,
+            node,
+            &json!({"id":starting["id"],"result":{"status":"ok","workspace":"demo"}}),
+        );
+        while lifecycle::waiting(node) != json!([]) {
+            tokio::task::yield_now().await;
+        }
+
+        // A stop ends while the machine's answer to "what is running?" is on its way. That
+        // answer still says Running, so it must come with the stop that explains it.
+        let stop = request("POST", "workspaces/demo/stop");
+        let stopping = next_command().await;
+        assert_eq!(stopping["args"], json!(["workspace-stop", "demo"]));
+        let status = request("GET", "start-work");
+        let asked = next_command().await;
+        crate::aggregate::exchange(
+            &mut *inbox.lock().await,
+            node,
+            &json!({"id":stopping["id"],"result":{"status":"ok","workspace":"demo"}}),
+        );
+        stop.await.unwrap();
+        assert_eq!(lifecycle::waiting(node), json!([]));
+        crate::aggregate::exchange(
+            &mut *inbox.lock().await,
+            node,
+            &json!({"id":asked["id"],"result":{"workspaces":[{"name":"demo","state":"Running"}]}}),
+        );
+        let body = to_bytes(status.await.unwrap().into_body(), 16384)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["workspaces"][0]["state"], "Running");
+        assert_eq!(body["operations"][0]["action"], "stop");
     }
     #[tokio::test]
     async fn workspace_actions_require_owner_session_and_strict_names() {
