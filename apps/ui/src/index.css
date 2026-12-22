@@ -619,53 +619,19 @@ dd {
   background: var(--amber-soft);
   color: var(--amber-text);
 }
-.state-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  font-size: 12px;
-  font-weight: 500;
-  border-radius: 9999px;
-  background: var(--card-2);
-  color: var(--text-2);
-  border: 1px solid var(--border);
-  line-height: 1.2;
-  align-self: start;
-}
 .state-pill .state-dot {
   border-radius: 50%;
   width: 7px;
   height: 7px;
   background: var(--text-3);
 }
-.state-pill.state-online {
-  background: color-mix(in srgb, #10b981 12%, var(--card));
-  color: #059669;
-  border-color: color-mix(in srgb, #10b981 30%, transparent);
-}
 .state-pill.state-online .state-dot {
   background: var(--ok);
   color: var(--ok);
   animation: breathe 2.4s var(--ease-out) infinite;
 }
-.state-pill.state-awaiting {
-  background: color-mix(in srgb, #f59e0b 12%, var(--card));
-  color: #d97706;
-  border-color: color-mix(in srgb, #f59e0b 30%, transparent);
-}
 .state-pill.state-awaiting .state-dot {
   background: #f59e0b;
-}
-.state-pill.state-offline {
-  background: color-mix(in srgb, #6b7280 12%, var(--card));
-  color: #6b7280;
-  border-color: color-mix(in srgb, #6b7280 25%, transparent);
-}
-.state-pill.pending {
-  background: color-mix(in srgb, var(--amber) 12%, var(--card));
-  color: var(--amber-text);
-  border-color: color-mix(in srgb, var(--amber) 25%, transparent);
 }
 meter {
   width: 100%;
@@ -1108,12 +1074,6 @@ meter::-moz-meter-bar {
   }
 }
 @media (max-width: 640px) {
-  .topbar .panic-icon {
-    width: 44px;
-    height: 44px;
-    min-height: 44px;
-    padding: 10px;
-  }
   .approval-list {
     max-width: 100%;
   }
@@ -1140,9 +1100,6 @@ meter::-moz-meter-bar {
 }
 .approval-layout .state-pill {
   justify-self: start;
-  background: var(--amber-soft);
-  color: var(--amber-text);
-  border-radius: 99px;
 }
 @media (max-width: 640px) {
   .approval-layout [data-slot="card-header"],
@@ -1152,19 +1109,6 @@ meter::-moz-meter-bar {
 }
 .settings-page {
   max-width: 800px;
-}
-.settings-page > section {
-  box-shadow: none;
-}
-.state-pill,
-.approval-layout .state-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 24px;
-  padding: 0 9px 0 7px;
-  border-radius: 12px;
-  font-weight: 600;
 }
 .state-pill::before {
   content: "";
@@ -1201,10 +1145,6 @@ summary::before {
     center / contain no-repeat;
   display: none;
 }
-main > section,
-.card {
-  box-shadow: none;
-}
 .approval-list button:hover {
   border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.04);
@@ -1232,23 +1172,6 @@ main > section,
 .approval-layout [data-slot="card-header"] p {
   margin: 0;
   font-size: 13px;
-}
-.panic-entry {
-  justify-content: flex-start;
-  text-align: left;
-  height: auto;
-  padding: 10px 12px;
-  width: 100%;
-  background: var(--panic-soft);
-  color: var(--panic-text);
-  border: 1px solid var(--border);
-}
-.panic-entry small {
-  display: block;
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 400;
-  margin-top: 3px;
 }
 .panic-hero {
   background: var(--panic-soft);
@@ -1298,8 +1221,6 @@ button[data-variant="default"]:disabled {
   opacity: 1;
 }
 @media (prefers-color-scheme: dark) {
-  main > section,
-  .card,
   .auth-card {
     box-shadow: none;
   }
@@ -2261,30 +2182,10 @@ button[data-variant="default"]:disabled {
   padding: 0 12px;
   max-width: 360px;
 }
-.models-card button {
-  min-height: 44px;
-  padding: 10px 18px;
-  margin: 8px 8px 8px 0;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--card);
-  color: var(--foreground);
-  font-weight: 500;
-  transition:
-    border-color 150ms ease,
-    background 150ms ease;
-}
-.models-card button:hover {
-  border-color: var(--border-strong);
-  background: var(--card-2);
-}
 .models-card button.model-primary {
   background: var(--primary);
   color: var(--primary-foreground);
   border-color: var(--primary);
-}
-.models-card button.model-primary:hover {
-  background: var(--primary-hover);
 }
 .models-card details {
   margin-top: 16px;
@@ -2300,38 +2201,10 @@ button[data-variant="default"]:disabled {
   border-radius: var(--r-card);
   overflow: hidden;
 }
-.models-list li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 18px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--card-2);
-  transition: border-color 150ms ease;
-}
-.models-list li:hover {
-  border-color: var(--border-strong);
-  background: color-mix(in srgb, var(--card-2) 50%, var(--card));
-}
 .models-list li strong {
   font-weight: 600;
   color: var(--text);
   font-size: 15px;
-}
-.models-list li span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  border-radius: 6px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  color: var(--text-2);
 }
 /* ------------------------------------------------------------------
    #VOBP9T71: shared shell polish and the workspace page.
@@ -2463,12 +2336,11 @@ button[data-slot="button"][data-size="icon-lg"] {
   min-height: 36px;
   padding: 0;
   background: none;
-  color: var(--text-2);
-  font-size: var(--fs-sm);
+  color: var(--text-3);
+  font-size: 13.5px;
   font-weight: 500;
 }
 .crumbs a:hover {
-  color: var(--primary-text);
   text-decoration: none;
 }
 .crumbs .ic {
@@ -3141,20 +3013,10 @@ button[data-slot="button"][data-size="icon-lg"] {
   font-size: 13px;
   color: var(--text-3);
 }
-.net-badges li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-}
 .net-badges li .status-pill-dot {
   width: 7px;
   height: 7px;
   background: var(--border-strong);
-}
-.net-badges li[data-on="true"] {
-  color: var(--text);
 }
 .net-badges li[data-on="true"] .status-pill-dot {
   background: #10b981;
@@ -3357,7 +3219,6 @@ button[data-slot="button"][data-size="icon-lg"] {
   box-shadow: var(--shadow);
 }
 .settings-page .panic-entry small {
-  color: inherit;
   opacity: 0.9;
 }
 
@@ -3404,18 +3265,18 @@ section[aria-label="Replace my passkey"] > button {
   border: 1px solid currentColor;
   border-radius: 8px;
 }
-@media (max-width: 640px) {
-  .models-list li {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-}
 
 /* ---- Motion primitives ------------------------------------------ */
 @keyframes rise-in {
   from {
     opacity: 0;
     transform: translateY(6px);
+  }
+}
+@keyframes slide-in-right {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
   }
 }
 @keyframes fade-in {
@@ -3537,9 +3398,10 @@ section[aria-label="Replace my passkey"] > button {
 }
 
 /* Frost (emergency stop): calm, always reachable, never alarming. */
-.app-shell .panic-entry {
+button[data-slot="button"].panic-entry {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 12px;
   width: 100%;
   min-height: 56px;
@@ -3554,7 +3416,7 @@ section[aria-label="Replace my passkey"] > button {
   text-align: left;
   white-space: normal;
 }
-.app-shell .panic-entry:hover {
+button[data-slot="button"].panic-entry:hover {
   background: color-mix(in srgb, var(--panic-soft) 70%, var(--panic) 12%);
   border-color: color-mix(in srgb, var(--panic) 40%, transparent);
 }
@@ -3566,7 +3428,8 @@ section[aria-label="Replace my passkey"] > button {
 .panic-entry:hover .ic {
   transform: rotate(60deg);
 }
-.app-shell .panic-entry small {
+.panic-entry small {
+  display: block;
   color: var(--text-2);
   font-weight: 400;
   font-size: 12px;
@@ -3686,7 +3549,8 @@ a.button-primary:focus-visible {
   box-shadow: none;
 }
 
-/* Plain buttons (forms built without the Button primitive) share the same two looks. */
+/* Plain buttons (forms built without the Button primitive) share the same two looks.
+   `.app-shell` here and under Forms means "inside the app": the sign-in card styles its own. */
 .app-shell button:where(:not([data-slot]):not([role]):not([class])),
 :is(.setup-primary, .model-primary):is(button, a) {
   display: inline-flex;
@@ -3737,6 +3601,16 @@ button:where(:not([data-slot]):not([role]):not([class])):disabled,
   opacity: 0.45;
   cursor: default;
 }
+/* A link dressed as a button keeps the button's ink, not the link's. */
+a[data-slot="button"]:hover {
+  text-decoration: none;
+}
+a[data-slot="button"][data-variant="default"] {
+  color: var(--on-primary);
+}
+a[data-slot="button"][data-variant="outline"] {
+  color: var(--text);
+}
 
 /* ---- Status ------------------------------------------------------ */
 .status-pill[data-tone="running"] .status-pill-dot {
@@ -3763,7 +3637,7 @@ button:where(:not([data-slot]):not([role]):not([class])):disabled,
 .settings-links::-webkit-scrollbar {
   display: none;
 }
-.app-shell .tabs a,
+.tabs a,
 .settings-links a {
   position: relative;
   flex: none;
@@ -3779,7 +3653,7 @@ button:where(:not([data-slot]):not([role]):not([class])):disabled,
   white-space: nowrap;
   transition: color var(--dur-fast) var(--ease-out);
 }
-.app-shell .tabs a:hover,
+.tabs a:hover,
 .settings-links a:hover {
   color: var(--text);
   background: none;
@@ -3796,7 +3670,7 @@ button:where(:not([data-slot]):not([role]):not([class])):disabled,
   transform: scaleX(0);
   transition: transform var(--dur-panel) var(--ease-glide);
 }
-.app-shell .tabs a[aria-current="page"],
+.tabs a[aria-current="page"],
 .settings-links a[aria-current="page"] {
   color: var(--text);
   font-weight: 600;
@@ -3833,23 +3707,20 @@ button:where(:not([data-slot]):not([role]):not([class])):disabled,
     box-shadow: 0 0 0 2px var(--card);
     font-size: 0;
   }
-}
-
-@media (max-width: 640px) {
   .tabs,
   .settings-links {
     margin-inline: -16px;
     padding-inline: 16px;
     mask-image: linear-gradient(to right, black calc(100% - 32px), transparent);
   }
-  .app-shell .tabs a,
+  .tabs a,
   .settings-links a {
     padding: 0 10px;
   }
 }
 
 /* ---- Surfaces ---------------------------------------------------- */
-.app-shell main > section,
+main > section,
 .card,
 main > details,
 .panel {
@@ -3889,12 +3760,13 @@ main > section > h2,
 }
 
 /* ---- Forms ------------------------------------------------------- */
+/* Fields inside the app. The sign-in card keeps its own. */
 .app-shell input[type="text"],
 input[type="number"],
 input[type="url"],
 input[type="search"],
 .app-shell input:not([type]),
-.app-shell select,
+select,
 .app-shell textarea {
   border: 1px solid var(--border-strong);
   border-radius: var(--r-ctl);
@@ -4538,6 +4410,30 @@ main > section > h2:first-child,
   opacity: 0.5;
   cursor: default;
 }
+/* On Set up the header link only jumps to the steps, so it is secondary there. */
+a.button-primary.button-quiet {
+  background: var(--card);
+  color: var(--text);
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+a.button-primary.button-quiet:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+@media (max-width: 640px) {
+  /* The steps hold the primary action on Set up; the header link is redundant on phones. */
+  a.button-primary.button-quiet {
+    display: none;
+  }
+}
+/* Quiet ghost actions still read as clickable. */
+button[data-slot="button"][data-variant="ghost"] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border-strong);
+}
 .workspace-created {
   display: grid;
   gap: 12px;
@@ -4658,10 +4554,6 @@ main > section > h2:first-child,
   margin: 4px 0 28px;
   align-items: center;
 }
-.app-shell .crumbs a {
-  font-size: 13.5px;
-  color: var(--text-3);
-}
 .crumbs a:hover .ic {
   transform: translateX(-3px);
 }
@@ -4675,7 +4567,7 @@ main > section > h2:first-child,
   min-height: 42px;
   padding-inline: 18px;
 }
-.app-shell .workspace-actions .menu-trigger {
+.workspace-actions button.menu-trigger {
   width: 42px;
   height: 42px;
 }
@@ -4685,14 +4577,86 @@ main > section > h2:first-child,
   }
 }
 /* Empty live regions stay in the accessibility tree but take no visual space. */
-.app-shell [role="alert"]:empty,
-.app-shell [role="status"]:empty {
+[role="alert"]:empty,
+[role="status"]:empty {
   margin: 0;
   padding: 0;
   min-height: 0;
   border: 0;
   background: none;
   box-shadow: none;
+}
+/* Disabled outline buttons stay legible in dark mode. */
+:root[data-theme="dark"] button[data-slot="button"][data-variant="outline"]:disabled {
+  opacity: 0.6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) button[data-slot="button"][data-variant="outline"]:disabled {
+    opacity: 0.6;
+  }
+}
+@media (max-width: 640px) {
+  .page {
+    padding: 24px 16px calc(96px + env(safe-area-inset-bottom));
+  }
+  .topbar .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0;
+    color: var(--text);
+  }
+  .topbar .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+  }
+  .topbar .brand strong {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 20px;
+    letter-spacing: -0.02em;
+  }
+  .topbar button.panic-icon {
+    width: 40px;
+    height: 40px;
+    min-height: 44px;
+    padding: 0;
+    border-radius: 10px;
+    background: var(--panic-soft);
+    color: var(--panic-text);
+    border: 1px solid color-mix(in srgb, var(--panic) 22%, transparent);
+  }
+  .bottom-bar a .ic {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    transition: transform var(--dur-base) var(--ease-glide);
+  }
+  .bottom-bar a[aria-current="page"] .ic {
+    transform: translateY(-1px);
+  }
+  .bottom-bar a::before {
+    content: "";
+    position: absolute;
+    top: 4px;
+    left: 50%;
+    width: 52px;
+    height: 30px;
+    margin-left: -26px;
+    border-radius: 999px;
+    background: var(--primary-soft);
+    opacity: 0;
+    transform: scale(0.6);
+    transition:
+      opacity var(--dur-base) var(--ease-out),
+      transform var(--dur-panel) var(--ease-glide);
+    z-index: -1;
+  }
+  .bottom-bar a[aria-current="page"]::before {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 /* Steps: numbered nodes joined by a quiet rail. */
@@ -4736,6 +4700,56 @@ main > section > h2:first-child,
   justify-self: start;
   margin-top: 4px;
 }
+/* Steps: a finished step shows a check, the next step is highlighted. */
+.steps > li[data-step="done"] .step-number {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: transparent;
+}
+.steps > li[data-step="done"] .step-number::after {
+  content: "";
+  position: absolute;
+  left: 10.5px;
+  top: 7px;
+  width: 6px;
+  height: 11px;
+  border-right: 2px solid var(--on-primary);
+  border-bottom: 2px solid var(--on-primary);
+  transform: rotate(45deg);
+}
+.steps > li[data-step="done"]:not(:last-child)::before {
+  background: var(--primary);
+  opacity: 0.45;
+}
+.steps > li[data-step="active"] .step-number {
+  border-color: var(--primary);
+  color: var(--primary-text);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 14%, transparent);
+}
+.steps > li[data-step="done"] .step-body button[data-variant="ghost"] {
+  justify-self: start;
+  padding-inline: 10px;
+  margin-left: -10px;
+  color: var(--text-2);
+}
+/* A finished step collapses to one line: title, state, and a quiet undo. */
+.steps > li[data-step="done"] .step-body {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+}
+.steps > li[data-step="done"] .step-body > h3 {
+  grid-column: 1;
+}
+.steps > li[data-step="done"] {
+  padding-bottom: 12px;
+}
+@media (max-width: 640px) {
+  .steps > li[data-step="done"] .step-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+}
 .copy-block code {
   font-size: 13px;
 }
@@ -4763,7 +4777,7 @@ details[open] > summary .ic {
   background: var(--card);
   box-shadow: var(--shadow);
 }
-.app-shell .rail-title {
+.rail-title {
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 400;
@@ -4810,7 +4824,7 @@ details[open] > summary .ic {
   gap: 2px;
   margin: 6px 0 14px;
 }
-.app-shell .net-badges li {
+.net-badges li {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -4829,6 +4843,57 @@ details[open] > summary .ic {
 }
 .rail-link:hover .ic {
   transform: translateX(3px);
+}
+/* Checkpoints: the action breathes. */
+.workspace-main section [data-slot="button"] + ul,
+.workspace-main section p + [data-slot="button"] {
+  margin-top: 12px;
+}
+/* Resources facts: five on one row. */
+.workspace-main .facts-grid {
+  grid-template-columns: repeat(5, minmax(0, auto));
+  justify-content: space-between;
+  gap: 16px 24px;
+}
+@media (max-width: 640px) {
+  .workspace-actions {
+    grid-template-columns: auto;
+    justify-content: end;
+  }
+  .workspace-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .deletion-warning {
+    padding: 12px;
+  }
+  .workspace-main .facts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.steps > li[data-step="done"] .t3-connect {
+  grid-column: 2;
+  grid-row: 1;
+}
+.steps > li[data-step="done"] .t3-connect [role="status"]:not(:empty) {
+  grid-column: 1 / -1;
+}
+@media (max-width: 640px) {
+  .steps > li[data-step="done"] .t3-connect {
+    grid-column: 1;
+    grid-row: 2;
+  }
+}
+.workspace-body:not([data-tab="setup"]) > .workspace-main > * {
+  max-width: none;
+}
+/* Open network access is a fact, not a health signal. */
+.net-badges li[data-on="true"] .status-pill-dot {
+  background: var(--text-2);
+}
+@media (max-width: 640px) {
+  .workspace-title h1 {
+    font-size: 30px;
+  }
 }
 
 /* Fact rows inside panels */
@@ -4854,20 +4919,28 @@ details[open] > summary .ic {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
   }
+  .panel,
+  .models-card,
+  .settings-page fieldset {
+    padding: 20px;
+  }
 }
 
 /* ---- State pills (machines, approvals, updates) ------------------ */
-.app-shell .state-pill {
+.state-pill {
+  display: inline-flex;
+  align-items: center;
+  align-self: start;
   gap: 6px;
   min-height: 24px;
   padding: 0 9px 0 8px;
+  border: 1px solid var(--border);
   border-radius: 999px;
+  background: var(--card);
+  color: var(--text-2);
   font-size: 12.5px;
   font-weight: 500;
   line-height: 1;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--text-2);
   white-space: nowrap;
 }
 .state-pill:has(.state-dot)::before,
@@ -4978,6 +5051,14 @@ details[open] > summary .ic {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+@media (max-width: 640px) {
+  .approvals-callout > span:nth-child(2) {
+    font-size: 14px;
+  }
+  .approvals-callout > span:nth-child(2) strong + * {
+    display: none;
+  }
+}
 .machine-hardware {
   margin: 1px 0 0;
   color: var(--text-3);
@@ -5079,9 +5160,6 @@ details[open] > summary .ic {
   .approval-layout {
     grid-template-columns: minmax(0, 1fr);
     margin-top: 20px;
-  }
-  .app-shell .approval-placeholder {
-    display: none;
   }
 }
 .approval-list {
@@ -5256,8 +5334,107 @@ details[open] > summary .ic {
   max-width: 34ch;
   font-size: 14px;
 }
+@media (max-width: 960px) {
+  .approval-placeholder {
+    display: none;
+  }
+}
 .approval-layout > section {
   animation: rise-in var(--dur-panel) var(--ease-glide) backwards;
+}
+/* Approval risk callout: ink text on an ochre-tinted panel; exact hosts in mono. */
+.network-exceptions {
+  display: block;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed color-mix(in srgb, var(--amber) 35%, transparent);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-2);
+  hyphens: none;
+}
+@media (max-width: 640px) {
+  .approval-layout > section,
+  .mobile-approval-back {
+    scroll-margin-top: 76px;
+  }
+  .approval-layout.has-detail > section {
+    scroll-margin-top: 140px;
+  }
+}
+/* Network exceptions read as lines. */
+.network-exceptions > span {
+  display: block;
+}
+.network-exceptions > span + span {
+  margin-top: 4px;
+}
+@media (max-width: 640px) {
+  /* Approval detail: tighter frame and the approve action stays in reach. */
+  .approval-layout [data-slot="card"] {
+    --card-spacing: 16px;
+    padding-inline: 0;
+    overflow: visible;
+  }
+  .approval-actions {
+    position: sticky;
+    bottom: calc(70px + env(safe-area-inset-bottom));
+    z-index: 5;
+    margin-inline: -16px;
+    padding: 12px 16px;
+    background: color-mix(in srgb, var(--card) 92%, transparent);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid var(--border);
+  }
+  .approval-actions button[data-slot="button"] {
+    width: 100%;
+  }
+}
+/* Approval exceptions: each line gets a quiet label (presentation only; the text is unchanged). */
+.network-exceptions > span::before {
+  display: block;
+  margin-bottom: 1px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--amber-text);
+}
+.network-exceptions > span:nth-child(1)::before {
+  content: "HTTPS 443 · while T3 Connect is on";
+}
+.network-exceptions > span:nth-child(2)::before {
+  content: "HTTPS 443 · first hour";
+}
+.network-exceptions > span:nth-child(3)::before {
+  content: "Tunnel TCP 7844 and discovery DNS";
+}
+.network-exceptions > span + span {
+  margin-top: 10px;
+}
+.approval-decline {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+@media (max-width: 640px) {
+  .approval-actions::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 28px;
+    background: linear-gradient(to bottom, transparent, var(--card));
+    pointer-events: none;
+  }
+  .approval-decline {
+    font-size: 12px;
+    text-align: center;
+    width: 100%;
+  }
 }
 
 /* Machines */
@@ -5278,6 +5455,21 @@ details[open] > summary .ic {
   animation: grow-x var(--dur-slow) var(--ease-glide) both;
   transition: inline-size var(--dur-slow) var(--ease-glide);
 }
+/* Side panel scrim (desktop). */
+.drawer-scrim {
+  display: none;
+}
+@media (min-width: 641px) {
+  .drawer-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 39;
+    background: color-mix(in srgb, var(--text) 18%, transparent);
+    backdrop-filter: blur(2px);
+    animation: fade-in var(--dur-base) var(--ease-out);
+  }
+}
 @keyframes grow-x {
   from {
     transform: scaleX(0);
@@ -5291,13 +5483,16 @@ details[open] > summary .ic {
 .models-card > .muted {
   font-size: 14px;
 }
-.app-shell .models-card button {
+.models-card button {
   min-height: 40px;
   padding: 0 16px;
   margin: 12px 8px 0 0;
-  border-color: var(--border-strong);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
+  background: var(--card);
+  color: var(--foreground);
   font-size: 14px;
+  font-weight: 500;
 }
 .models-card button:hover:not(:disabled) {
   border-color: var(--primary);
@@ -5308,22 +5503,36 @@ details[open] > summary .ic {
   background: var(--primary-hover);
   color: var(--on-primary);
 }
-.app-shell .models-list li {
+.models-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   padding: 14px 16px;
-  border: 0;
   border-top: 1px solid var(--border);
-  border-radius: 0;
   background: var(--card);
+}
+@media (max-width: 640px) {
+  .models-list li {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 .models-list li:first-child {
   border-top: 0;
 }
-.app-shell .models-list li span {
+.models-list li span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 0;
   border: 0;
+  border-radius: 6px;
   background: none;
   color: var(--text-2);
   font-size: 13px;
+  font-weight: 500;
 }
 .models-list.model-chips {
   display: flex;
@@ -5356,6 +5565,96 @@ details[open] > summary .ic {
   background: var(--card-2);
   font-size: 12px;
 }
+.agents-unchecked {
+  font-size: 13px;
+  color: var(--text-2);
+}
+/* Lists inside cards are flat, divided rows; no box inside a box. */
+.models-list:not(.model-chips),
+.default-skills {
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.models-list li .account-meta {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.account-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.models-list li .account-pills > span {
+  padding: 0 9px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12.5px;
+}
+.models-list li .account-pills > span.state-online {
+  background: var(--ok-soft);
+  border-color: color-mix(in srgb, var(--ok) 22%, transparent);
+  color: var(--ok-text);
+}
+.models-list:not(.model-chips):not(.agent-rows) li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+}
+.models-list:not(.model-chips):not(.agent-rows) li > strong {
+  grid-column: 1;
+}
+.models-list:not(.model-chips):not(.agent-rows) li > .account-meta {
+  grid-column: 1;
+  grid-row: 2;
+}
+.models-list:not(.model-chips):not(.agent-rows) li > .account-pills {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+/* Content uses the same width as the page header and tabs above it. */
+.models-page,
+.workspace-body:not([data-tab="setup"]) > .workspace-main {
+  max-width: none;
+}
+/* Two balanced columns on wide screens. */
+@media (min-width: 1181px) {
+  .models-page > div:has(> .models-card) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  .models-page > div:has(> .models-card) > :not(.models-card) {
+    grid-column: 1 / -1;
+  }
+  .models-page .models-card {
+    margin: 0;
+  }
+}
+@media (max-width: 640px) {
+  .models-list:not(.model-chips):not(.agent-rows) li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .models-list:not(.model-chips):not(.agent-rows) li > .account-pills {
+    grid-column: 1;
+    grid-row: 3;
+    margin: 6px 0 0;
+  }
+}
+/* Agent states read at a glance. */
+.models-list.agent-rows li span[data-state="ready"] {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+.models-list.agent-rows li span[data-state="unavailable"] {
+  background: none;
+  border: 1px dashed var(--border-strong);
+  color: var(--text-3);
+}
 
 /* ---- Global instructions and safety ------------------------------ */
 .settings-page fieldset > legend {
@@ -5381,121 +5680,6 @@ textarea[readonly] {
 .settings-page h3 + p {
   color: var(--text-2);
 }
-
-/* ---- Sign in ------------------------------------------------------ */
-.auth-card {
-  width: 100%;
-  text-align: center;
-  background: var(--card);
-  border: 1px solid var(--border);
-  max-width: 420px;
-  padding: 40px 36px 32px;
-  border-radius: 16px;
-  box-shadow: var(--shadow-pop);
-  animation: pop-in var(--dur-slow) var(--ease-glide) backwards;
-}
-.auth-card:has(.console-recovery) {
-  max-width: 420px;
-}
-.auth-card:has(details[open] .console-recovery) {
-  max-width: 760px;
-}
-.auth-card .brand-mark .ic {
-  width: 24px;
-  height: 24px;
-}
-.auth-card h1 {
-  font-size: 30px;
-}
-.auth-card button[data-slot="button"] {
-  width: 100%;
-  min-height: 46px;
-  margin-top: 28px;
-}
-.auth-card details {
-  margin-top: 16px;
-  text-align: left;
-}
-
-/* Steps: a finished step shows a check, the next step is highlighted. */
-.steps > li[data-step="done"] .step-number {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: transparent;
-}
-.steps > li[data-step="done"] .step-number::after {
-  content: "";
-  position: absolute;
-  left: 10.5px;
-  top: 7px;
-  width: 6px;
-  height: 11px;
-  border-right: 2px solid var(--on-primary);
-  border-bottom: 2px solid var(--on-primary);
-  transform: rotate(45deg);
-}
-.steps > li[data-step="done"]:not(:last-child)::before {
-  background: var(--primary);
-  opacity: 0.45;
-}
-.steps > li[data-step="active"] .step-number {
-  border-color: var(--primary);
-  color: var(--primary-text);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 14%, transparent);
-}
-.steps > li[data-step="done"] .step-body button[data-variant="ghost"] {
-  justify-self: start;
-  padding-inline: 10px;
-  margin-left: -10px;
-  color: var(--text-2);
-}
-/* On Set up the header link only jumps to the steps, so it is secondary there. */
-a.button-primary.button-quiet {
-  background: var(--card);
-  color: var(--text);
-  border-color: var(--border-strong);
-  box-shadow: none;
-}
-a.button-primary.button-quiet:hover {
-  background: var(--primary-soft);
-  border-color: var(--primary);
-  color: var(--primary-text);
-}
-
-/* Approval risk callout: ink text on an ochre-tinted panel; exact hosts in mono. */
-.network-exceptions {
-  display: block;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed color-mix(in srgb, var(--amber) 35%, transparent);
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  line-height: 1.7;
-  color: var(--text-2);
-  hyphens: none;
-}
-@media (max-width: 640px) {
-  .approval-layout > section,
-  .mobile-approval-back {
-    scroll-margin-top: 76px;
-  }
-  .approval-layout.has-detail > section {
-    scroll-margin-top: 140px;
-  }
-}
-
-/* Machine details open as a side panel that never reflows the grid. */
-@keyframes slide-in-right {
-  from {
-    transform: translateX(24px);
-    opacity: 0;
-  }
-}
-
-/* Workspace cards keep the same proportions when a machine has one workspace. */
-
-/* Metric rows: label sits on its bar; rows separate clearly. */
-
 /* Global instructions: add a skill beside its URL; save sits apart; delivery is a quiet footer. */
 .skill-add {
   display: flex;
@@ -5544,54 +5728,10 @@ a.button-primary.button-quiet:hover {
   color: var(--text);
   font-weight: 600;
 }
-
 /* Safety: the in-page Frost control is sized like the sidebar one. */
 .settings-page > section .panic-entry {
   width: fit-content;
   min-width: 260px;
-}
-
-/* Settings sub-nav count matches the sidebar badge. */
-
-/* Create workspace: one surface, flat sections, a content-sized primary action. */
-/* The title and its close button share one line at every width. */
-
-/* Workspace grid keeps one card width whether a machine has one workspace or many. */
-/* The trigger shows the form it opened. */
-/* Create form: surface matches its controls; resource columns keep only what decides. */
-/* Side panel scrim (desktop). */
-.drawer-scrim {
-  display: none;
-}
-@media (min-width: 641px) {
-  .drawer-scrim {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 39;
-    background: color-mix(in srgb, var(--text) 18%, transparent);
-    backdrop-filter: blur(2px);
-    animation: fade-in var(--dur-base) var(--ease-out);
-  }
-}
-/* Metric rows outside the bar group (battery) keep the row rhythm. */
-/* Checkpoints: the action breathes. */
-.workspace-main section [data-slot="button"] + ul,
-.workspace-main section p + [data-slot="button"] {
-  margin-top: 12px;
-}
-/* Resources facts: five on one row. */
-.workspace-main .facts-grid {
-  grid-template-columns: repeat(5, minmax(0, auto));
-  justify-content: space-between;
-  gap: 16px 24px;
-}
-/* Network exceptions read as lines. */
-.network-exceptions > span {
-  display: block;
-}
-.network-exceptions > span + span {
-  margin-top: 4px;
 }
 /* Skills: flat rows with actions on the title line. */
 .default-skills > li {
@@ -5624,47 +5764,7 @@ a.button-primary.button-quiet:hover {
 .default-skills > li > button {
   grid-row: 1 / span 2;
 }
-.agents-unchecked {
-  font-size: 13px;
-  color: var(--text-2);
-}
 @media (max-width: 640px) {
-  /* The steps hold the primary action on Set up; the header link is redundant on phones. */
-  a.button-primary.button-quiet {
-    display: none;
-  }
-  .workspace-actions {
-    grid-template-columns: auto;
-    justify-content: end;
-  }
-  .workspace-header {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  /* Approval detail: tighter frame and the approve action stays in reach. */
-  .approval-layout [data-slot="card"] {
-    --card-spacing: 16px;
-    padding-inline: 0;
-    overflow: visible;
-  }
-  .deletion-warning {
-    padding: 12px;
-  }
-  .approval-actions {
-    position: sticky;
-    bottom: calc(70px + env(safe-area-inset-bottom));
-    z-index: 5;
-    margin-inline: -16px;
-    padding: 12px 16px;
-    background: color-mix(in srgb, var(--card) 92%, transparent);
-    backdrop-filter: blur(10px);
-    border-top: 1px solid var(--border);
-  }
-  .approval-actions button[data-slot="button"] {
-    width: 100%;
-  }
-  .workspace-main .facts-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .default-skills > li {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -5672,20 +5772,6 @@ a.button-primary.button-quiet:hover {
     grid-row: auto;
     justify-self: start;
   }
-}
-
-/* A finished step collapses to one line: title, state, and a quiet undo. */
-.steps > li[data-step="done"] .step-body {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px 12px;
-}
-.steps > li[data-step="done"] .step-body > h3 {
-  grid-column: 1;
-}
-.steps > li[data-step="done"] .t3-connect {
-  grid-column: 2;
-  grid-row: 1;
 }
 .steps > li[data-step="done"] .t3-connect .settings-row {
   display: flex;
@@ -5723,287 +5809,67 @@ a.button-primary.button-quiet:hover {
   text-underline-offset: 3px;
   text-decoration-color: var(--border-strong);
 }
-.steps > li[data-step="done"] .t3-connect [role="status"]:not(:empty) {
-  grid-column: 1 / -1;
-}
-.steps > li[data-step="done"] {
-  padding-bottom: 12px;
-}
 @media (max-width: 640px) {
-  .steps > li[data-step="done"] .step-body {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-  .steps > li[data-step="done"] .t3-connect {
-    grid-column: 1;
-    grid-row: 2;
-  }
   .steps > li[data-step="done"] .t3-connect .settings-row {
     justify-content: space-between;
   }
 }
-
-/* Create workspace opens in the same right-hand panel as machine details (desktop). */
-
-/* Lists inside cards are flat, divided rows; no box inside a box. */
-.models-list:not(.model-chips),
-.default-skills {
-  border: 0;
-  border-radius: 0;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+/* SSH key card rhythm. */
+.settings-page section label + textarea + button {
+  margin-top: 10px;
+}
+.settings-page section button + p,
+.settings-page section button + pre {
+  margin-top: 16px;
 }
 .models-list:not(.model-chips) li,
 .default-skills > li {
   padding-inline: 0;
   background: none;
 }
-.models-list:not(.model-chips) li:hover {
-  background: none;
-}
-.models-list li .account-meta {
-  font-size: 13px;
-  color: var(--text-2);
-}
-.account-pills {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-left: auto;
-}
-.models-list li .account-pills > span {
-  padding: 0 9px 0 8px;
+
+/* ---- Sign in ------------------------------------------------------ */
+.auth-card {
+  width: 100%;
+  text-align: center;
+  background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 999px;
-  font-size: 12.5px;
+  max-width: 420px;
+  padding: 40px 36px 32px;
+  border-radius: 16px;
+  box-shadow: var(--shadow-pop);
+  animation: pop-in var(--dur-slow) var(--ease-glide) backwards;
 }
-.models-list li .account-pills > span.state-online {
-  background: var(--ok-soft);
-  border-color: color-mix(in srgb, var(--ok) 22%, transparent);
-  color: var(--ok-text);
+.auth-card:has(.console-recovery) {
+  max-width: 420px;
 }
-.models-list:not(.model-chips):not(.agent-rows) li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 12px;
+.auth-card:has(details[open] .console-recovery) {
+  max-width: 760px;
 }
-.models-list:not(.model-chips):not(.agent-rows) li > strong {
-  grid-column: 1;
+.auth-card .brand-mark .ic {
+  width: 24px;
+  height: 24px;
 }
-.models-list:not(.model-chips):not(.agent-rows) li > .account-meta {
-  grid-column: 1;
-  grid-row: 2;
+.auth-card h1 {
+  font-size: 30px;
 }
-.models-list:not(.model-chips):not(.agent-rows) li > .account-pills {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: center;
+.auth-card button[data-slot="button"] {
+  width: 100%;
+  min-height: 46px;
+  margin-top: 28px;
 }
-
-/* Content uses the same width as the page header and tabs above it. */
-.models-page,
-.workspace-body:not([data-tab="setup"]) > .workspace-main {
-  max-width: none;
-}
-.workspace-body:not([data-tab="setup"]) > .workspace-main > * {
-  max-width: none;
-}
-/* SSH key card rhythm. */
-.settings-page section label + textarea + button {
-  margin-top: 10px;
-}
-.app-shell .settings-page section button + p,
-.settings-page section button + pre {
+.auth-card details {
   margin-top: 16px;
+  text-align: left;
 }
 
-/* Models: two balanced columns on wide screens. */
-@media (min-width: 1181px) {
-  .models-page > div:has(> .models-card) {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px;
-    align-items: start;
-  }
-  .models-page > div:has(> .models-card) > :not(.models-card) {
-    grid-column: 1 / -1;
-  }
-  .models-page .models-card {
-    margin: 0;
-  }
-}
-/* Approval exceptions: each line gets a quiet label (presentation only; the text is unchanged). */
-.network-exceptions > span::before {
-  display: block;
-  margin-bottom: 1px;
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--amber-text);
-}
-.app-shell .network-exceptions > span:nth-child(1)::before {
-  content: "HTTPS 443 · while T3 Connect is on";
-}
-.network-exceptions > span:nth-child(2)::before {
-  content: "HTTPS 443 · first hour";
-}
-.network-exceptions > span:nth-child(3)::before {
-  content: "Tunnel TCP 7844 and discovery DNS";
-}
-.network-exceptions > span + span {
-  margin-top: 10px;
-}
-.approval-decline {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text-2);
-}
-@media (max-width: 640px) {
-  .approval-actions::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 100%;
-    height: 28px;
-    background: linear-gradient(to bottom, transparent, var(--card));
-    pointer-events: none;
-  }
-  .approval-decline {
-    font-size: 12px;
-    text-align: center;
-    width: 100%;
-  }
-  .models-list:not(.model-chips):not(.agent-rows) li {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .models-list:not(.model-chips):not(.agent-rows) li > .account-pills {
-    grid-column: 1;
-    grid-row: 3;
-    margin: 6px 0 0;
-  }
-}
-/* Create panel: one row per resource and a primary action that stays in reach. */
-/* Disclosures rely on the chevron alone, in the app and on sign-in. */
-/* Quiet ghost actions still read as clickable. */
-button[data-slot="button"][data-variant="ghost"] {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-color: var(--border-strong);
-}
-/* Agent states read at a glance. */
-.models-list.agent-rows li span[data-state="ready"] {
-  background: var(--ok-soft);
-  color: var(--ok-text);
-}
-.models-list.agent-rows li span[data-state="unavailable"] {
-  background: none;
-  border: 1px dashed var(--border-strong);
-  color: var(--text-3);
-}
-/* Sibling card footers align. */
-/* Quiet actions still look clickable. */
-/* Machine cards navigate like workspace cards. */
-/* Open network access is a fact, not a health signal. */
-.net-badges li[data-on="true"] .status-pill-dot {
-  background: var(--text-2);
-}
-/* Disabled outline buttons stay legible in dark mode. */
-:root[data-theme="dark"] .app-shell button[data-slot="button"][data-variant="outline"]:disabled {
-  opacity: 0.6;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .app-shell button[data-slot="button"][data-variant="outline"]:disabled {
-    opacity: 0.6;
-  }
-}
-
-/* ---- Mobile ------------------------------------------------------ */
-@media (max-width: 640px) {
-  .page {
-    padding: 24px 16px calc(96px + env(safe-area-inset-bottom));
-  }
-  .topbar .brand {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0;
-    color: var(--text);
-  }
-  .topbar .brand-mark {
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
-  }
-  .topbar .brand strong {
-    font-family: var(--font-display);
-    font-weight: 500;
-    font-size: 20px;
-    letter-spacing: -0.02em;
-  }
-  .app-shell .topbar .panic-icon {
-    width: 40px;
-    height: 40px;
-    padding: 0;
-    border-radius: 10px;
-    background: var(--panic-soft);
-    color: var(--panic-text);
-    border: 1px solid color-mix(in srgb, var(--panic) 22%, transparent);
-  }
-  .bottom-bar a .ic {
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    transition: transform var(--dur-base) var(--ease-glide);
-  }
-  .bottom-bar a[aria-current="page"] .ic {
-    transform: translateY(-1px);
-  }
-  .bottom-bar a::before {
-    content: "";
-    position: absolute;
-    top: 4px;
-    left: 50%;
-    width: 52px;
-    height: 30px;
-    margin-left: -26px;
-    border-radius: 999px;
-    background: var(--primary-soft);
-    opacity: 0;
-    transform: scale(0.6);
-    transition:
-      opacity var(--dur-base) var(--ease-out),
-      transform var(--dur-panel) var(--ease-glide);
-    z-index: -1;
-  }
-  .bottom-bar a[aria-current="page"]::before {
-    opacity: 1;
-    transform: scale(1);
-  }
-  .approvals-callout > span:nth-child(2) {
-    font-size: 14px;
-  }
-  .approvals-callout > span:nth-child(2) strong + * {
-    display: none;
-  }
-  .panel,
-  .models-card,
-  .settings-page fieldset {
-    padding: 20px;
-  }
-  .workspace-title h1 {
-    font-size: 30px;
-  }
-}
-
+/* ---- Focus -------------------------------------------------------- */
 /* Programmatic focus targets (headings, panels with tabindex="-1") do not draw a ring. */
 [tabindex="-1"]:focus {
   outline: none;
 }
 
-/* Honesty: what Canopy knows, and how old it is. */
+/* ---- Honesty: what Canopy knows, and how old it is ---------------- */
 .connection-banner strong {
   font-weight: 600;
 }
@@ -6067,7 +5933,7 @@ button[data-slot="button"][data-variant="ghost"] {
   background: var(--panic);
 }
 
-/* First run: the hub's empty state leads to the first agent. */
+/* ---- First run: the empty garden leads to the first agent --------- */
 .first-steps {
   display: grid;
   gap: 20px;
@@ -6093,22 +5959,12 @@ button[data-slot="button"][data-variant="ghost"] {
   justify-self: start;
 }
 
-/* A link dressed as a button keeps the button's ink, not the link's. */
-a[data-slot="button"]:hover {
-  text-decoration: none;
-}
-a[data-slot="button"][data-variant="default"] {
-  color: var(--on-primary);
-}
-a[data-slot="button"][data-variant="outline"] {
-  color: var(--text);
-}
-
 /* ---- Touch --------------------------------------------------------- */
-/* On a phone every control is at least 44 pixels each way, whatever its size on a desk. */
+/* On a phone every control is at least 44 pixels each way, whatever its size on a desk.
+   `.app-shell` lifts this floor above every size a button can ask for. */
 @media (max-width: 640px) {
   .app-shell :is(button, select, summary, a[data-slot="button"]),
-  .app-shell input:not([type="checkbox"], [type="radio"]) {
+  input:not([type="checkbox"], [type="radio"]) {
     min-height: 44px;
   }
   .app-shell button {
