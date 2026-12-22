@@ -17,9 +17,6 @@ enable vegetableos-console.timer
 
 enable vegetableos-fleet-discovery.service
 
-# Enable only after private staging and workspace routing have been provisioned.
-disable veg-publisher@.service
-
 enable vegetableos-adoption.service
 enable vegetableos-activation.service
 enable vegetableos-fleet-agent.service
@@ -32,9 +29,6 @@ enable vegetableos-activation.path
 enable vegetableos-model-route.service
 disable veg-broker.service
 disable cliproxyapi.service
-
-
-disable veg-publisher-init@.service
 
 enable vegetableos-model-ingress.service
 enable vegetableos-model-relay.service

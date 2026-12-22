@@ -75,9 +75,6 @@ recipes/rakazo/*
 !releases/
 releases/*
 !releases/keys.json
-!policy/
-policy/*
-!policy/workflows.json
 
 # Public PWA source and pinned workspace metadata for the static build stage.
 !package.json

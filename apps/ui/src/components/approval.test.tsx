@@ -343,29 +343,6 @@ it.each([
     { host: "api.example.com", port: "443", expiry: "1800000000" },
     "Allows outgoing traffic to api.example.com:443 until",
   ],
-  [
-    "publish",
-    "shop",
-    { repo: "org/shop", branch: "refs/heads/main", expected_head: "a".repeat(40), new_head: "b".repeat(40) },
-    `Pushes ${"b".repeat(40)} to refs/heads/main on org/shop`,
-  ],
-  [
-    "publish",
-    "shop",
-    {
-      repo: "org/shop",
-      branch: "refs/heads/feature",
-      expected_head: "0".repeat(40),
-      new_head: "c".repeat(40),
-    },
-    `Creates refs/heads/feature at ${"c".repeat(40)} on org/shop, only if it does not exist yet`,
-  ],
-  [
-    "publish",
-    "shop",
-    { repo: "org/shop", branch: "refs/heads/main", expected_head: "a".repeat(40), new_head: "0".repeat(40) },
-    "Deletes refs/heads/main on org/shop",
-  ],
 ] as const)("summarizes %s in the default view", async (kind, target, parameters, expected) => {
   const operation = { ...op, kind, target, parameters: parameters as Record<string, string> };
   const { container } = render(
@@ -379,13 +356,6 @@ it.each([
   const summary = container.querySelector(".change-summary")!;
   expect(summary).toHaveTextContent(expected);
   expect(summary).toBeVisible();
-  if (kind === "publish") {
-    if (parameters.expected_head !== "0".repeat(40))
-      expect(summary).toHaveTextContent(`Only if the branch is still at ${"a".repeat(40)}`);
-    else expect(summary).not.toHaveTextContent("still at");
-    // The sentence covers every publish field; no duplicate raw key rows.
-    expect(summary).not.toHaveTextContent("expected_head:");
-  }
 });
 it("only hides integrity fields in canonical change sets and thaw epoch", async () => {
   const parameters = {

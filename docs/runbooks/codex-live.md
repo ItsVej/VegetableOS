@@ -97,17 +97,10 @@ metered OpenAI fallback. Subscription outages leave models paused (decision 47).
    bridge listener `10.231.0.1:8444`. Record the source/date for model limits.
    Start `cliproxyapi.service` and `veg-broker` using the exact unit names in the
    adapter README. Verify a tokenless broker call is 401 before issuing a token.
-4. In the owner's GitHub account create a GitHub App for one disposable test
-   repository. Grant only repository `contents: write` (plus GitHub's mandatory
-   metadata read), install it only there, configure branch rules and read-only
-   workflow permissions as described in the
-   [publisher README](../../crates/veg-publisher/README.md). Keep the signing key,
-   App identifiers and installation-token generation on the host.
-5. Provision the publisher's per-workspace receiver, private staging ledger,
-   receive lock, root publication repository and root-only publication config
-   exactly as in that README. Enable only that receiver instance. Apply a
-   filesystem quota. Record the trusted default and initial target head.
-6. Start work in a provisioned workspace with fleet MCP `start_work` through the
+4. In the owner's GitHub account add the shared workspace SSH key as a write deploy
+   key on one disposable test repository, and configure branch rules and read-only
+   workflow permissions as described in the [workflow policy](github-org.md).
+5. Start work in a provisioned workspace with fleet MCP `start_work` through the
    fleet MCP/hub, or run `veg-node workspace start WORKSPACE` as node root.
    The node issues a workspace-bound task handle through the root-only broker
    control socket and pushes it over Incus stdin to `/run/veg-task-token`, mode
@@ -141,19 +134,11 @@ metered OpenAI fallback. Subscription outages leave models paused (decision 47).
    [broker recovery procedure](../operations/broker.md), never remove the marker
    merely to resume. Run the launcher with an allowlisted model and ask for a
    harmless text change in the test repo.
-7. Have Codex commit to `agent/<task>`. The guest-to-publisher Git transport is
-   still a documented seam: do **not** invent a host port or mount the receiver
-   socket. Until a workspace-identity-bound broker transport exists, transfer a
-   Git bundle through the existing host-controlled Incus channel, import its
-   objects as the receiver user, then push through that workspace's private Unix
-   socket using `veg-publisher connect SOCKET` from the host. Treat all guest
-   metadata/paths as untrusted. Bind the exact imported commit ID for publication.
-8. Build the root-owned publication binding with a unique ID, repository,
-   `agent/<task>`, expected remote head, exact new commit and computed digest.
-   Run `sudo veg-publisher publish CONFIG BINDING`. Verify the branch on GitHub,
-   record its commit/link and sanitized ledger export, then revoke the task token
-   and stop the task. Never claim a local restore reverses the push.
-9. Complete live acceptance: credential failure/status mapping, request limits and actual usage recording, plus panic, revocation and restore checks. Repeated requests and restarts must not impose spending ceilings or reserve spend. Missing upstream usage is recorded as unknown. Update pauses retain explicit owner recovery; root-local control remains trusted.
+6. Have Codex commit to `agent/<task>` and push it with ordinary Git from the
+   workspace. Verify the branch on GitHub, record its commit/link and sanitized
+   ledger export, then revoke the task token and stop the task. Never claim a local
+   restore reverses the push.
+7. Complete live acceptance: credential failure/status mapping, request limits and actual usage recording, plus panic, revocation and restore checks. Repeated requests and restarts must not impose spending ceilings or reserve spend. Missing upstream usage is recorded as unknown. Update pauses retain explicit owner recovery; root-local control remains trusted.
    Wrong digest,
    replay, expiry and bearer-only attempts must fail. Keep the live route paused if any evidence is missing or ambiguous.
 

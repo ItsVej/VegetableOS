@@ -47,8 +47,6 @@ COPY templates/windows-11/enable-ssh.ps1 templates/windows-11/configure-access.p
 COPY deploy/workspace-clis/ deploy/workspace-clis/
 COPY recipes/codex/codex.toml recipes/codex/codex-launch.py recipes/codex/
 COPY image/rootfs/usr/ image/rootfs/usr/
-# veg-publisher embeds the workflow policy at compile time.
-COPY policy/workflows.json policy/workflows.json
 RUN CARGO_INCREMENTAL=0 cargo build --locked --release -p veg-node -p veg-broker --bin veg-node --bin veg-broker
 
 # Go 1.27.3; the builder never enters the OS image.
@@ -219,11 +217,6 @@ RUN chmod 0755 /usr/libexec/vegetableos-egress-guard
 COPY image/rootfs/ /
 COPY --from=workspace-template --chmod=0644 artifacts.json ubuntu-26.04-*.metadata.tar.xz ubuntu-26.04-*.qcow2 /usr/share/vegetableos/workspace-template/
 RUN chmod 0755 /usr/share/vegetableos/workspace-template
-# Retain legacy source/configuration for recovery, but do not ship its executables
-# or allow retired services to restart on fresh installations.
-RUN for unit in veg-publisher@.service veg-publisher-init@.service; do \
-      ln -sf /dev/null "/usr/lib/systemd/system/$unit"; \
-    done
 COPY --from=logo /vej-pod.txt /usr/share/vegetableos/vej-pod.txt
 RUN if bootc generate-completions --help >/dev/null 2>&1; then \
       bootc generate-completions fish > /usr/share/fish/vendor_completions.d/bootc.fish; \

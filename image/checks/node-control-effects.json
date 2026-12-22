@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "f86c1650b7fe01318c8a17d13b4a058c938e61c0801512b97777b0841dbf7d14",
+  "grammar_sha256": "a653c473f740042f1acea13b9bc50ddb7349930346c31ca791c67ebb7128a0c3",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -223,19 +223,6 @@
         "/etc/vegetableos/egress/workspaces"
       ],
       "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "apply/publish": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/authorization/owner.sqlite3",
-        "/var/lib/vegetableos/ledger.sqlite",
-        "/run/vegetableos"
-      ],
-      "services": [
-        "publisher paths: generated root-validated ReadWritePaths under /var/lib (control.rs tests)"
-      ],
       "kernel_modules": [],
       "sysctl_writes": []
     },

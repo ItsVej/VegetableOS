@@ -21,7 +21,10 @@ fn path(ws: &str) -> PathBuf {
     PathBuf::from(format!("/var/lib/private/vegetableos-publisher-{ws}"))
 }
 fn mount_unit(ws: &str, p: &BTreeMap<String, String>) -> Result<(String, String), String> {
-    veg_publisher::receiver_workspace(ws)?;
+    // The volume name allowed 17 characters, from systemd's user name limit.
+    if ws.len() > 17 || !veg_common::validation::valid_team(ws) {
+        return Err("invalid receiver workspace".into());
+    }
     let uuid = &p["storage_uuid"];
     if uuid.len() != 36
         || !uuid.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
@@ -46,7 +49,7 @@ fn mount_unit(ws: &str, p: &BTreeMap<String, String>) -> Result<(String, String)
     Ok((
         unit,
         format!(
-            "[Unit]\nDescription=Node-owned publisher storage\nBefore=veg-publisher-init@{ws}.service veg-publisher@{ws}.service\n[Mount]\nWhat=/dev/veg-workspaces/veg-publisher-{ws}\nWhere={}\nType=ext4\nOptions=nodev,nosuid,noexec\n",
+            "[Unit]\nDescription=Node-owned publisher storage\n[Mount]\nWhat=/dev/veg-workspaces/veg-publisher-{ws}\nWhere={}\nType=ext4\nOptions=nodev,nosuid,noexec\n",
             path(ws).display()
         ),
     ))
@@ -55,7 +58,7 @@ pub(crate) fn generate(output: &Path) -> Result<(), String> {
     generate_from(
         Path::new("/etc/vegetableos/github"),
         output,
-        veg_publisher::private_file,
+        crate::init::sole_private_file,
     )
 }
 fn generate_from(

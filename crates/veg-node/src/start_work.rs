@@ -694,7 +694,7 @@ fn model_route_at(
             }
         }
         _ => {
-            veg_publisher::private_file(path)?;
+            crate::init::sole_private_file(path)?;
             route_parameters(
                 Some(&fs::read(path).map_err(|_| "broker configuration unavailable")?),
                 veg_broker::now() / 86400,

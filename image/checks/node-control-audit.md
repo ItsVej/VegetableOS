@@ -49,9 +49,6 @@ review against it.
   LVM devices and metadata) execute in the Incus daemon through its Unix socket,
   outside this unit's mount namespace. Local LVM usage queries need the existing
   runtime LVM lock paths and netlink; they do not mutate pool metadata.
-- Publisher writes are config-specific staging/publication paths under `/var/lib`.
-  The root generator validates and emits exact supplemental ReadWritePaths;
-  control.rs tests cover aliases, symlink refusal and generated unit syntax.
 - Bootstrap relays to a separately sandboxed root bootstrap service. It does not
   write owner enrollment/public metadata in this unit. Model login similarly
   starts its own service (state under `/var/lib/vegetableos/cliproxyapi`).

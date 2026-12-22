@@ -96,11 +96,11 @@ fn main() {
                 serde_json::from_value(request["publicKey"]["challenge"].clone()).unwrap();
             println!(
                 "{}",
-                json!({"id":request["id"],"assertion":sign_challenge(challenge, &key)})
+                json!({"id":request["id"],"assertion":sign_challenge(&challenge, &key)})
             );
         }
         "owner-requests" => {
-            use veg_common::ledger::{ApprovalState, Ledger, OperationKind, Payload, Trust};
+            use veg_common::ledger::Ledger;
             let mut ledger = Ledger::open(Path::new(veg_common::ledger::DEFAULT_PATH)).unwrap();
             let expiry = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -118,55 +118,6 @@ fn main() {
             )
             .unwrap();
             fs::write("/run/egress-id", id.to_string()).unwrap();
-            let config: veg_publisher::Config =
-                serde_json::from_slice(&fs::read(&args[1]).unwrap()).unwrap();
-            let mut binding = veg_publisher::Binding {
-                id: "bench-approval".into(),
-                repo: config.repo.clone(),
-                branch: "agent/test".into(),
-                expected_head: veg_publisher::ZERO.into(),
-                new_head: args[2].clone(),
-                payload_digest: String::new(),
-            };
-            binding.payload_digest = binding.digest(&config);
-            ledger
-                .append(
-                    &config.node,
-                    "publisher",
-                    Trust::Trusted,
-                    Payload::Approval {
-                        task: config.task.clone(),
-                        operation: OperationKind::Publish,
-                        expires_utc: expiry,
-                        operation_digest: binding.digest(&config),
-                        state: ApprovalState::Pending,
-                    },
-                    None,
-                )
-                .unwrap();
-            fs::write(
-                "/run/publish-binding.json",
-                serde_json::to_vec(&binding).unwrap(),
-            )
-            .unwrap();
-        }
-        "check-publish-consumed" => {
-            use veg_common::ledger::{ApprovalState, Ledger, OperationKind, Payload};
-            let ledger = Ledger::open(Path::new(veg_common::ledger::DEFAULT_PATH)).unwrap();
-            assert!(
-                ledger
-                    .records_for_actor("publisher")
-                    .unwrap()
-                    .iter()
-                    .any(|r| matches!(
-                        &r.data,
-                        Payload::Approval {
-                            operation: OperationKind::Publish,
-                            state: ApprovalState::Consumed,
-                            ..
-                        }
-                    ))
-            );
         }
         "identity" => {
             let tls = veg_common::tls::FleetTls::generate("restore-test-node").unwrap();
@@ -206,9 +157,9 @@ fn main() {
 }
 
 fn assertion(op: &Operation, key: &PKey<Private>) -> serde_json::Value {
-    json!({"id":op.id,"expires":op.expires,"assertion":sign_challenge(Base64UrlSafeData::from(op.digest().to_vec()), key)})
+    json!({"id":op.id,"expires":op.expires,"assertion":sign_challenge(&Base64UrlSafeData::from(op.digest().to_vec()), key)})
 }
-fn sign_challenge(challenge: Base64UrlSafeData, key: &PKey<Private>) -> serde_json::Value {
+fn sign_challenge(challenge: &Base64UrlSafeData, key: &PKey<Private>) -> serde_json::Value {
     let client =
         serde_json::to_vec(&json!({"type":"webauthn.get","challenge":challenge,"origin":ORIGIN}))
             .unwrap();
@@ -238,7 +189,7 @@ mod tests {
             .registration_finish(&registration(&challenge, &key), None)
             .unwrap();
         let sign_in = vec![7; 48];
-        let signed = sign_challenge(Base64UrlSafeData::from(sign_in.clone()), &key);
+        let signed = sign_challenge(&Base64UrlSafeData::from(sign_in.clone()), &key);
         store
             .verify_sign_in(RP, ORIGIN, &sign_in, signed.clone())
             .unwrap();

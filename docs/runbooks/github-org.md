@@ -2,8 +2,7 @@
 
 First-stable decision 79 retires automatic fleet CI and the host publisher. The old
 review workflow is retained only as a test fixture at `fixtures/workflows/review.yml`;
-it is not an active GitHub workflow. The publisher-specific setup below is historical and
-is not required for ordinary authorized workspace Git/gh operations.
+it is not an active GitHub workflow. Workspaces use ordinary authorized Git and gh.
 
 Owner-run instructions for `ItsVej/VegetableOS`; none of these remote mutations
 are performed by the implementation or the offline test. Repeat repository settings
@@ -74,7 +73,7 @@ done
 ```
 
 Require a PR for `master`, block deletion/force updates, and allow **no bypass
-actors**, including Actions, the publisher App and administrators. One approval
+actors**, including Actions and administrators. One approval
 must be from another human with write access; a single-owner repository needs a
 human reviewer before merging. Do not add an Actions bypass to solve that.
 
@@ -152,8 +151,8 @@ List/get inherited rulesets too; never infer enforcement from a workflow guard.
 `node --test scripts/workflow-escalation.test.mjs` is **IT workflow-escalation**,
 a static YAML policy/negative-fixture check included by `mise run check`'s existing
 `test:scripts` glob. It checks declared authority, not arbitrary shell semantics.
-The publisher's passkey gate for workflow/action changes and GitHub rulesets are
-still necessary when an attacker changes scripts or attempts to remove this test.
+GitHub rulesets are still necessary when an attacker changes scripts or attempts
+to remove this test.
 
 Live-only evidence still required: owner applies/verifies these settings; non-owner
 creation, moving **and deletion** of a disposable `v*` tag are refused; direct master
@@ -163,17 +162,3 @@ those plan acceptance items.
 API references: [Actions permissions](https://docs.github.com/en/rest/actions/permissions),
 [repository rulesets](https://docs.github.com/en/rest/repos/rules),
 [PR comments and accepted permissions](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment).
-
-## Workspace receiver storage and recovery
-
-Binding a hub workspace now provisions its tagged 4 GiB receiver LV automatically;
-the owner only prepares the operation and approves with a passkey. No guest receives
-a key or device. A hub without a workspace pool retains the manual bounded-volume
-fallback. Unbind requires its own passkey and precedes workspace deletion; receiver
-volumes and ledgers remain retained. Missing workspace bindings remain visible.
-
-For exact interruption recovery, manual removal, same-name workspace refusal and
-migration of hand-provisioned receivers, follow
-[the publisher recovery and upgrade procedure](../../crates/veg-publisher/README.md#interrupted-binding-recovery-root-on-the-hub).
-Do not retry formatting an existing LV, remove a pool containing receiver storage,
-or use local restore to claim reversal of GitHub pushes.

@@ -751,7 +751,7 @@ fn apply(a: Approval) -> Result<Value, String> {
         "change-set" => crate::changes_runtime::apply(op, a.assertion),
         "t3-connect" => crate::t3_connect::apply(op, a.assertion),
         "workspace-delete" => crate::workspace_delete::apply(op, || consume(op, a.assertion)),
-        "egress" | "publish" => {
+        "egress" => {
             allow_operations()?;
             crate::approve::relay(op, &a.assertion)?;
             Ok(json!({"status":"applied"}))
@@ -2079,7 +2079,7 @@ mod tests {
             for action in ["create", "start", "unfreeze"] {
                 assert!(ws::lifecycle(action, "alpha").is_err());
             }
-            for kind in ["egress", "publish", "restore"] {
+            for kind in ["egress", "restore"] {
                 let mut a = approval("unused");
                 a.operation.kind = kind.into();
                 assert_eq!(
@@ -2106,52 +2106,41 @@ mod tests {
             fs::remove_file(path).unwrap();
         }
     }
-    fn relay_apply(kind: &'static str) {
+    #[test]
+    fn apply_relays_egress_approval() {
         let fixture = Fixture::new();
         let mut a = approval("unused");
-        a.operation.kind = kind.into();
+        a.operation.kind = "egress".into();
         a.operation.target = "alpha".into();
-        a.operation.parameters = BTreeMap::from([
-            ("request".into(), "request-1".into()),
-            ("repo".into(), "owner/repo".into()),
-            ("branch".into(), "main".into()),
-            ("expected_head".into(), "old".into()),
-            ("new_head".into(), "new".into()),
-            ("operation_digest".into(), "digest".into()),
-        ]);
+        a.operation.parameters = BTreeMap::from([("request".into(), "request-1".into())]);
         a.assertion = json!({"signature":"transport-only"});
         let expected =
             json!({"id":a.operation.id,"expires":a.operation.expires,"assertion":a.assertion});
         let called = std::rc::Rc::new(std::cell::Cell::new(false));
         let copy = called.clone();
-        EFFECT.with(|f| *f.borrow_mut() = Some(Box::new(move |action, value| {
-            if matches!(action, "panic_status" | "drop-status") { return Ok(Value::Null); }
-            assert_eq!(action, format!("relay-{kind}"));
-            assert_eq!(value["args"][0], "--approval");
-            let path = Path::new(value["args"][1].as_str().unwrap());
-            assert_eq!(path.file_name().unwrap(), format!("relay-{}.json", "01".repeat(32)).as_str());
-            let read = |p: &Path| -> Value { serde_json::from_slice(&fs::read(p).unwrap()).unwrap() };
-            assert_eq!(read(path), expected);
-            if kind == "egress" {
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |action, value| {
+                if matches!(action, "panic_status" | "drop-status") {
+                    return Ok(Value::Null);
+                }
+                assert_eq!(action, "relay-egress");
+                assert_eq!(value["args"][0], "--approval");
+                let path = Path::new(value["args"][1].as_str().unwrap());
+                assert_eq!(
+                    path.file_name().unwrap(),
+                    format!("relay-{}.json", "01".repeat(32)).as_str()
+                );
+                let read =
+                    |p: &Path| -> Value { serde_json::from_slice(&fs::read(p).unwrap()).unwrap() };
+                assert_eq!(read(path), expected);
                 assert_eq!(value["workspace"], "alpha");
                 assert_eq!(value["request"], "request-1");
-            } else {
-                assert_eq!(value["config"], "/etc/vegetableos/publisher/alpha.json");
-                let binding = Path::new(value["binding"].as_str().unwrap());
-                assert_eq!(binding, path.with_extension("binding.json"));
-                assert_eq!(read(binding), json!({"id":"request-1","repo":"owner/repo","branch":"main","expected_head":"old","new_head":"new","payload_digest":"digest"}));
-            }
-            copy.set(true);
-            Ok(Value::Null)
-        })));
-        let result = apply(a);
-        if kind == "publish" {
-            assert!(result.unwrap_err().contains("publisher is retired"));
-            assert!(!called.get());
-        } else {
-            result.unwrap();
-            assert!(called.get());
-        }
+                copy.set(true);
+                Ok(Value::Null)
+            }));
+        });
+        apply(a).unwrap();
+        assert!(called.get());
         assert!(
             !fixture
                 .0
@@ -2159,14 +2148,6 @@ mod tests {
                 .join(format!("relay-{}.json", "01".repeat(32)))
                 .exists()
         );
-    }
-    #[test]
-    fn apply_relays_egress_binding_and_approval() {
-        relay_apply("egress");
-    }
-    #[test]
-    fn apply_refuses_retired_publish_binding_and_approval() {
-        relay_apply("publish");
     }
     #[test]
     fn start_work_poll_does_not_take_operation_lock() {

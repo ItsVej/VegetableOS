@@ -19,7 +19,6 @@ test-support = []
 qrcode = { version = "0.14", default-features = false }
 veg-common = { workspace = true, features = ["authz"] }
 veg-broker = { path = "../veg-broker" }
-veg-publisher = { path = "../veg-publisher" }
 mdns-sd = { version = "0.17", default-features = false }
 serde_json.workspace = true
 serde.workspace = true

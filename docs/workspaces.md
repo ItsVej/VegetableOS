@@ -790,9 +790,9 @@ sum rounds up to GiB. Unknown or unbounded commitments refuse sizing. Machines b
 minimum of 1 CPU, 1 GiB RAM and 1 GiB workspace disk refuse creation.
 
 The workspace disk takes the largest whole GiB size admitted by the existing
-thin-pool projection, including metadata mappings, config headroom and publisher
-reservations. Pool alarms start at 80%; data or metadata reaching 85% refuses
-admission. Thin provisioning still requires monitoring: later writes and snapshots
+thin-pool projection, including metadata mappings, config headroom and retained
+[publisher volumes](operations/ledger.md#retained-publisher-data). Pool alarms start
+at 80%; data or metadata reaching 85% refuses admission. Thin provisioning still requires monitoring: later writes and snapshots
 consume physical space. Restore covers local disk only.
 
 Sizes are fixed at creation; there is no automatic resizing. A root-owned creation
@@ -804,8 +804,8 @@ to return the machine to normal; deletion removes its data and snapshots.
 
 Whole-machine disk sizing leaves only the remainder below the next whole GiB, so
 storage growth between preparation and approval can refuse the request. Prepare a
-fresh approval in that case. Filling the disk can also cause later snapshot or
-publisher admission to refuse; free space before retrying. Interrupted creation
+fresh approval in that case. Filling the disk can also cause later snapshot
+admission to refuse; free space before retrying. Interrupted creation
 records reserve the machine too: inspect partial state on the node and clean up
 through the normal node-local delete path before retrying.
 
@@ -839,7 +839,7 @@ workspace's existing network permissions. For a provider offering SSH on port
 port-22 destinations remain blocked.
 
 A key registered on a full Git account may also allow pushes; direct SSH follows
-that account's permissions, independently of VegetableOS's publisher. Choose a
+that account's permissions, independently of VegetableOS. Choose a
 read-only deploy key for clone-only access. A disk restore does not undo pushes
 or revoke the shared key.
 

@@ -5,13 +5,6 @@ export LC_ALL=C
 here=$(dirname "$0")
 fail=0
 . "$here/t3-units.sh"
-# First stable retires publisher, fleet CI and Vej without touching retained data.
-for unit in veg-publisher@.service veg-publisher-init@.service; do
-  [ "$(readlink "/usr/lib/systemd/system/$unit")" = /dev/null ] || { echo "$unit must be retired"; fail=1; }
-done
-for binary in veg-vej veg-vej-export veg-publisher; do
-  [ ! -e "/usr/bin/$binary" ] || { echo "$binary must not ship"; fail=1; }
-done
 # Migration is enabled explicitly; every reader is ordered behind it.
 migration=/usr/lib/systemd/system/vegetableos-ledger-migrate.service
 for setting in 'DefaultDependencies=no' 'Type=oneshot' 'RemainAfterExit=yes' 'ExecStart=/usr/bin/veg-node ledger migrate' 'User=root'; do

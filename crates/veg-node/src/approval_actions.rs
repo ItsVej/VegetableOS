@@ -259,10 +259,6 @@ fn stage_grant(
         .map_err(|e| e.to_string())
 }
 
-pub(super) fn publish(_config: &str, _binding: &str, _args: &[String]) -> Result<(), String> {
-    Err("The host publisher is retired. Use git and gh inside the workspace.".into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
