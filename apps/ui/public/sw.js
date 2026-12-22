@@ -42,6 +42,13 @@ function pushLink(value) {
     ? value
     : null;
 }
+const HUB = {
+  down: [
+    "Your hub is not answering",
+    "Check its power and network. If Canopy still opens, check your other machines.",
+  ],
+  back: ["Your hub is back", "It is answering again."],
+};
 self.addEventListener("push", (event) => {
   event.waitUntil(
     (async () => {
@@ -49,12 +56,26 @@ self.addEventListener("push", (event) => {
       try {
         payload = event.data.json();
       } catch {
-        return;
+        // Show something anyway: browsers may drop a subscription that receives silent messages.
       }
-      const url = pushLink(payload?.url);
-      if (!url) return;
+      const url = pushLink(payload?.url) ?? "/#monitoring";
+      const options = { data: { url }, icon: "/icon.svg" };
+      const hub = Object.hasOwn(HUB, payload?.hub) ? payload.hub : null;
+      if (hub) {
+        // Every machine reports the hub. Make one notification of it, and a sound only for news.
+        const shown = await self.registration.getNotifications({ tag: "hub" });
+        const [title, body] = HUB[hub];
+        const renotify = shown.every((notification) => notification.data?.hub !== hub);
+        return self.registration.showNotification(title, {
+          ...options,
+          body,
+          data: { url, hub },
+          tag: "hub",
+          renotify,
+        });
+      }
       const title = url.startsWith("/#approvals-") ? "Approval needs attention" : "Fleet needs attention";
-      await self.registration.showNotification(title, { data: { url }, icon: "/icon.svg" });
+      return self.registration.showNotification(title, options);
     })(),
   );
 });

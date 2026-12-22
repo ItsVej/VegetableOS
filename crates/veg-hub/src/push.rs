@@ -27,6 +27,8 @@ use std::{
 mod encryption;
 
 type Result<T> = std::result::Result<T, io::Error>;
+/// Push services refuse signatures that last longer than a day.
+const HUB_MESSAGE_LIFETIME: u64 = 23 * 3600;
 fn invalid() -> io::Error {
     io::Error::other("invalid or unavailable push state")
 }
@@ -107,14 +109,8 @@ impl Subscription {
         }
         let url = url::Url::parse(&self.endpoint).map_err(|_| invalid())?;
         let host = url.host_str().ok_or_else(invalid)?;
-        let known = matches!(
-            host,
-            "fcm.googleapis.com" | "updates.push.services.mozilla.com" | "web.push.apple.com"
-        ) || host.strip_suffix(".notify.windows.com").is_some_and(|s| {
-            !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        });
         if url.scheme() != "https"
-            || !known
+            || !veg_common::push::known_host(host)
             || url.port_or_known_default() != Some(443)
             || !url.username().is_empty()
             || url.password().is_some()
@@ -320,7 +316,44 @@ impl Push {
             self.save(&s).inspect_err(|_| self.failure())
         }
     }
-    fn authorization(&self, audience: &str, time: u64) -> Result<String> {
+    /// Messages about this hub itself. Members keep them, because a dead hub cannot send any.
+    pub fn hub_messages(&self) -> Result<veg_common::push::HubMessages> {
+        // Never wait for a slow delivery: members would take the silence for a dead hub.
+        let devices = self
+            .stored
+            .try_lock()
+            .map_err(|_| invalid())?
+            .devices
+            .clone();
+        let build = |hub: &str| -> Vec<_> {
+            let payload =
+                serde_json::json!({"title":"Fleet needs attention","url":"/#monitoring","hub":hub});
+            devices
+                .values()
+                .filter_map(|sub| {
+                    let url = self.checked_url(sub).ok()?;
+                    let (public, auth) =
+                        (decode(&sub.keys.p256dh).ok()?, decode(&sub.keys.auth).ok()?);
+                    Some(veg_common::push::Message {
+                        authorization: self
+                            .authorization(
+                                &url.origin().ascii_serialization(),
+                                now() + HUB_MESSAGE_LIFETIME,
+                            )
+                            .ok()?,
+                        url: url.into(),
+                        body: encryption::encrypt(payload.to_string().as_bytes(), &public, &auth)
+                            .ok()?,
+                    })
+                })
+                .collect()
+        };
+        Ok(veg_common::push::HubMessages {
+            down: build("down"),
+            back: build("back"),
+        })
+    }
+    fn authorization(&self, audience: &str, expires: u64) -> Result<String> {
         let subject = self
             .subject
             .lock()
@@ -329,7 +362,7 @@ impl Push {
             .ok_or_else(invalid)?;
         let header = B64.encode(br#"{"typ":"JWT","alg":"ES256"}"#);
         let claims = B64.encode(
-            serde_json::to_vec(&serde_json::json!({"aud":audience,"exp":time+3600,"sub":subject}))
+            serde_json::to_vec(&serde_json::json!({"aud":audience,"exp":expires,"sub":subject}))
                 .map_err(|_| invalid())?,
         );
         let input = format!("{header}.{claims}");
@@ -370,7 +403,8 @@ impl Push {
                 failed = true;
                 continue;
             };
-            let Ok(authorization) = self.authorization(&url.origin().ascii_serialization(), now())
+            let Ok(authorization) =
+                self.authorization(&url.origin().ascii_serialization(), now() + 3600)
             else {
                 self.failure();
                 failed = true;

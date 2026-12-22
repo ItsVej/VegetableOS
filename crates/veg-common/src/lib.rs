@@ -44,6 +44,8 @@ pub mod tunnel;
 
 pub mod monitoring;
 
+pub mod push;
+
 pub mod release;
 
 pub mod template_store;

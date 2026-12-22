@@ -63,6 +63,7 @@ pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>
                 post(ledger).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
             )
             .route("/nodes/{id}/metrics", post(metrics))
+            .route("/nodes/{id}/hub-messages", post(hub_messages))
             .route("/nodes/{id}/requests", post(request))
             .route("/nodes/{id}/workspace-template", get(template_index))
             .route("/nodes/{id}/workspace-template/{part}", get(template_part)),
@@ -194,6 +195,24 @@ async fn renew(
     let hub = adoption.ok_or(StatusCode::NOT_FOUND)?;
     let issued = crate::adopt::renew(hub, &id, &presented.0).await?;
     Ok(axum::Json(issued))
+}
+/// Members ask every minute. The answer doubles as proof that the hub still works.
+async fn hub_messages(
+    State(c): State<Connection>,
+    Path(id): Path<String>,
+) -> Result<axum::Json<veg_common::push::HubMessages>, StatusCode> {
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let Some(push) = c.inbox.lock().await.push.clone() else {
+        return Ok(axum::Json(veg_common::push::HubMessages::default()));
+    };
+    tokio::task::spawn_blocking(move || push.hub_messages())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .map(axum::Json)
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)
 }
 async fn telemetry(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
     submit(c, id, body, false).await
