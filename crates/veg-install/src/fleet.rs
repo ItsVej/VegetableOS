@@ -124,7 +124,7 @@ impl Handoff {
             .machine_override(serial, dmi)?
             .and_then(|o| o.storage.as_ref())
         {
-            config.install.storage = storage.clone();
+            config.install.storage = Some(storage.clone());
         }
         config.machine.role = if hub { Role::Hub } else { Role::Node };
         let state = State {

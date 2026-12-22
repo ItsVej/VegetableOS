@@ -433,7 +433,7 @@ lsblk --json --bytes --paths --tree --output NAME,TYPE,SIZE,SERIAL,FSTYPE,PTTYPE
   used after the same re-check. If poweroff itself
   fails, the installer stays stopped forever. Dry runs never write or power off.
 
-After selection, the invocation on disks >= 167 GiB (default sizing) is:
+After selection, the invocation on a disk of 167 GiB or more is (44G from 111 GiB):
 
 ```sh
 bootc install to-disk --wipe --bootloader systemd --filesystem ext4 \
@@ -769,8 +769,8 @@ recovery and read-only media limitations. Node adoption remains Phase 8 work.
 
 ## Installed root and workspace pool (#VOBP3T10)
 
-The live installer uses bootc 1.17.1's supported `install to-disk --root-size
-100G` on disks >= 167 GiB. After bootc finalizes and unmounts the target, it
+The live installer uses bootc 1.17.1's supported `install to-disk --root-size`,
+with 100G on disks of at least 167 GiB and 44G from 111 GiB. After bootc finalizes and unmounts the target, it
 verifies the BIOS/ESP/root GPT layout and ext4 root, then appends a Linux LVM partition
 named `vegetableos-pool` using sfdisk. Read-back requires unchanged BIOS/ESP/root
 entries, the exact root size, a pool of at least 64 GiB filling the free tail,
@@ -780,7 +780,7 @@ The 3 GiB boot/alignment allowance makes the threshold conservative. The boot
 path remains UEFI with systemd-boot; bootc also allocates its 1 MiB BIOS-type
 GPT entry.
 
-Supported disks from 64 GiB to below the threshold install with a whole-disk OS
+Disks from 64 to 111 GiB install with a whole-disk OS
 root and **no workspace pool**, reported on screen and serial. Personal configs
 can set a strict versioned root size; the threshold follows that size. Details:
 [personalised installation](../docs/personalised-install-reference.md#root-and-workspace-pool-sizing).
@@ -792,7 +792,8 @@ whole-disk installs require a deliberate reinstall or separate storage, not an
 update-time repartition.
 
 Installer S18 boots a 200 GiB target (100 GiB root, roughly 98 GiB blank pool),
-provisions twice without a device path and checks admission. S19 boots a 64 GiB
+provisions twice without a device path and checks admission. S18b does the same on
+a 120 GB disk with a 44 GiB root. S19 boots a 64 GiB
 target and checks the no-pool report and refusal. S1–S17 remain in the suite.
 
 ### Owner account and operator shell (decision 55)

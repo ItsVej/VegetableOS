@@ -60,17 +60,13 @@ change invalidates the acknowledgement. See [hub bootstrap](runbooks/hub-bootstr
 
 ## Root and workspace pool sizing
 
-The default layout is a **100 GiB ext4 root**, bootc's BIOS partition and 2 GiB ESP, and all remaining
-space in a blank GPT Linux LVM partition with PARTLABEL `vegetableos-pool`.
-A pool is reserved only when the disk is at least **167 GiB**: root + a minimum
-**64 GiB** pool + **3 GiB** for the BIOS partition, ESP, GPT and alignment.
-Otherwise bootc uses the whole disk for the OS, with **no workspace pool**. The 64 GiB minimum for
-install-target selection still applies, including largest internal SSD. This
-keeps small host-only installations working without promising workspace capacity.
+The installer picks the sizes from the disk: see the table in
+[storage pool](storage-pool.md). A pool is reserved only when the disk has room for
+the OS root, a **64 GiB** pool and **3 GiB** for the BIOS partition, 2 GiB ESP, GPT
+and alignment. Otherwise the OS gets the whole disk, with **no workspace pool**.
 The live screen, wizard review and `veg iso inspect` explain the rule.
 
-Old configs use the default. Optional strict, versioned overrides accept root
-sizes from 32 through 1024 GiB. In v1:
+To choose the root yourself, from 32 through 1024 GiB, add this to a v1 config:
 
 ```toml
 [install.storage]
@@ -81,9 +77,9 @@ root_gib = 100
 For v2 use `[fleet.install.storage]`. A machine override may contain
 `[fleet.overrides.storage]` with the same two fields, alongside its existing
 `serial` or `dmi` selector; it replaces the fleet storage setting for that machine.
-The pool threshold is always `root_gib + 67` GiB (for example 115 GiB with a
-48 GiB root). Unknown fields/versions, missing fields and out-of-range sizes abort.
-The wizard uses the default; edit a saved config for an override and pass `--config`.
+Your size is used on every disk it applies to: the pool threshold is then
+`root_gib + 67` GiB (for example 115 GiB with a 48 GiB root). Unknown fields/versions, missing fields and out-of-range sizes abort.
+The wizard does not ask; edit a saved config for an override and pass `--config`.
 
 After boot the pool oneshot starts Incus, runs pool ensure and admits workspaces
 only for the signature-free partition created by this installer, identified by its
@@ -320,8 +316,7 @@ rejected** because their internal/non-hotplug status cannot be proved reliably.
 **Native NVMe multipath devices are always rejected** because their virtual
 `nvme-subsystem` path cannot prove physical internal ancestry. Missing safety facts
 exclude a candidate. The disk must be at least **64 GiB**, the installer's existing
-minimum for the host OS. A default workspace pool requires **167 GiB** total;
-smaller disks install with **no workspace pool**.
+minimum for the host OS. Workspaces need **111 GiB**, such as a 120 GB drive.
 
 No candidate or a near-tie aborts visibly; there is no fallback. **A disk that is
 excluded only because a safety fact could not be proved also aborts the target when

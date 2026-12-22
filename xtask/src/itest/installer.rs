@@ -122,7 +122,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if args == ["--dry-run"] {
         println!(
-            "Installer suite S1–S20c: S20-reinstall-existing-pool, S20b-reinstall-largest-wipe and S20c-reinstall-rule-wipe reinstall S18 with serial, largest+wipe and rule+wipe targets; assert live boot and zram swap with fstab-generator masked; prove old pool signatures are gone and installed lvm.conf has no live override; then reboot again to prove thin pool auto-activation. Bench Docker/KVM required; no VM started."
+            "Installer suite S1–S20c: S18b installs on a 120 GB disk with a 44 GiB root and a pool; S20-reinstall-existing-pool, S20b-reinstall-largest-wipe and S20c-reinstall-rule-wipe reinstall S18 with serial, largest+wipe and rule+wipe targets; assert live boot and zram swap with fstab-generator masked; prove old pool signatures are gone and installed lvm.conf has no live override; then reboot again to prove thin pool auto-activation. Bench Docker/KVM required; no VM started."
         );
         return Ok(());
     }

@@ -71,7 +71,7 @@ fn collect(request: Request, root: &Path, now: u64, key: &str) -> Result<Copy> {
             },
             install: Install {
                 target: Target::Blank(Blank::Blank),
-                storage: veg_common::install_config::Storage::default(),
+                storage: None,
             },
             network: Network { wifi: wifi(root) },
             naming: veg_common::install_config::fleet::Naming::default(),

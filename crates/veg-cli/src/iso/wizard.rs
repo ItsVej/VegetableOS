@@ -12,7 +12,7 @@ use std::{
 use veg_common::{
     install_config::{
         Adoption, Blank, Bus, Cloudflare, DiskRule, Install, InstallConfig, Largest, LargestTarget,
-        Machine, Network, Owner, Role, RuleTarget, Secret, SerialTarget, Target, Wifi,
+        Machine, Network, Owner, Role, RuleTarget, Secret, SerialTarget, Storage, Target, Wifi,
     },
     validation::{
         owner_keys, public_key, safe_text, valid_disk_sizes, valid_github, valid_hostname,
@@ -686,7 +686,7 @@ fn target_for(current: Option<&Target>, fleet: bool) -> Result<Target> {
             3 => {
                 note(
                     "Permanent data loss",
-                    "At install time, the largest internal SSD of at least 64 GiB will be erased, including all files and OSes. Unplug all external storage first. USB, removable, hotplug and live-media disks are excluded. Any attached Thunderbolt/USB4 device beyond host routers aborts. No candidate or disks within 2% of the largest abort. Default storage: 100 GiB root and at least 64 GiB pool on disks >= 167 GiB. Smaller disks install with NO workspace pool. No restore can undo this install.",
+                    "At install time, the largest internal SSD of at least 64 GiB will be erased, including all files and OSes. Unplug all external storage first. USB, removable, hotplug and live-media disks are excluded. Any attached Thunderbolt/USB4 device beyond host routers aborts. No candidate or disks within 2% of the largest abort. No restore can undo this install.",
                 )?;
                 if !erase_gate("the largest internal SSD on each machine")? {
                     continue;
@@ -702,7 +702,7 @@ fn target_for(current: Option<&Target>, fleet: bool) -> Result<Target> {
             1 => {
                 note(
                     "This erases a disk",
-                    "The disk with this serial will be erased, even if it holds data.\nDefault storage: 100 GiB root and at least 64 GiB pool on disks >= 167 GiB. Smaller disks install with NO workspace pool. No restore can undo this install.\nFind its serial on the target: lsblk -b -o NAME,MODEL,SERIAL,SIZE,TRAN",
+                    "The disk with this serial will be erased, even if it holds data.\nNo restore can undo this install.\nFind its serial on the target: lsblk -b -o NAME,MODEL,SERIAL,SIZE,TRAN",
                 )?;
                 let serial = ask(
                     "Exact target disk serial",
@@ -724,7 +724,7 @@ fn target_for(current: Option<&Target>, fleet: bool) -> Result<Target> {
             _ => {
                 note(
                     "This erases a disk",
-                    "The matching internal disk will be erased, including all files and OSes.\nDefault storage: 100 GiB root and at least 64 GiB pool on disks >= 167 GiB. Smaller disks install with NO workspace pool. No restore can undo this install. More than one match aborts the install.\nFind values on the target: lsblk -b -o NAME,MODEL,SERIAL,SIZE,TRAN",
+                    "The matching internal disk will be erased, including all files and OSes.\nNo restore can undo this install. More than one match aborts the install.\nFind values on the target: lsblk -b -o NAME,MODEL,SERIAL,SIZE,TRAN",
                 )?;
                 let (bus, min, max, model) = rule_fields(current)?;
                 if !erase_gate(&format!(
@@ -1199,7 +1199,10 @@ fn review(c: &InstallConfig, iso: &Path, out: &Path, save: Option<&Path>) -> Str
         "Install      {}",
         target_summary(&c.install.target)
     ));
-    lines.push(format!("Storage      {}", c.install.storage.summary()));
+    lines.push(format!(
+        "Storage      {}",
+        Storage::summary(c.install.storage.as_ref())
+    ));
     lines.push(match &c.network.wifi {
         None => "Network      Ethernet (DHCP)".into(),
         Some(w) => format!(
@@ -1524,7 +1527,7 @@ pub(super) fn run(
     };
     let initial_owner = owner_for(None, plain, fleet_mode)?;
     let install = Install {
-        storage: veg_common::install_config::Storage::default(),
+        storage: None,
         target: target_for(None, fleet_mode)?,
     };
     let initial_network = network(None)?;

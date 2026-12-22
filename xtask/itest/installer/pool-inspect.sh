@@ -11,13 +11,14 @@ lsblk --json --bytes --paths --tree --output PATH,TYPE,PKNAME,SIZE,PARTLABEL,PAR
 cat /run/pool-disks.json
 root=$(jq -r '[.. | objects | select(.type? == "part" and (.mountpoints | index("/sysroot"))) | .path] | if length == 1 then .[0] else error("root identity") end' /run/pool-disks.json)
 root_size=$(lsblk -bdno SIZE "$root")
-if [[ $root_size == 107374182400 ]]; then
+if [[ $root_size == $((100 << 30)) || $root_size == $((44 << 30)) ]]; then
   pool=$(jq -r '[.. | objects | select(.partlabel? == "vegetableos-pool") | .path] | if length == 1 then .[0] else error("pool identity") end' /run/pool-disks.json)
   [[ $(lsblk -dno PKNAME "$root") == "$(lsblk -dno PKNAME "$pool")" ]]
   [[ $(lsblk -dno PARTTYPE "$pool") == e6d6d379-f507-44c2-a23c-238f2a3df928 ]]
-  # 200 GiB less 100 GiB root and ESP/GPT/alignment, with no filesystem.
+  # The rest of the disk less ESP, GPT and alignment, with no filesystem.
   bytes=$(lsblk -bdno SIZE "$pool")
-  [[ $bytes -ge 104152956928 && $bytes -lt 107374182400 ]]
+  rest=$(($(lsblk -bdno SIZE "/dev/$(lsblk -dno PKNAME "$root")") - root_size))
+  [[ $bytes -ge $((64 << 30)) && $bytes -ge $((rest - (3 << 30))) && $bytes -lt $rest ]]
   systemctl start vegetableos-auto-pool.service
   grep -qx "pool: ready" /var/lib/vegetableos/pool-result
   incus storage show workspaces
@@ -27,7 +28,7 @@ if [[ $root_size == 107374182400 ]]; then
   grep -qx 'POOL-UNCHANGED: workspaces; no changes' /run/pool-unchanged.log
   veg-node pool admit | grep '^POOL-ADMIT:'
   lvcreate -V 1G -T veg-workspaces/IncusThinPool -n reinstall-sentinel
-  echo S18-POOL-BOOT-ENSURE-PASS
+  echo "S18-POOL-BOOT-ENSURE-PASS root=$((root_size >> 30))"
 else
   [[ $root_size -ge 64424509440 && $root_size -lt 68719476736 ]]
   jq -e '[.. | objects | select(.partlabel? == "vegetableos-pool")] | length == 0' /run/pool-disks.json

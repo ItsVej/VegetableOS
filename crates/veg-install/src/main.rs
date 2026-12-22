@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use veg_common::install_config::fleet::MediaConfig;
+use veg_common::install_config::{Storage, fleet::MediaConfig};
 use veg_install::{
     Device, Snapshot, boot_device, firstboot, parse_cmdline, select, select_fleet, select_target,
 };
@@ -328,12 +328,13 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
             MediaConfig::Fleet(c) => veg_install::fleet_override(&snapshot, c, dmi, &boot.name)
                 .map_err(|e| e.to_string())?
                 .and_then(|o| o.storage.clone())
-                .unwrap_or_else(|| c.fleet.install.storage.clone()),
+                .or_else(|| c.fleet.install.storage.clone()),
         },
-        _ => veg_common::install_config::Storage::default(),
+        _ => None,
     };
-    storage.validate()?;
-    let root_gib = storage.root_size(disk.size);
+    let storage = storage.as_ref();
+    storage.map_or(Ok(()), Storage::validate)?;
+    let root_gib = Storage::root_size(storage, disk.size);
     let config_target = match (&config, &boot) {
         (Some(c), Some(boot)) => Some(match &c.parsed {
             MediaConfig::Single(c) => &c.install.target,
@@ -372,15 +373,16 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
             }
         ))
     ));
-    log(&format!("Storage plan: {}", storage.summary()));
     if let Some(root) = root_gib {
         log(&format!(
-            "Reserving {root} GiB OS root; remaining space for blank vegetableos-pool. Pool setup runs automatically after boot"
+            "Storage plan: {root} GiB for the OS, about {} GiB for workspaces.",
+            (disk.size >> 30).saturating_sub(root + 2)
         ));
     } else {
-        log(
-            "NO workspace pool: disk too small for configured root + 64 GiB pool + 3 GiB boot headroom. Installing whole-disk OS root; workspaces unavailable until separate storage is provisioned.",
-        );
+        log(&format!(
+            "NO workspace pool: disk too small. The OS gets the whole disk, and this machine cannot run workspaces. Sizes: {}.",
+            Storage::summary(storage)
+        ));
     }
     SELECTED.store(true, Ordering::SeqCst);
     log(&format!("Candidate disks: {candidates}"));

@@ -13,11 +13,12 @@ base=(-accel kvm -machine q35 -cpu host -m 6144 -smp 4 -display none -monitor no
 kargs=$(mtype -i /work/efiboot.img ::/loader/entries/veg-install.conf | sed -n 's/^options //p')
 [[ -n $kargs ]]
 kargs+=" veg.abort_wait=0"
-for spec in '18 200' '19 64'; do
-  read -r number size <<< "$spec"
+# Name, disk, OS root in GiB. S18b is a drive sold as 120 GB, the smallest that can hold a pool.
+for spec in '18 200G 100' '18b 120034123776 44' '19 64G 0'; do
+  read -r number size root <<< "$spec"
   scenario=S${number}-install-reserved-pool
-  [[ $number == 18 ]] || scenario=S19-small-disk-no-pool
-  qemu-img create -q -f qcow2 "s$number.qcow2" "${size}G"
+  [[ $root != 0 ]] || scenario=S19-small-disk-no-pool
+  qemu-img create -q -f qcow2 "s$number.qcow2" "$size"
   cp "$ovmf/OVMF_VARS.fd" "s$number.vars"
   target=(-drive if=none,id=A,format=qcow2,file="s$number.qcow2" -device ide-hd,drive=A,bus=ide.0,serial="POOL-TARGET-$number",rotation_rate=1)
   timeout --foreground -k 30 1200 qemu-system-x86_64 "${base[@]}" \
@@ -26,9 +27,9 @@ for spec in '18 200' '19 64'; do
     -kernel /work/pxe/vmlinuz -initrd /work/pxe/initrd.img \
     -append "$kargs" "${target[@]}"
   grep -q 'installation complete' "s$number.serial.log"
-  if [[ $number == 18 ]]; then
-    grep -q 'Reserved vegetableos-pool: GPT Linux LVM, blank signatures and root extent verified' s18.serial.log
-    grep -q -- '--root-size.*100G' s18.serial.log
+  if [[ $root != 0 ]]; then
+    grep -q 'Reserved vegetableos-pool: GPT Linux LVM, blank signatures and root extent verified' "s$number.serial.log"
+    grep -q -- "--root-size.*${root}G" "s$number.serial.log"
   else
     grep -q 'NO workspace pool: disk too small' s19.serial.log
     if grep -q -- '--root-size' s19.serial.log; then false; fi
@@ -37,7 +38,7 @@ for spec in '18 200' '19 64'; do
   timeout --foreground -k 30 600 qemu-system-x86_64 "${base[@]}" \
     -serial file:"s$number.boot.serial.log" -serial file:"s$number.drill.log" \
     -drive if=pflash,format=raw,file="s$number.vars" "${CREDS[@]}" "${target[@]}"
-  if [[ $number == 18 ]]; then grep -q '^S18-POOL-BOOT-ENSURE-PASS' s18.drill.log
+  if [[ $root != 0 ]]; then grep -q "^S18-POOL-BOOT-ENSURE-PASS root=$root" "s$number.drill.log"
   else grep -q '^S19-SMALL-NO-POOL-BOOT-PASS' s19.drill.log; fi
   res "$scenario" PASS
   if [[ $number == 18 ]]; then
@@ -83,7 +84,7 @@ PYCONFIG
       timeout --foreground -k 30 600 qemu-system-x86_64 "${base[@]}" \
         -serial file:"$prefix.boot.serial.log" -serial file:"$prefix.drill.log" \
         -drive if=pflash,format=raw,file=s18.vars "${CREDS[@]}" "${target[@]}"
-      grep -q '^S18-POOL-BOOT-ENSURE-PASS' "$prefix.drill.log"
+      grep -q '^S18-POOL-BOOT-ENSURE-PASS root=100' "$prefix.drill.log"
       # A second firmware boot must activate the fresh pool without pool ensure.
       creds /suite/reinstall-reboot.sh
       timeout --foreground -k 30 600 qemu-system-x86_64 "${base[@]}" \

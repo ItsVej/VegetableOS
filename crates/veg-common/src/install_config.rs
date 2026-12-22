@@ -75,8 +75,9 @@ pub struct Owner {
 #[serde(deny_unknown_fields)]
 pub struct Install {
     pub target: Target,
-    #[serde(default)]
-    pub storage: Storage,
+    /// Absent unless the owner chose a size: the installer then goes by the disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<Storage>,
 }
 /// Versioned disk layout shared by single-machine and fleet media.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -88,14 +89,17 @@ pub struct Storage {
 pub const POOL_LABEL: &str = "vegetableos-pool";
 pub const POOL_TYPE: &str = "e6d6d379-f507-44c2-a23c-238f2a3df928";
 pub const MIN_POOL_BYTES: u64 = 64 << 30;
-impl Default for Storage {
-    fn default() -> Self {
-        Self {
-            version: 1,
-            root_gib: 100,
-        }
-    }
-}
+/// Bootc's BIOS partition, 2 GiB ESP, GPT and alignment. The 2 GiB ESP is bootc 1.17.1's layout:
+/// re-check installer scenarios S18 and S18b whenever bootc is bumped, because a larger ESP would
+/// make a disk near the threshold fail after bootc has already written it.
+const BOOT_GIB: u64 = 3;
+/// The usual OS root, on disks with room for it and the smallest pool.
+const ROOT_GIB: u64 = 100;
+/// The OS root on smaller disks. One image takes 6.4 GiB, 3.9 of it the workspace template.
+/// 44 GiB hold three images that share nothing while an update is staged (19), the old and new
+/// template in Incus (8), a template the owner imported on the hub while it is replaced (8) and
+/// the journal at its limit (4). Two versions of a normal release take about half of that.
+const SMALL_ROOT_GIB: u64 = 44;
 impl Storage {
     /// # Errors
     /// Unknown versions and roots outside 32–1024 GiB are refused.
@@ -105,21 +109,37 @@ impl Storage {
         }
         Ok(())
     }
-    /// Three GiB cover bootc's BIOS partition, 2 GiB ESP, GPT and alignment. Small disks keep bootc's
-    /// whole-disk root rather than reserve an unusably small workspace pool. The 2 GiB ESP is
-    /// bootc 1.17.1's layout: re-check installer scenario S18 whenever bootc is bumped, because a
-    /// larger ESP would make a disk near the threshold fail after bootc has already written it.
+    /// The smallest disk, in GiB, that holds this root and a pool.
+    const fn threshold(root_gib: u64) -> u64 {
+        root_gib + BOOT_GIB + (MIN_POOL_BYTES >> 30)
+    }
+    /// The OS root in GiB when the disk also has room for a workspace pool. Without that room,
+    /// bootc gives the whole disk to the OS rather than reserve an unusably small pool.
     #[must_use]
-    pub fn root_size(&self, disk_bytes: u64) -> Option<u64> {
-        (self.validate().is_ok() && disk_bytes >= (self.root_gib + 67) << 30)
-            .then_some(self.root_gib)
+    pub fn root_size(chosen: Option<&Self>, disk_bytes: u64) -> Option<u64> {
+        let fits = |root: &u64| disk_bytes >= Self::threshold(*root) << 30;
+        match chosen {
+            Some(storage) => storage
+                .validate()
+                .ok()
+                .map(|()| storage.root_gib)
+                .filter(fits),
+            None => [ROOT_GIB, SMALL_ROOT_GIB].into_iter().find(fits),
+        }
     }
     #[must_use]
-    pub fn summary(&self) -> String {
+    pub fn summary(chosen: Option<&Self>) -> String {
+        if let Some(storage) = chosen {
+            return format!(
+                "{} GiB for the OS, the rest for workspaces; a disk below {} GiB gets no workspaces",
+                storage.root_gib,
+                Self::threshold(storage.root_gib)
+            );
+        }
         format!(
-            "{} GiB root + remaining blank workspace pool (minimum 64 GiB) on disks >= {} GiB; smaller disks: whole-disk root, NO workspace pool; minimum install disk 64 GiB",
-            self.root_gib,
-            self.root_gib + 67
+            "{ROOT_GIB} GiB for the OS ({SMALL_ROOT_GIB} GiB on a disk below {} GiB), the rest for workspaces; a disk below {} GiB gets no workspaces",
+            Self::threshold(ROOT_GIB),
+            Self::threshold(SMALL_ROOT_GIB)
         )
     }
 }
@@ -316,7 +336,9 @@ impl InstallConfig {
         {
             return Err("invalid owner GitHub username");
         }
-        self.install.storage.validate()?;
+        if let Some(storage) = &self.install.storage {
+            storage.validate()?;
+        }
         match &self.install.target {
             Target::Blank(_) => (),
             Target::Serial(t) if safe_text(&t.serial, 256) => (),

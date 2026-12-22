@@ -4,7 +4,7 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::Path,
 };
-use veg_common::install_config::{InstallConfig, fleet::MediaConfig};
+use veg_common::install_config::{InstallConfig, Storage, fleet::MediaConfig};
 mod device;
 use zeroize::Zeroizing;
 
@@ -533,7 +533,7 @@ fn inspect(path: &Path) -> Result<(), String> {
     match read_config(&mut file, &p)? {
         None => println!(
             "Generic installer; no vegos.toml.\n{}",
-            veg_common::install_config::Storage::default().summary()
+            Storage::summary(None)
         ),
         Some(text) => match MediaConfig::parse(&text)? {
             MediaConfig::Single(c) => println!("{}", summary(&c)),
@@ -543,7 +543,10 @@ fn inspect(path: &Path) -> Result<(), String> {
                     "Install target: {}",
                     wizard::target_summary(&c.fleet.install.target)
                 );
-                println!("Storage: {}", c.fleet.install.storage.summary());
+                println!(
+                    "Storage: {}",
+                    Storage::summary(c.fleet.install.storage.as_ref())
+                );
                 for o in &c.fleet.overrides {
                     if let Some(storage) = &o.storage {
                         println!(
@@ -552,7 +555,7 @@ fn inspect(path: &Path) -> Result<(), String> {
                                 .as_deref()
                                 .or(o.dmi.as_deref())
                                 .unwrap_or("unknown"),
-                            storage.summary()
+                            Storage::summary(Some(storage))
                         );
                     }
                     if let Some(target) = &o.target {
@@ -628,7 +631,7 @@ fn summary(c: &InstallConfig) -> String {
         c.network.wifi.is_some(),
         c.cloudflare.is_some(),
         c.adoption.is_some(),
-        c.install.storage.summary()
+        Storage::summary(c.install.storage.as_ref())
     )
 }
 fn split_setup_args(args: &[String]) -> Result<(Vec<String>, Vec<String>), String> {

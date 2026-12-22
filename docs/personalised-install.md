@@ -12,9 +12,7 @@ boot the PC you want to use as your hub. The same stick can add more PCs later.
   for Docker, KVM and disk space.
 - **Target computer.** Use a spare x86-64 PC with hardware virtualisation and
   UEFI boot enabled. For this installer, boot with Secure Boot off. Use an
-  internal drive of at least **167 GiB** for the default workspace storage
-  layout. Drives from **64 GiB** up to that threshold can install the OS
-  without the default workspace pool. See the [storage sizing reference](personalised-install-reference.md#root-and-workspace-pool-sizing).
+  internal drive of **120 GB** or more. See the [storage sizes](storage-pool.md).
 - **USB stick.** Use at least **8 GB**, with enough room for the ISO you build.
   Back it up. Writing the installer erases it.
 - **Owner access.** Have a Cloudflare-managed domain and access to its account

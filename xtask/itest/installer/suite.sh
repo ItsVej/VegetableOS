@@ -105,7 +105,7 @@ bash /suite/suite-s7.sh || exit 1
 bash /suite/suite-s8.sh || exit 1
 # The generic suite is complete. Release its successful scratch before the
 # personal installs; retain every disk if any generic scenario failed.
-if grep -q FAIL results.txt || [[ $(grep -c PASS results.txt) != 13 ]]; then exit 1; fi
+if grep -q FAIL results.txt || [[ $(grep -c PASS results.txt) != 14 ]]; then exit 1; fi
 rm -f s[1-8]*.qcow2 s[1-8]*.vars image-b.ext4 image-b.tar efiboot.img
 bash /suite/suite-personal.sh || exit 1
 bash /suite/suite-fleet.sh || exit 1
@@ -114,8 +114,8 @@ grep -q 'S12d-PINNED-HUB-PROOF:' s12-primitives.log || exit 1
 res S12b-duplicate-hub-preflight PASS
 res S12d-pinned-hub-identity PASS
 # Release earlier successful VM scratch before the largest-target installs.
-if grep -q FAIL results.txt || [[ $(grep -c PASS results.txt) != 21 ]]; then exit 1; fi
+if grep -q FAIL results.txt || [[ $(grep -c PASS results.txt) != 22 ]]; then exit 1; fi
 rm -f s9-personal.iso s12-personal.iso s*.qcow2 s*-stick.img
 bash /suite/suite-largest.sh || exit 1
 echo DONE
-if grep -q FAIL results.txt || [ "$(grep -c PASS results.txt)" != 26 ]; then exit 1; fi
+if grep -q FAIL results.txt || [ "$(grep -c PASS results.txt)" != 27 ]; then exit 1; fi
