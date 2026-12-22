@@ -1,0 +1,470 @@
+"""Faults a real fleet meets. Each drill breaks something, then only watches."""
+import json
+import os
+import random
+import re
+import shlex
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from vm import BenchError, PushService, install, log, wait
+
+ALL = {}
+
+
+def drill(function):
+    ALL[function.__name__.replace("_", "-")] = function
+    return function
+
+
+class Workspace:
+    """A real workspace on the first member, made from Canopy, with something writing in it."""
+
+    def __init__(self, fleet):
+        fleet.allow_owner_api()
+        answering(fleet, time.monotonic())
+        self.vm = fleet.members[0]
+        node = self.vm.sh("jq -r .node_id /var/lib/vegetableos/tls/local.json").strip()
+        path = f"/owner/nodes/{node}/workspaces"
+        # A machine that has just started still unpacks the template, and says so.
+        wait("the machine to be ready for a workspace", 600, lambda: fleet.request("POST", path, {
+            "name": "carrot", "vcpu": 2, "memory_gib": 2, "size_gib": 10, "t3_connect": False}, 900), 10)
+        for attempt in range(6):
+            try:
+                fleet.request("POST", f"{path}/carrot/start", None, 300)
+                break
+            except (BenchError, OSError):
+                if fleet.running != "base" or attempt == 5:
+                    raise
+                log("the installed hub hangs; restarting it by hand")  # See answering().
+                fleet.hub.sh("systemctl restart vegetableos-hub.service", 120)
+                answering(fleet, time.monotonic())
+                if "RUNNING" in self.vm.sh("incus list ws-carrot -f csv -c s"):
+                    break
+        fleet.forbid_owner_api()
+        self.sh("printf '[Service]\\nExecStart=/workspace/worker\\n[Install]\\nWantedBy=multi-user.target\\n' "
+                ">/etc/systemd/system/work.service; "
+                "printf '#!/bin/sh\\nwhile sleep 1; do date +%%s >>/workspace/work; sync /workspace/work; done\\n' "
+                ">/workspace/worker; chmod +x /workspace/worker; systemctl enable -q --now work.service")
+        self.boot, self.seen = self.boot_id(), []
+        self.intact()
+        log("a workspace is at work")
+
+    def sh(self, script, timeout=30):
+        return self.vm.sh(f"incus exec ws-carrot -- sh -c {shlex.quote(script)}", timeout)
+
+    def boot_id(self):
+        return self.sh("cat /proc/sys/kernel/random/boot_id").strip()
+
+    def intact(self, restarted=False):
+        """It runs and works on, by itself, and everything that was written is still there."""
+        def lines():
+            written = self.sh("cat /workspace/work").split("\n")
+            return written if len(written) > len(before) + 5 or written[:len(before)] != before else None
+        before = self.seen
+        after, _ = wait("the workspace to work on", 420, lines, 5)
+        if not all(re.fullmatch(r"\d{10}", line) for line in after[:-1]) or after[:len(before)] != before:
+            raise BenchError("the workspace lost or damaged work")
+        if not restarted and self.boot_id() != self.boot:
+            raise BenchError("the workspace restarted")
+        self.boot, self.seen = self.boot_id(), after[:-1]
+        return True
+
+
+def hub_pid(fleet):
+    return fleet.hub.sh("systemctl show -p MainPID --value vegetableos-hub.service").strip()
+
+
+@drill
+def hub_hang(fleet):
+    """The hub process stops making progress but stays alive, as on 1 December."""
+    wait("a healthy fleet", 240, fleet.all_fresh, 3)
+    before = hub_pid(fleet)
+    fleet.hub.sh(f"kill -STOP {before}")
+    log(f"hub process {before} is frozen")
+    started = time.monotonic()
+    wait("the hub to be replaced", 120, lambda: hub_pid(fleet) not in ("0", before))
+    replaced = time.monotonic() - started
+    since = time.monotonic()
+    wait("every machine to report to the new hub", 180, lambda: reporting_since(fleet, since), 2)
+    total = time.monotonic() - started
+    if replaced > 120:
+        raise BenchError(f"hub took {replaced:.0f}s to recover")
+    return {"hub_replaced_seconds": round(replaced), "all_reporting_seconds": round(total)}
+
+
+def reporting_since(fleet, moment):
+    """Every machine has reported to the hub since a moment of time.monotonic()."""
+    ages = fleet.report_ages()
+    return len(ages) == len(fleet.vms) and max(ages.values()) < time.monotonic() - moment
+
+
+@drill
+def certificates(fleet):
+    """Members keep working long after the 90-day certificate they joined with."""
+    def boot_after(days):
+        fleet.stop()
+        clock = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() + days * 86400))
+        fleet.start(["-rtc", f"base={clock}"])
+        log(f"it is now {fleet.members[0].sh('date -u +%F').strip()}")
+        return time.monotonic()
+    def certificate(vm):
+        return vm.python("import json,hashlib\n"
+                         "t=json.load(open('/var/lib/vegetableos/tls/local.json'))\n"
+                         "print(hashlib.sha256(bytes(t['client'])).hexdigest())").strip()
+    before = [certificate(vm) for vm in fleet.members]
+    moment = boot_after(65)
+    wait("every machine to report on day 65", 300, lambda: reporting_since(fleet, moment), 3)
+    # The first attempt waits 15 minutes, in case an update is about to be rolled back.
+    _, waited = wait("members to renew", 20 * 60,
+                     lambda: all(certificate(vm) != old for vm, old in zip(fleet.members, before)), 10)
+    log(f"both members renewed after {waited:.0f}s")
+    moment = boot_after(95)
+    wait("every machine to report on day 95", 300, lambda: reporting_since(fleet, moment), 3)
+    return {"renewed_after_seconds": round(waited), "reporting_on_day": 95}
+
+
+@drill
+def power_cuts(fleet):
+    """Pull the plug on random machines, sometimes during boot, always while they write."""
+    rounds, worst = 12, 0
+    dice = random.Random(1201)
+    work = Workspace(fleet)
+    for number in range(1, rounds + 1):
+        victims = dice.sample(fleet.vms, dice.randint(1, len(fleet.vms)))
+        for vm in victims:
+            vm.sh("mkdir -p /var/tmp/bench; (while :; do date +%s.%N >>/var/tmp/bench/log; "
+                  "sync -d /var/tmp/bench/log; done) >/dev/null 2>&1 &", check=False)
+        time.sleep(dice.uniform(1, 20))
+        for vm in victims:
+            vm.cut_power()
+            vm.start()
+            if dice.random() < 0.4:
+                time.sleep(dice.uniform(2, 25))
+                vm.cut_power()
+                vm.start()
+        moment = time.monotonic()
+        _, waited = wait("every machine to report again", 420, lambda: reporting_since(fleet, moment), 3)
+        worst = max(worst, waited)
+        log(f"round {number}/{rounds}: {', '.join(v.name for v in victims)} back in {waited:.0f}s")
+        work.intact(restarted=work.vm in victims)
+    return {"rounds": rounds, "slowest_recovery_seconds": round(worst)}
+
+
+@drill
+def hub_lost(fleet):
+    """The hub machine dies for good. The owner's phone must hear about it within ten minutes."""
+    service = PushService()
+    fleet.allow_owner_api()
+    fleet.request("POST", "/owner/push", fleet.owner.phone())
+    fleet.forbid_owner_api()
+    log("phone registered; waiting for members to collect their messages")
+    time.sleep(90)
+    before = len(service.calls)
+    fleet.hub.cut_power()
+    started = time.monotonic()
+    if len(service.calls) != before:
+        raise BenchError("something was sent while the hub still worked")
+    members = [vm.ip for vm in fleet.members]
+    _, waited = wait("a member to call the push service", 600,
+                     lambda: any(address in members for _, address in service.calls[before:]))
+    log(f"{service.calls[-1][1]} called the push service after {waited:.0f}s")
+    return {"alerted_after_seconds": round(time.monotonic() - started)}
+
+
+def answering(fleet, moment=None):
+    """Wait for a fleet that works. beta.23 and older can hang on any hub start; owners must
+    restart those by hand, so the drill does too, and says so."""
+    for attempt in range(12):
+        try:
+            wait("every machine to report", 150,
+                 lambda: reporting_since(fleet, moment) if moment else fleet.all_fresh(), 3)
+            if fleet.cookie:  # A restarted hub has forgotten the session.
+                fleet.sign_in()
+            return
+        except BenchError:
+            if fleet.running != "base" or attempt == 11:
+                raise
+            log("the installed hub hangs; restarting it by hand before the update")
+            fleet.hub.sh("systemctl restart vegetableos-hub.service", 120)
+            moment = time.monotonic()
+
+
+def updated(fleet, files):
+    """The owner approves a signed release from Canopy. Returns its digest."""
+    if not fleet.target:
+        raise BenchError("say which image to update to: --to=<name>, or --image=<name> for both")
+    answering(fleet)
+    name = fleet.files.derive(fleet.target, fleet.dir.name, files)
+    fleet.release(name, f"v0.2.0-bench.{int(time.time())}")
+    fleet.trust_bench_releases()
+    fleet.allow_owner_api()
+    answering(fleet, time.monotonic())  # Those restarted every machine's agent, and the hub.
+    fleet.approve_update()
+    return fleet.files.digest(name)
+
+
+@drill
+def update(fleet):
+    """An approved release reaches every machine, one at a time, and stays. Workspaces start again."""
+    answering(fleet)
+    work = Workspace(fleet)
+    measured = arrives(fleet, {"usr/share/bench-next": "next"})
+    work.intact(restarted=True)
+    return measured
+
+
+@drill
+def update_bad_network(fleet):
+    """One member downloads the release over a slow connection that also drops out."""
+    vm = fleet.members[0]
+    answering(fleet)
+    vm.netem("rate", "800kbit")
+
+    def drop():
+        wait("the member to download", 45 * 60, lambda: vm.sh("pgrep -f '[b]ootc switch'", check=False)[0] == 0, 5)
+        time.sleep(180)
+        vm.link(False)
+        time.sleep(150)
+        vm.link(True)
+    # Over a quarter of an hour at this speed.
+    return arrives(fleet, {"usr/share/bench-next": os.urandom(50 << 20).hex()}, drop)
+
+
+def arrives(fleet, files, meanwhile=lambda: None):
+    started = time.monotonic()
+    new = updated(fleet, files)
+    meanwhile()
+
+    def finished():
+        versions = fleet.versions()
+        if fleet.running == "base" and versions[fleet.hub.name] != new and min(fleet.report_ages().values()) > 300:
+            log("the installed hub hangs during its last update; restarting it by hand and approving again")
+            fleet.hub.sh("systemctl restart vegetableos-hub.service", 120)
+            answering(fleet, time.monotonic())
+            fleet.approve_update(new)
+        return set(versions.values()) == {new} and set(fleet.update_states().values()) == {"healthy"}
+    wait("every machine to run and keep the new version", 90 * 60 if fleet.running == "base" else 45 * 60, finished, 10)
+    seconds = time.monotonic() - started
+    for vm in fleet.vms:  # Kept means that another restart changes nothing.
+        fleet.reboot(vm)
+    if set(fleet.versions().values()) != {new}:
+        raise BenchError(f"a restart changed the version: {fleet.versions()}")
+    moment = time.monotonic()
+    wait("every machine to report", 300, lambda: reporting_since(fleet, moment), 3)
+    return {"fleet_updated_seconds": round(seconds)}
+
+
+def returns(fleet, vm, files, minutes, again=False):
+    """One machine gets a version that cannot work and must come back by itself."""
+    old = fleet.versions()[vm.name]
+    new = updated(fleet, files)
+    seconds = went_back(fleet, vm, old, new, minutes)
+    if again:  # The owner may think that it was bad luck. bootc still has that version.
+        fleet.trust_bench_releases()
+        answering(fleet, time.monotonic())
+        fleet.approve_update()
+        went_back(fleet, vm, old, new, minutes)
+    fleet.reboot(vm)
+    if fleet.versions()[vm.name] != old:
+        raise BenchError(f"{vm.name} tried the failed version again after a restart")
+    moment = time.monotonic()
+    wait("every machine to report", 300, lambda: reporting_since(fleet, moment), 3)
+    return {"returned_after_seconds": round(seconds)}
+
+
+def went_back(fleet, vm, old, new, minutes):
+    wait(f"{vm.name} to start the update", 30 * 60, lambda: fleet_state(vm) in ("restarting", "rollback_requested"), 2)
+    started = time.monotonic()
+    wait(f"{vm.name} to return to the version that worked", minutes * 60, lambda: fleet_state(vm) == "rolled_back", 5)
+    seconds = time.monotonic() - started
+    if fleet.versions()[vm.name] != old:
+        raise BenchError(f"{vm.name} runs {fleet.versions()[vm.name]}, not {old} (the update was {new})")
+    return seconds
+
+
+def fleet_state(vm):
+    return vm.sh("jq -r .state /var/lib/vegetableos/update.json", 10).strip()
+
+
+@drill
+def update_broken_hub(fleet):
+    """The new version boots, but its hub does not run."""
+    return returns(fleet, fleet.hub, {"usr/bin/veg-hub": "#!/bin/sh\nexit 1\n"}, 25)
+
+
+@drill
+def update_broken_boot(fleet):
+    """The new version's kernel panics on every start. The first machine to get it must recover alone."""
+    first = min(fleet.members, key=lambda vm: vm.sh(
+        "jq -r .node_id /var/lib/vegetableos/tls/local.json").strip())
+    measured = returns(fleet, first, {"usr/lib/systemd/systemd": "#!/bin/sh\nexit 1\n"}, 25, again=True)
+    panics = (fleet.dir / f"{first.name}.serial.log").read_text(errors="replace").count("Kernel panic - not syncing")
+    if panics != 2:
+        raise BenchError(f"the new version should have started twice, not {panics} times")
+    return measured
+
+
+@drill
+def hub_rebuilt(fleet):
+    """The hub's disk is gone. A member's copy and the owner's code make a blank machine the same hub."""
+    answering(fleet)
+    work = Workspace(fleet)
+    owner = fleet.owner_computer()
+
+    def copied(asked):
+        """Every member keeps a copy that is newer than this."""
+        wait("every member to keep a new recovery copy", 600, lambda: all(
+            int(vm.sh("stat -c %Y /var/lib/vegetableos/recovery-copy", 10)) >= asked for vm in fleet.members), 5)
+    asked = time.time()
+    code = re.search(r"recovery code: (\S+)", owner("recover", "code"))[1]
+    copied(asked)
+    running = [vm.boot_id() for vm in fleet.members]
+    fleet.hub.cut_power()
+    started = time.monotonic()
+    stick = fleet.dir / "recover.img"
+    stick.unlink(missing_ok=True)
+    log(owner("recover", "stick", "--from", fleet.members[0].ip, "--iso", f"/work/isos/{fleet.running}.iso",
+              "--out", str(stick), code=code))
+    (fleet.dir / "hub.install.log").unlink(missing_ok=True)
+    install(fleet.hub, stick)
+    stick.unlink()
+    fleet.hub.start()
+    moment = time.monotonic()
+    wait("every machine to report to the rebuilt hub", 900, lambda: reporting_since(fleet, moment), 3)
+    seconds = time.monotonic() - started
+    fleet.allow_owner_api()  # The same passkey signs in,
+    answering(fleet, time.monotonic())
+    node = fleet.hub.sh("cat /etc/hostname").strip()
+    fleet.request("POST", f"/owner/nodes/{node}/panic")
+    pending = fleet.request("POST", f"/owner/nodes/{node}/thaw")
+    fleet.approve(pending)  # and the new disk accepts what it approves.
+    if [vm.boot_id() for vm in fleet.members] != running:
+        raise BenchError("a member restarted; workspaces must keep running without the hub")
+    work.intact()
+    copied(time.time() - seconds)  # The new hub can be lost as well.
+    return {"hub_back_after_seconds": round(seconds)}
+
+
+# What must not grow while nobody looks: memory, files and threads of the long-running services, and disks.
+SAMPLE = """import json,os,subprocess
+out={}
+for unit in ('vegetableos-hub','vegetableos-fleet-agent'):
+    pid=subprocess.run(['systemctl','show','-p','MainPID','--value',unit+'.service'],capture_output=True,text=True).stdout.strip()
+    if pid in ('','0'): continue
+    status=dict(l.split(':',1) for l in open(f'/proc/{pid}/status'))
+    out[unit]={'pid':int(pid),'rss_kib':int(status['VmRSS'].split()[0]),'threads':int(status['Threads']),
+               'files':len(os.listdir(f'/proc/{pid}/fd'))}
+var=os.statvfs('/var')
+out['var_used_mib']=(var.f_blocks-var.f_bfree)*var.f_frsize>>20
+out['state_kib']=int(subprocess.run(['du','-sk','--total','/var/lib/vegetableos','/var/lib/vegetableos-hub'],
+                                    capture_output=True,text=True).stdout.split()[-2])
+out['failed']=subprocess.run(['systemctl','--failed','--no-legend','--plain'],capture_output=True,text=True).stdout.split('\\n')[:-1]
+print(json.dumps(out))"""
+# Gentle faults leave every process running, so that a slow leak can show.
+GENTLE = ["cable", "wifi", "canopy", "nothing"]
+ROUGH = ["hub-hang", "hub-crash", "agent-crash", "power", "reboot", "disk-full", *GENTLE[:2]]
+
+
+def inject(fleet, dice, what):
+    """One fault, over when this returns."""
+    vm = dice.choice(fleet.vms)
+    if what == "cable":
+        vm.link(False)
+        time.sleep(dice.uniform(5, 600))
+        vm.link(True)
+    elif what == "wifi":
+        vm.netem("loss", f"{dice.randint(5, 35)}%", "25%", "delay", f"{dice.randint(20, 300)}ms", "80ms")
+        time.sleep(dice.uniform(60, 900))
+        vm.netem_clear()
+    elif what == "hub-hang":
+        fleet.hub.sh(f"kill -STOP {hub_pid(fleet)}")
+    elif what == "hub-crash":
+        fleet.hub.sh(f"kill -KILL {hub_pid(fleet)}")
+    elif what == "agent-crash":
+        vm.sh("systemctl kill -s KILL vegetableos-fleet-agent.service")
+    elif what == "power":
+        for victim in dice.sample(fleet.vms, dice.randint(1, len(fleet.vms))):
+            victim.cut_power()
+            time.sleep(dice.choice([0, 0, 30]))
+            victim.start()
+            vm = victim
+    elif what == "reboot":
+        fleet.reboot(vm)
+    elif what == "disk-full":
+        vm.sh("fallocate -l $(( $(df --output=avail -B1 /var | tail -1) - 20971520 )) /var/tmp/bench-full", 60)
+        time.sleep(dice.uniform(60, 300))
+        vm.sh("rm -f /var/tmp/bench-full", 60)
+    return vm.name
+
+
+def visit(fleet):
+    """An owner opens Canopy: sign in and load what its screens load, all at once."""
+    if fleet.hub.sh("mountpoint -q /usr/bin/veg-hub", check=False)[0]:  # A reboot removed it.
+        fleet.allow_owner_api()
+    fleet.sign_in()
+    pages = ["status", "approvals", "nodes", "metrics", "updates", "recovery", "push", "models"] * 5
+    with ThreadPoolExecutor(10) as pool:
+        list(pool.map(lambda page: fleet.request("GET", f"/owner/{page}"), pages))
+    return "hub"
+
+
+@drill
+def soak(fleet):
+    """Days of faults without anyone stepping in: eight hours of bad network, then four of everything."""
+    hours = float(os.environ.get("SOAK_HOURS", "72"))
+    dice = random.Random(int(os.environ.get("SOAK_SEED", "72")))
+    answering(fleet)
+    work = Workspace(fleet)
+    started, faults, slowest, quiet = time.monotonic(), {}, 0, []
+    record = (fleet.dir / "soak.jsonl").open("a", buffering=1)
+    while (hour := (time.monotonic() - started) / 3600) < hours:
+        gentle = hour % 12 < 8
+        what = dice.choice(GENTLE if gentle else ROUGH)
+        started_before = work.vm.boot_id()
+        name = visit(fleet) if what == "canopy" else inject(fleet, dice, what)
+        moment = time.monotonic()
+        _, waited = wait(f"every machine to report after {what} on {name}", 420,
+                         lambda: reporting_since(fleet, moment), 2)
+        work.intact(restarted=work.vm.boot_id() != started_before)
+        faults[what] = faults.get(what, 0) + 1
+        slowest = max(slowest, waited)
+        samples = {vm.name: json.loads(vm.python(SAMPLE)) for vm in fleet.vms}
+        if failed := {name: sample["failed"] for name, sample in samples.items() if sample["failed"]}:
+            raise BenchError(f"services failed after {what}: {failed}")
+        record.write(json.dumps({"hour": round(hour, 2), "fault": what, "machine": name, "seconds": round(waited),
+                                 "samples": samples}) + "\n")
+        quiet.append((hour, samples))
+        time.sleep(dice.uniform(60, 600))
+    return {"hours": round(hour, 1), "faults": faults, "slowest_recovery_seconds": round(slowest), **leaks(quiet)}
+
+
+def leaks(samples):
+    """Growth per day of each service while the same process ran, and of every disk."""
+    runs, worst = {}, {"rss_kib": 0, "files": 0, "threads": 0}
+    for hour, machines in samples:
+        for name, sample in machines.items():
+            for unit in ("vegetableos-hub", "vegetableos-fleet-agent"):
+                if unit in sample:
+                    runs.setdefault((name, unit, sample[unit]["pid"]), []).append((hour, sample[unit]))
+    for (name, unit, _), points in runs.items():
+        points = [p for p in points if p[0] >= points[0][0] + 1]  # Caches fill in the first hour.
+        if len(points) < 6 or points[-1][0] - points[0][0] < 3:
+            continue
+        third = len(points) // 3
+        for key, limit in (("rss_kib", 32 * 1024), ("files", 40), ("threads", 20)):
+            median = [sorted(p[1][key] for p in part)[third // 2] for part in (points[:third], points[-third:])]
+            grown = median[1] - median[0]
+            worst[key] = max(worst[key], grown)
+            if grown > limit:
+                raise BenchError(f"{unit} on {name} leaks {key}: {median[0]} -> {median[1]}")
+    if not any(len(points) >= 6 and points[-1][0] - points[0][0] >= 4 for points in runs.values()):
+        raise BenchError("too short to see a leak: no service ran for four hours")
+    disks = {}
+    for name in samples[0][1]:
+        first, last = samples[len(samples) // 4], samples[-1]
+        days = max(last[0] - first[0], 1) / 24
+        disks[name] = round((last[1][name]["var_used_mib"] - first[1][name]["var_used_mib"]) / days)
+        if disks[name] > 250:
+            raise BenchError(f"/var on {name} grows {disks[name]} MiB a day")
+    return {"largest_growth": worst, "var_growth_mib_per_day": disks}

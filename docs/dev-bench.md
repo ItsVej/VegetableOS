@@ -48,6 +48,44 @@ cargo xtask itest pool
 cargo xtask devvm down
 ```
 
+### Break a fleet on purpose
+
+```sh
+# Three real installs from one stick, enrolled with a software passkey:
+cargo xtask itest fleet create --iso target/iso/vegetableos-live.iso
+# Freeze the hub, cut power, move the clock past 90 days, lose the hub:
+cargo xtask itest fleet drill hub-hang power-cuts certificates hub-lost
+# The same after updating the fleet to the image from `cargo xtask image`:
+cargo xtask itest fleet image candidate veg:dev
+cargo xtask itest fleet drill --image=candidate hub-hang
+# From the installed release to that image, as a signed release approved with the passkey:
+cargo xtask itest fleet drill --to=candidate update
+# The same over a member's slow connection that drops out:
+cargo xtask itest fleet drill --image=candidate update-bad-network
+# A new version whose hub or kernel cannot work must undo itself:
+cargo xtask itest fleet drill --image=candidate update-broken-hub update-broken-boot
+# The hub's disk dies; rebuild it from a member's copy and the recovery code:
+cargo xtask itest fleet image candidate veg:dev --iso target/iso/vegetableos-live.iso
+cargo xtask itest fleet drill --image=candidate hub-rebuilt
+# Three days of random faults, watching for leaks; the same seed repeats the same faults:
+SOAK_HOURS=72 SOAK_SEED=72 cargo xtask itest fleet drill --image=candidate soak
+```
+
+`cargo xtask itest fleet open --image=candidate` keeps a fleet running and serves
+its Canopy on loopback. Start a browser that finds it there, and sign in at
+<https://vegos.example.com/bench/sign-in>:
+
+```sh
+chromium --user-data-dir="$(mktemp -d)" --ignore-certificate-errors \
+  --host-resolver-rules='MAP vegos.example.com 127.0.0.1:8443'
+```
+
+To test updating from the last release, create the fleet in a checkout of that
+release and move its `target/itest/fleet` here. A drill passes only if the fleet
+recovers without help. Drills run on throwaway copies of the enrolled disks, on
+a LAN inside a container without internet access. They need 18 GiB of free
+memory and about 60 GiB of disk. Results are in `target/itest/fleet/drills/`.
+
 `iso` builds/checks the image and creates the generic live ISO. `itest installer`
 does that by default; `--iso` resolves relative paths against the repository root
 and must be an existing file under `_agent-work`, with no commas in its path.

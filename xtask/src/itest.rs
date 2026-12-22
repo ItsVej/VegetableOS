@@ -1,7 +1,8 @@
 //! Explicit, slow integration tests. Never included in the local check gate.
 pub mod containment2;
 pub mod drills;
-pub mod installer;
+pub mod fleet;
+mod installer;
 
 use std::{
     fs,
@@ -10,7 +11,7 @@ use std::{
 };
 
 pub const SUITE_IMAGE: &str = "vegetableos-itest:t14";
-const USAGE: &str = "usage: cargo xtask itest <drills-all [--hermetic|--dry-run]|multinode [--hermetic]|adoption-spoofing [--hermetic]|installer [--iso <path>|--dry-run]|smoke|pool|template|workspace|worktree|guest-mcp|restore|containment-1|containment-2|egress|owner-plane|t3-access|monitoring|changeset|recipe-codex|runner-escape [--dry-run]|garm [--dry-run]>\n  installer  Build the ISO (or use --iso), then run S1–S20c in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
+const USAGE: &str = "usage: cargo xtask itest <drills-all [--hermetic|--dry-run]|fleet <create|image|drill>|multinode [--hermetic]|adoption-spoofing [--hermetic]|installer [--iso <path>|--dry-run]|smoke|pool|template|workspace|worktree|guest-mcp|restore|containment-1|containment-2|egress|owner-plane|t3-access|monitoring|changeset|recipe-codex|runner-escape [--dry-run]|garm [--dry-run]>\n  installer  Build the ISO (or use --iso), then run S1–S20c in Docker/KVM\n  fleet      Break a disposable three-machine fleet and prove it recovers\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
 
 #[allow(clippy::too_many_lines)] // Closed suite dispatch stays in one match.
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -99,6 +100,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             Err("monitoring is a bench-only outline, not an executed integration test".into())
         }
         Some("installer") => installer::run(&args[1..]),
+        Some("fleet") => fleet::run(&args[1..]),
         Some("smoke") if args.len() == 1 => super::devvm::smoke(),
         Some("owner-plane") if args.len() == 1 => super::devvm::owner_plane_test(),
         Some("t3-access") if args.len() == 1 => super::devvm::t3_access_test(),
