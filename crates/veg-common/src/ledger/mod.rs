@@ -83,13 +83,6 @@ impl Ledger {
         Self::open_owned(path, (0, 0))
     }
 
-    /// Open an existing ledger without creating or migrating it.
-    /// # Errors
-    /// Rejects insecure paths and any schema version other than this binary's.
-    pub fn open_read_only(path: &Path) -> Result<Self, String> {
-        Self::open_read_only_owned(path, (0, 0))
-    }
-
     /// Read an existing host-component ledger with an explicit owner.
     /// Uses normal SQLite read-only WAL handling, never immutable=1 on live files.
     /// # Errors

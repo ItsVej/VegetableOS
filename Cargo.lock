@@ -2760,7 +2760,6 @@ dependencies = [
  "console",
  "crc32fast",
  "ctrlc",
- "fatfs",
  "percent-encoding",
  "rustix",
  "serde",
