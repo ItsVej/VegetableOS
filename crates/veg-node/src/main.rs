@@ -25,6 +25,7 @@ mod net;
 mod panic;
 mod peer_ssh;
 mod pool;
+mod recovery;
 mod repository_binding;
 mod repository_storage;
 mod snapshot;
@@ -78,6 +79,10 @@ fn main() -> std::process::ExitCode {
         dashboard_console::read().map(|text| println!("{text}"))
     } else if args == ["owner-bootstrap"] {
         bootstrap::run()
+    } else if let [command, key] = args.as_slice()
+        && command == "recovery-key"
+    {
+        recovery::set_key(key)
     } else if args == ["update-trial"] {
         trial::arm()
     } else if args == ["update-health"] {

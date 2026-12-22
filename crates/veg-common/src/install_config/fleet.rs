@@ -1,6 +1,7 @@
 //! V2 fleet media. There are exactly two valid states: a hub block, or a claim.
 use super::{
-    Cloudflare, Install, InstallConfig, Machine, Network, Owner, Role, Secret, Storage, Target,
+    Blank, Cloudflare, Install, InstallConfig, Machine, Network, Owner, Role, Secret, Storage,
+    Target,
 };
 use crate::validation::{safe_text, valid_hostname, valid_uuid};
 use serde::{Deserialize, Serialize};
@@ -14,11 +15,17 @@ pub struct FleetConfig {
     pub join: JoinCredential,
     pub hub: Option<Cloudflare>,
     pub claim: Option<Claim>,
+    /// Continue as this earlier hub instead of starting a new one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore: Option<Box<crate::recovery::Restore>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub id: String,
+    /// The public half of the owner's recovery code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<String>,
     pub owner: Owner,
     pub install: Install,
     #[serde(default)]
@@ -98,6 +105,7 @@ struct Version {
 }
 
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)] // One is read per stick.
 pub enum MediaConfig {
     Single(InstallConfig),
     Fleet(FleetConfig),
@@ -172,6 +180,20 @@ impl FleetConfig {
         }
         self.base("veg-validation".into(), self.hub.clone())
             .validate()?;
+        if self
+            .fleet
+            .recovery
+            .as_deref()
+            .is_some_and(|key| !crate::recovery::valid_public(key))
+        {
+            return Err("invalid public recovery key");
+        }
+        if let Some(restore) = &self.restore {
+            restore.validate()?;
+            if self.hub.is_none() {
+                return Err("a hub cannot be restored without its hub block");
+            }
+        }
         if let Some(pin) = &self.fleet.owner_passkey {
             pin.validate()?;
         }
@@ -246,6 +268,9 @@ impl FleetConfig {
         {
             return Ok(name.clone());
         }
+        if let Some(restore) = self.restore.as_ref().filter(|_| hub) {
+            return Ok(restore.hostname.clone());
+        }
         let model = slug(model);
         let suffix = if hub {
             "01".into()
@@ -263,6 +288,12 @@ impl FleetConfig {
         }
         let mut claimed = self.clone();
         claimed.hub = None;
+        // Members have no use for it, and with it a found stick could lock a forged copy.
+        claimed.fleet.recovery = None;
+        if claimed.restore.take().is_some() {
+            // Permission to erase a disk was for the new hub only.
+            claimed.fleet.install.target = Target::Blank(Blank::Blank);
+        }
         claimed.claim = Some(claim);
         claimed.validate()?;
         toml::to_string(&claimed)
@@ -323,7 +354,7 @@ fn slug(s: &str) -> String {
     }
 }
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Usable DMI identity; firmware placeholders never identify a machine.
 #[must_use]

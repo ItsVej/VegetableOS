@@ -196,6 +196,7 @@ fn extend_paths(spec: &mut Value) {
     spec["paths"]["/owner/nodes/{node}/t3-connect"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["workspace","enabled"],"properties":{"workspace":{"type":"string"},"enabled":{"type":"boolean"}}}}}});
     spec["paths"]["/owner/nodes/{node}/t3-connect"]["post"]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"object","required":["status","restart_required","message"],"properties":{"status":{"const":"applied"},"restart_required":{"type":"boolean"},"message":{"type":"string"}}}}});
     push_paths(spec);
+    recovery_paths(spec);
     spec["components"]["schemas"]["AccountRouting"] = json!({"type":"object","additionalProperties":false,"required":["enabled","subagents","ttl_minutes","rebind_on"],"properties":{"enabled":{"type":"boolean"},"subagents":{"type":"boolean"},"ttl_minutes":{"type":"integer","minimum":1,"maximum":1440},"rebind_on":{"enum":["quota","any"]}}});
     spec["paths"]["/owner/models"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
         ["properties"]["routing"] = json!({"$ref":"#/components/schemas/AccountRouting"});
@@ -334,6 +335,16 @@ fn response_schema(method: &str, path: &str) -> Value {
     }
 }
 
+fn recovery_paths(spec: &mut Value) {
+    let security = json!([{"AccessIdentity":[],"OwnerSession":[]}]);
+    spec["paths"]["/owner/recovery"]["get"] = json!({"security":security,"responses":{
+        "200":{"description":"The hub's locked recovery copy: when it was made, which members keep it, and why the last attempt failed, if it did. `saved_at` is null until the owner has a recovery code.","content":{"application/json":{"schema":{"type":"object","required":["saved_at","held_by","problem"],"properties":{"saved_at":{"type":["integer","null"],"minimum":0},"held_by":{"type":"array","items":{"type":"string"}},"problem":{"type":["string","null"]}}}}}},
+        "403":{"description":"Owner passkey session required"}}});
+    spec["paths"]["/owner/recovery/copy"]["get"] = json!({"security":security,"responses":{
+        "200":{"description":"The locked copy. Only the owner's recovery code opens it.","content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}},
+        "403":{"description":"Owner passkey session required"},
+        "404":{"description":"No copy yet"}}});
+}
 fn push_paths(spec: &mut Value) {
     for (method, path, schema) in [
         ("get", "/owner/push", Value::Null),

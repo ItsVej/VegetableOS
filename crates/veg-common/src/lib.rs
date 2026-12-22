@@ -104,3 +104,4 @@ pub mod workspace_ssh;
 pub mod t3_runtime;
 
 pub mod model_transport;
+pub mod recovery;

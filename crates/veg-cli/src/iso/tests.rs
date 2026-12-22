@@ -53,6 +53,10 @@ fn fixture_geometry(path: &Path, text: &str, sectors: u64, start: u64) -> Partit
         (1024, table.clone()),
         ((sectors - 33) * 512, table),
         (start * 512, fat::image(text).unwrap().to_vec()),
+        (
+            APPLICATION,
+            format!("VEGETABLEOS INSTALLER {INSTALLER}{}", " ".repeat(105)).into_bytes(),
+        ),
     ] {
         f.seek(SeekFrom::Start(at)).unwrap();
         f.write_all(&bytes).unwrap();
@@ -330,6 +334,9 @@ fn setup_hub_block_import_round_trips_into_fleet_media() {
     let fixture = include_str!("../../../veg-common/tests/fixtures/fleet-v2.toml");
     let mut fleet = veg_common::install_config::fleet::FleetConfig::parse(fixture).unwrap();
     let hub = fleet.hub.take().unwrap();
+    // With a recovery code of its own, nothing is added on the way to the stick.
+    let code = veg_common::recovery::code().unwrap();
+    fleet.fleet.recovery = Some(veg_common::recovery::public(&code).unwrap());
     let block = dir.path().join("hub.toml");
     fs::write(
         &block,
@@ -776,6 +783,33 @@ fn personalized_image_contains_only_bootstrap_hash_and_expiry() {
 }
 
 #[test]
+fn a_new_fleet_gets_a_recovery_code_once_and_the_stick_never_holds_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("generic.iso");
+    fixture(&input);
+    let text = include_str!("../../../veg-common/tests/fixtures/fleet-v2.toml");
+    let output = dir.path().join("fleet.iso");
+    let (partition, next) = personalize_text_deferred(&input, text, &output, |_, _| {}).unwrap();
+    let next = next.unwrap();
+    let code = next.split("recovery code: ").nth(1).unwrap();
+    let code = code.split_whitespace().next().unwrap();
+    let written = read_config(&mut File::open(&output).unwrap(), &partition)
+        .unwrap()
+        .unwrap();
+    assert!(!written.contains(code));
+    let MediaConfig::Fleet(config) = MediaConfig::parse(&written).unwrap() else {
+        panic!("fleet media");
+    };
+    assert_eq!(
+        config.fleet.recovery,
+        Some(veg_common::recovery::public(code).unwrap())
+    );
+    // Written again for another stick, the fleet keeps the code its owner already has.
+    let again = dir.path().join("again.iso");
+    let (_, next) = personalize_text_deferred(&input, &written, &again, |_, _| {}).unwrap();
+    assert!(next.is_none_or(|n| !n.contains("recovery code")));
+}
+#[test]
 fn device_without_root_returns_actionable_hint_before_local_or_remote_work() {
     if rustix::process::geteuid().is_root() {
         return;
@@ -832,4 +866,16 @@ fn maximum_hub_block_reserves_escaped_assistant_identity() {
             .remove("operator_access");
         assert!(block.len() > toml::to_string(&without).unwrap().len() + 2000);
     }
+}
+#[test]
+fn an_installer_that_does_not_know_these_settings_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let iso = dir.path().join("old.iso");
+    fixture(&iso);
+    validate_input(&iso).unwrap();
+    // Earlier installers had no name here.
+    let mut file = File::options().write(true).open(&iso).unwrap();
+    file.seek(SeekFrom::Start(APPLICATION)).unwrap();
+    file.write_all(&[b' '; 128]).unwrap();
+    assert!(validate_input(&iso).unwrap_err().contains("older"));
 }

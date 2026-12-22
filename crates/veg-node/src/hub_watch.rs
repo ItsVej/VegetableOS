@@ -23,12 +23,16 @@ enum Hub {
     /// Also when it closes the connection: that is how a hub dies in the middle of a request.
     Silent,
 }
-fn ask() -> Result<serde_json::Value, String> {
+/// The hub's locked recovery copy. Only the owner's code opens it, so any member may keep it.
+const COPY: &str = "/var/lib/vegetableos/recovery-copy";
+
+fn ask(copy: Option<&str>) -> Result<serde_json::Value, String> {
     let silent = || crate::telemetry::INCOMPLETE.to_owned();
     let (mut stream, node) =
         crate::telemetry::connect(Duration::from_secs(10)).map_err(|_| silent())?;
+    let has = copy.map(|c| format!("?copy={c}")).unwrap_or_default();
     let request = format!(
-        "POST /nodes/{node}/hub-messages HTTP/1.1\r\nHost: veg-hub.local\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "POST /nodes/{node}/hub-messages{has} HTTP/1.1\r\nHost: veg-hub.local\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
     stream.write_all(request.as_bytes()).map_err(|_| silent())?;
     crate::telemetry::receive(&mut stream)
@@ -39,7 +43,7 @@ pub(crate) fn answers() -> bool {
     if let Some(result) = crate::panic::effect("hub-answers", serde_json::Value::Null) {
         return result.is_ok();
     }
-    accepts(&ask())
+    accepts(&ask(None))
 }
 fn accepts(answer: &Result<serde_json::Value, String>) -> bool {
     answer
@@ -164,12 +168,29 @@ fn post(message: &Message) -> Result<bool, String> {
 }
 
 fn keep(kept: &Kept) -> Result<(), String> {
-    let path = Path::new(KEPT);
-    crate::init::safe_path(path)?;
     let bytes = serde_json::to_vec(kept).map_err(|e| e.to_string())?;
+    save(Path::new(KEPT), &bytes)
+}
+/// Fetch the hub's recovery copy when it has a newer one, and remember which one this is.
+fn keep_copy(ours: &mut Option<String>, current: Option<&str>) -> Result<(), String> {
+    let Some(current) = current.filter(|current| ours.as_deref() != Some(*current)) else {
+        return Ok(());
+    };
+    let answer = crate::telemetry::send("recovery-copy", &serde_json::json!({}))?;
+    let copy = veg_common::recovery::decode(answer["copy"].as_str().ok_or("no copy")?)?;
+    let digest = veg_common::identity::digest_hex(&copy);
+    if digest != current || !veg_common::recovery::is_locked(&copy) {
+        return Err("the hub made another copy meanwhile".into()); // Next minute, then.
+    }
+    save(Path::new(COPY), &copy)?;
+    *ours = Some(digest);
+    Ok(())
+}
+fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    crate::init::safe_path(path)?;
     let directory = path.parent().ok_or("no directory")?;
     let mut file = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
-    file.write_all(&bytes)
+    file.write_all(bytes)
         .and_then(|()| file.as_file().sync_all())
         .map_err(|e| e.to_string())?;
     file.persist(path).map_err(|e| e.to_string())?;
@@ -185,9 +206,20 @@ pub(crate) fn serve() {
         .unwrap_or_default();
     let mut saved: Option<(Instant, String)> = None;
     let mut watch = Watch::new(kept, Instant::now());
+    // On the hub's own disk a copy would die with it.
+    let is_hub = fs::read_to_string("/etc/vegetableos/role").is_ok_and(|role| role.trim() == "hub");
+    let mut copy = fs::read(COPY)
+        .ok()
+        .map(|bytes| veg_common::identity::digest_hex(&bytes));
     loop {
-        let hub = understand(ask());
+        let hub = understand(ask(copy.as_deref()));
         let silent = matches!(hub, Hub::Silent);
+        if !is_hub
+            && let Hub::Answers(Some(messages)) = &hub
+            && let Err(error) = keep_copy(&mut copy, messages.copy.as_deref())
+        {
+            eprintln!("recovery copy: {error}");
+        }
         watch.heard(hub, Instant::now());
         watch.send(post);
         // Signatures change every minute; save when something else does, and hourly.
@@ -218,6 +250,7 @@ mod tests {
         HubMessages {
             down: vec![message("down")],
             back: vec![message("back")],
+            copy: None,
         }
     }
     fn answers() -> Hub {

@@ -229,7 +229,11 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         }
         [action,file] if action == "pin-owner" => {
             let pin = serde_json::from_slice(&std::fs::read(file).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
-            enrolled_store()?.pin_owner(&pin).map_err(|e|e.to_string())?;
+            let mut store = enrolled_store()?;
+            // A setup that lost power pins the same owner once more.
+            if !store.export_owner().is_ok_and(|old| serde_json::json!(old) == serde_json::json!(pin)) {
+                store.pin_owner(&pin).map_err(|e|e.to_string())?;
+            }
             sync_owner()
         }
         [action,rp,origin] if action == "register-start" => {
