@@ -423,7 +423,8 @@ def consumed(vm):
 
 def freeze_and_thaw(fleet, node):
     """The machine itself checks the passkey before it resumes."""
-    fleet.request("POST", f"/owner/nodes/{node}/panic")
+    # After a hub restart, a machine is offline until it connects again.
+    wait("the machine to take the order", 90, lambda: [fleet.request("POST", f"/owner/nodes/{node}/panic")], 3)
     fleet.approve(fleet.request("POST", f"/owner/nodes/{node}/thaw"))
 
 
