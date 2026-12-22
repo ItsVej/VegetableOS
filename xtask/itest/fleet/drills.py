@@ -34,20 +34,11 @@ class Workspace:
         node = self.vm.sh("jq -r .node_id /var/lib/vegetableos/tls/local.json").strip()
         path = f"/owner/nodes/{node}/workspaces"
         # A machine that has just started still unpacks the template, and says so.
-        wait("the machine to be ready for a workspace", 600, lambda: fleet.request("POST", path, {
-            "name": "carrot", "vcpu": 2, "memory_gib": 2, "size_gib": 10, "t3_connect": False}, 900), 10)
-        for attempt in range(6):
-            try:
-                fleet.request("POST", f"{path}/carrot/start", None, 300)
-                break
-            except (BenchError, OSError):
-                if fleet.running != "base" or attempt == 5:
-                    raise
-                log("the installed hub hangs; restarting it by hand")  # See answering().
-                fleet.hub.sh("systemctl restart vegetableos-hub.service", 120)
-                answering(fleet, time.monotonic())
-                if "RUNNING" in self.vm.sh("incus list ws-carrot -f csv -c s"):
-                    break
+        self.ask(fleet, "incus list ws-carrot -f csv -c n", lambda: wait(
+            "the machine to be ready for a workspace", 600, lambda: fleet.request("POST", path, {
+                "name": "carrot", "vcpu": 2, "memory_gib": 2, "size_gib": 10, "t3_connect": False}, 300), 10))
+        self.ask(fleet, "incus list ws-carrot status=running -f csv -c n",
+                 lambda: fleet.request("POST", f"{path}/carrot/start", None, 300))
         fleet.forbid_owner_api()
         self.sh("printf '[Service]\\nExecStart=/workspace/worker\\n[Install]\\nWantedBy=multi-user.target\\n' "
                 ">/etc/systemd/system/work.service; "
@@ -56,6 +47,19 @@ class Workspace:
         self.boot, self.seen = self.boot_id(), []
         self.intact()
         log("a workspace is at work")
+
+    def ask(self, fleet, done, request):
+        for attempt in range(6):
+            try:
+                return request()
+            except (BenchError, OSError):
+                if fleet.running != "base" or attempt == 5:
+                    raise
+                log("the installed hub hangs; restarting it by hand")  # See answering().
+                fleet.hub.sh("systemctl restart vegetableos-hub.service", 120)
+                answering(fleet, time.monotonic())
+                if "ws-carrot" in self.vm.sh(done):
+                    return None
 
     def sh(self, script, timeout=30):
         return self.vm.sh(f"incus exec ws-carrot -- sh -c {shlex.quote(script)}", timeout)
@@ -67,8 +71,10 @@ class Workspace:
         """It runs and works on, by itself, and everything that was written is still there."""
         def lines():
             written = self.sh("cat /workspace/work").split("\n")
-            return written if len(written) > len(before) + 5 or written[:len(before)] != before else None
-        before = self.seen
+            # What it wrote before a restart does not show that it works again.
+            found.append(len(written))
+            return written if len(written) > found[0] + 5 or written[:len(before)] != before else None
+        before, found = self.seen, []
         after, _ = wait("the workspace to work on", 420, lines, 5)
         if not all(re.fullmatch(r"\d{10}", line) for line in after[:-1]) or after[:len(before)] != before:
             raise BenchError("the workspace lost or damaged work")
