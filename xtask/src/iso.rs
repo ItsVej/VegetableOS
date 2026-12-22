@@ -7,7 +7,7 @@ use std::{
 };
 
 const BUILDER: &str =
-    "fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80";
+    "fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c";
 const BUILD_SCRIPT: &str = include_str!("../../image/build-live-iso.sh");
 const USAGE: &str = "usage: cargo xtask iso [--image <image>] [--out <directory>]";
 
