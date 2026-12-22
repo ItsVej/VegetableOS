@@ -3,7 +3,7 @@ use crate::install_config::Owner;
 use std::{
     fs,
     io::Write,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
 };
 /// Public, root-owned account marker; contains no password or keys.
@@ -51,6 +51,28 @@ fn write(root: &Path, relative: &str, text: &str, mode: u32) -> Result<()> {
     let _ = fs::remove_file(temp);
     result
 }
+/// Power loss can stop useradd after it saved the account: it writes passwd first, then the
+/// password entry and the group, and makes the home last. Add whatever is missing.
+fn finish_account(
+    root: &Path,
+    name: &str,
+    gid: &str,
+    home: &str,
+    run: &mut impl FnMut(&str, &[&str]) -> Result<()>,
+) -> Result<()> {
+    run("groupadd", &["--force", "--gid", gid, name])?;
+    let shadow = fs::read_to_string(root.join("etc/shadow")).unwrap_or_default();
+    if !shadow.lines().any(|l| l.split(':').next() == Some(name)) {
+        run("pwconv", &[])?;
+    }
+    let made = fs::symlink_metadata(root.join(home.trim_start_matches('/')));
+    // An owner's existing home is never touched; useradd's own starts out as root's.
+    if made.map_or(true, |m| m.is_dir() && m.uid() == 0) {
+        let args = ["-d", "-o", name, "-g", name, "-m", "0700", home];
+        run("install", &args)?;
+    }
+    Ok(())
+}
 /// # Errors
 /// Refuses invalid names, system account collisions, command or filesystem errors.
 pub fn provision(
@@ -79,6 +101,9 @@ pub fn provision(
         let fields: Vec<_> = line.split(':').collect();
         if fields.len() != 7 || fields[2].parse::<u32>().unwrap_or(0) < 1000 || fields[5] != home {
             return Err("owner conflicts with existing account");
+        }
+        if configured(root).is_none() {
+            finish_account(root, name, fields[3], &home, run)?;
         }
     } else {
         run(
@@ -308,7 +333,6 @@ pub fn migrate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::MetadataExt;
     const KEY: &str =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
     #[test]
@@ -485,15 +509,27 @@ mod remediation_tests {
             ssh_keys: vec![],
             github: None,
         };
-        let mut applied = false;
+        let mut ran = Vec::new();
         provision(root, &owner, KEY, &mut |cmd: &str, args: &[&str]| {
             assert_ne!(cmd, "useradd");
             assert!(!(cmd == "usermod" && args == ["--lock", "devuser"]));
-            applied |= cmd == "sh";
+            ran.push(format!("{cmd} {}", args.join(" ")));
             Ok(())
         })
         .unwrap();
-        assert!(applied, "the supplied hash must reach chpasswd");
+        assert!(
+            ran.iter().any(|c| c.starts_with("sh ")),
+            "the supplied hash must reach chpasswd"
+        );
+        // Whatever useradd had not reached yet, before anything relies on it.
+        assert_eq!(
+            ran[..3],
+            [
+                "groupadd --force --gid 1000 devuser",
+                "pwconv ",
+                "install -d -o devuser -g devuser -m 0700 /var/home/devuser"
+            ]
+        );
         assert!(!root.join("run/vegetableos/owner-password").exists());
     }
     #[test]

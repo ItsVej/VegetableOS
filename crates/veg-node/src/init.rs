@@ -279,6 +279,8 @@ fn write_changed_unchecked(path: &Path, content: &str, mode: u32, dry: bool) -> 
         let parent = path.parent().ok_or("missing parent")?;
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         let temporary = parent.join(format!(".veg-node-{}", std::process::id()));
+        // Process numbers repeat across boots, so a power cut can leave this very name behind.
+        let _ = fs::remove_file(&temporary);
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -636,7 +638,7 @@ fn bootstrap(options: &Options) -> Result<()> {
                         &["disable", "--now", "vegetableos-cloudflared.service"],
                     )?;
                 }
-                for (path, text, mode) in &files {
+                for (path, text, mode) in &files[1..] {
                     snapshots.write(path, text, *mode)?;
                 }
             }
@@ -676,6 +678,11 @@ fn bootstrap(options: &Options) -> Result<()> {
             crate::t3_access::configure(|path, text| {
                 snapshots.write(Path::new(path), text, 0o644)
             })?;
+            // Last, once the jump policy it includes exists: preflight refuses an include without
+            // its file, so losing power in between must not leave one.
+            let (path, text, mode) = &files[0];
+            snapshots.write(path, text, *mode)?;
+            output("restorecon", &["-F", path.to_str().ok_or("invalid path")?])?;
             // A rejected candidate must be rolled back and re-validated before SSH starts.
             Ok(())
         },
