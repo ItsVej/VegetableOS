@@ -161,6 +161,7 @@ grep -qxF 'OnCalendar=*:0/30' /usr/lib/systemd/system/vegetableos-snapshots.time
 echo 'SNAPSHOT-IMAGE-CHECK: root-only timer/oneshot, 30 minute schedule'
 
 # Snapshot markers must exist before the first workspace and broker mount namespace.
+grep -qxF 'd /run/vegetableos 0755 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || fail=1
 grep -qxF 'd /var/lib/vegetableos/snapshots 0700 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || fail=1
 
 # Broker is opt-in until host upstream and containment-2 are configured.

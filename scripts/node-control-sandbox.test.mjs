@@ -141,6 +141,12 @@ test("image units.sh control assertions run against repository units", () => {
   });
 });
 
+test("the runtime directory exists before any service needs it", () => {
+  const line = "d /run/vegetableos 0755 root root - -";
+  assert(read("image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf").split("\n").includes(line));
+  assert(read("image/checks/units.sh").includes(`grep -qxF '${line}'`));
+});
+
 test("an abandoned GitHub App key still expires", () => {
   const pending = "e /etc/vegetableos/github/pending 0700 root root 10m -";
   assert(read("image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf").split("\n").includes(pending));

@@ -137,8 +137,8 @@ credential disguised as an identifier.
 
 Every payload schema change MUST increment SQLite `user_version`, including
 changes that need no DDL. Older binaries reject newer databases rather than fail
-partway through export. `Ledger::open_read_only` requires an existing matching
-schema and WAL mode; export never creates or migrates the database.
+partway through export. `Ledger::open_read_only_owned` requires an existing
+matching schema and WAL mode; export never creates or migrates the database.
 
 Version 3 adds decision `request`, optional `reservation` (denials before reserve
 have none), optional `operation_digest`, `rule: RuleCode` and optional identifier

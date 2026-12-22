@@ -133,6 +133,19 @@ mod tests {
         ])
     }
     #[test]
+    fn mount_refuses_unsafe_or_long_names() {
+        let long = "a".repeat(18);
+        for name in ["", "a.b", "a_b", "-bad", "bad-", "A", &long] {
+            let mut p = parameters();
+            p.insert("storage_lv".into(), format!("veg-publisher-{name}"));
+            assert_eq!(
+                mount_unit(name, &p).unwrap_err(),
+                "invalid receiver workspace",
+                "{name}"
+            );
+        }
+    }
+    #[test]
     fn generator_skips_bad_descriptors_and_mounts_exact_lv() {
         use std::os::unix::fs::PermissionsExt;
         let input = tempfile::tempdir().unwrap();
