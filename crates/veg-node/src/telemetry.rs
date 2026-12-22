@@ -282,6 +282,25 @@ fn receive(stream: &mut impl Read) -> Result<serde_json::Value, String> {
     serde_json::from_slice(&bytes).map_err(|_| "invalid hub response".into())
 }
 
+/// Ask the hub for the next certificate once this one nears its end.
+fn renew_certificate() -> Result<(), String> {
+    // The hub renews its own certificate when it starts.
+    if fs::read_to_string("/etc/vegetableos/role").is_ok_and(|role| role.trim() == "hub") {
+        return Ok(());
+    }
+    let dir = Path::new("/var/lib/vegetableos/tls");
+    let path = dir.join("local.json");
+    crate::init::safe_path(&path)?;
+    let current: veg_common::tls::FleetTls =
+        serde_json::from_slice(&fs::read(&path).map_err(|e| e.to_string())?)
+            .map_err(|_| "installed certificate is unreadable")?;
+    if !current.needs_renewal()? {
+        return Ok(());
+    }
+    let issued = send("renew", &serde_json::json!({}))?;
+    let next = veg_node::activation::accept_renewal(&current, issued)?;
+    veg_node::activation::install_renewal(dir, &next)
+}
 pub(crate) fn serve() -> Result<(), String> {
     if crate::init::effective_uid()? != "0" {
         return Err("fleet agent requires root".into());
@@ -314,6 +333,22 @@ pub(crate) fn serve() -> Result<(), String> {
                 |v| send("ledger", v).map(|_| ()),
             );
             std::thread::sleep(Duration::from_secs(60));
+        }
+    });
+    std::thread::spawn(|| {
+        // An update that turns out bad is rolled back sooner than this.
+        std::thread::sleep(Duration::from_mins(15));
+        loop {
+            // Certificates last 90 days and are replaced in the last 30, so a month of
+            // failures is survivable. Say so each time rather than fail silently at the end.
+            let wait = match renew_certificate() {
+                Ok(()) => 3600,
+                Err(error) => {
+                    eprintln!("certificate renewal: {error}");
+                    600
+                }
+            };
+            std::thread::sleep(Duration::from_secs(wait));
         }
     });
     loop {

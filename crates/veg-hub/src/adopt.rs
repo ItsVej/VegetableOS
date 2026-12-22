@@ -29,6 +29,9 @@ pub type Shared = Arc<Mutex<Hub>>;
 // Serialize adoption delivery and rotation selection so every issued node identity
 // is in the fleet snapshot before a replacement batch can be prepared.
 pub(crate) static OWNER_CHANGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Seconds between certificates for one member, so none can use up the minting budget that
+/// adoption shares. Members ask in the last 30 of 90 days, so waiting costs nothing.
+const RENEWAL_INTERVAL: u64 = 3600;
 /// Public row identity, independent of the host-only join proof key.
 pub fn credential_id(verifier: &str) -> String {
     identity::digest_hex(
@@ -63,6 +66,8 @@ pub struct Hub {
     current_owner: Option<Owner>,
     pending: BTreeMap<String, Batch>,
     channels: BTreeMap<String, tokio::sync::watch::Sender<Option<Vec<u8>>>>,
+    /// When each member last asked for a certificate.
+    renewals: BTreeMap<String, u64>,
 }
 struct Batch {
     operation: Operation,
@@ -185,6 +190,39 @@ impl Issuer {
         crate::privilege::control("adoption-mint", &json!({"node_id":node_id})).map_err(|_| ERROR)
     }
 }
+/// Issue a member its next certificate. Only its newest one may ask, while it lasts: a copy of
+/// an older credential must not be able to renew itself forever.
+pub async fn renew(
+    hub: Shared,
+    node_id: &str,
+    presented: &[u8],
+) -> std::result::Result<Value, StatusCode> {
+    let issuer = {
+        let mut hub = hub.lock().map_err(fail)?;
+        let (_, pinned) = hub.member(node_id).ok_or(StatusCode::FORBIDDEN)?;
+        let time = now();
+        let expires = veg_common::tls::member_leaf(presented)
+            .ok()
+            .and_then(|leaf| u64::try_from(leaf.expires).ok());
+        if presented != pinned || expires.is_none_or(|end| end <= time) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        if hub
+            .renewals
+            .get(node_id)
+            .is_some_and(|last| time < last.saturating_add(RENEWAL_INTERVAL))
+        {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        hub.renewals.insert(node_id.to_owned(), time);
+        hub.issuer()
+    };
+    let minted = issuer.mint_async(node_id.to_owned()).await;
+    if minted.is_err() {
+        hub.lock().map_err(fail)?.renewals.remove(node_id);
+    }
+    minted.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+}
 // Read the authoritative root store for each batch, including after a publication crash.
 async fn current_owner(hub: &Shared) -> Result<Owner> {
     #[cfg(test)]
@@ -270,6 +308,8 @@ impl Hub {
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
             CREATE TABLE IF NOT EXISTS credentials (id TEXT PRIMARY KEY, verifier TEXT NOT NULL, expires INTEGER NOT NULL, cap INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS machines (fingerprint TEXT PRIMARY KEY, record TEXT NOT NULL, payload BLOB, client BLOB, last_seen INTEGER);
+            -- When a renewed member's adoption certificate was issued; older ones are refused.
+            CREATE TABLE IF NOT EXISTS adopted (fingerprint TEXT PRIMARY KEY, issued INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS joins (credential TEXT NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY(credential,fingerprint));
             CREATE TABLE IF NOT EXISTS deliveries (fingerprint TEXT PRIMARY KEY, envelope BLOB NOT NULL);").map_err(|_| ERROR)?;
         // Upgrade legacy verifier-as-ID rows without resetting use counts or revocation.
@@ -308,6 +348,7 @@ impl Hub {
             current_owner: None,
             pending: BTreeMap::new(),
             channels: BTreeMap::new(),
+            renewals: BTreeMap::new(),
         })))
     }
     /// Called only by the local installer/operator, never an owner or MCP route.
@@ -452,11 +493,56 @@ impl Hub {
         {
             return None;
         }
+        if let Ok(id) = self.db.query_row(
+            "SELECT 'node-' || substr(fingerprint,1,58) FROM machines WHERE client=?1",
+            [certificate],
+            |r| r.get(0),
+        ) {
+            return Some(id);
+        }
+        // Any certificate this hub's CA issued to the machine since its adoption also counts, for
+        // as long as it lasts. The handshake has already checked the signature and expiry. So a
+        // lost renewal, a power cut or an update rolled back on either side strands nobody.
+        let leaf = veg_common::tls::member_leaf(certificate).ok()?;
+        let (fingerprint, pinned) = self.member(&leaf.node_id)?;
+        let pinned = veg_common::tls::member_leaf(&pinned).ok()?.issued;
+        let adopted = self
+            .db
+            .query_row(
+                "SELECT issued FROM adopted WHERE fingerprint=?1",
+                [&fingerprint],
+                |r| r.get(0),
+            )
+            .unwrap_or(pinned);
+        if leaf.issued < adopted {
+            return None;
+        }
+        // Pin the newest: hubs from before renewal know only the pinned certificate.
+        if leaf.issued > pinned {
+            let change = self.db.unchecked_transaction().ok()?;
+            change
+                .execute(
+                    "INSERT OR IGNORE INTO adopted VALUES(?1,?2)",
+                    params![fingerprint, adopted],
+                )
+                .ok()?;
+            change
+                .execute(
+                    "UPDATE machines SET client=?2 WHERE fingerprint=?1",
+                    params![fingerprint, certificate],
+                )
+                .ok()?;
+            change.commit().ok()?;
+        }
+        Some(leaf.node_id)
+    }
+    /// The fingerprint and pinned certificate of a machine that may act as a member.
+    pub fn member(&self, node_id: &str) -> Option<(String, Vec<u8>)> {
         self.db
             .query_row(
-                "SELECT 'node-' || substr(fingerprint,1,58) FROM machines WHERE client=?1",
-                [certificate],
-                |r| r.get(0),
+                "SELECT fingerprint, client FROM machines WHERE client IS NOT NULL AND 'node-' || substr(fingerprint,1,58)=?1",
+                [node_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .ok()
     }
@@ -919,6 +1005,9 @@ async fn deliver(
         // Validate the complete batch before any certificate registration or delivery.
         for (fp, address, envelope, bytes, certificate) in sealed {
             // Register only the exact issued certificate; no authority is inferred from discovery.
+            // Certificates from an earlier adoption end here.
+            h.db.execute("DELETE FROM adopted WHERE fingerprint=?1", [&fp])
+                .map_err(fail)?;
             h.db.execute(
                 "UPDATE machines SET client=?2 WHERE fingerprint=?1",
                 params![fp, certificate],

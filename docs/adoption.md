@@ -406,8 +406,28 @@ node-authoritative; the hub's bounded queue is not durable across restart.
 Remote server certificates use the node's own DNS identity, never
 `veg-hub.local`, so a stolen node bundle cannot impersonate the hub. Existing
 remote receipts issued before T3 with a hub-name server leaf must be reissued
-before using multi-node transport. Remote leaf renewal/CA rotation needs an
-owner-managed reissuance workflow; T3 does not distribute a CA private key.
+before using multi-node transport. Replacing the fleet CA needs an owner-managed
+workflow; T3 does not distribute a CA private key.
+
+### Member certificates renew themselves
+
+Member certificates last 90 days. From day 60 each machine asks the hub for its
+next one over its existing mTLS connection, retrying every ten minutes, and
+installs it atomically. The hub accepts any unexpired certificate the fleet CA
+issued to a machine since the owner approved it, for as long as the hub still has
+that machine. A lost reply, a power cut, a machine's update rolled back or a hub
+restored from an older backup therefore strands nobody. Only a machine's newest
+certificate can renew, so an old copy stops working when it expires. Releases from
+before renewal do not know renewed certificates: a machine that lost its connection
+after a rollback to one reconnects when it is updated again.
+Renewal extends an approved
+machine's identity; it cannot admit another machine or bring back one the owner
+removed. The adoption receipt never changes, so activation prefers a newer
+installed credential over it.
+
+A machine switched off for longer than its certificate lasts cannot renew. Renewal
+starts with the release that introduced it, so update every machine within 90 days
+of joining it.
 
 Canopy's overview includes all adoption records plus the local hub, with display
 names and icons. `/owner/tasks` and `/owner/completions` project per-node reports;

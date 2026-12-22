@@ -352,7 +352,8 @@ async fn serve_nodes(
                 }
                 drop(permit); // Only TLS handshakes share capacity; generations cannot starve control.
                 let peer = peer.as_ref().to_vec();
-                let app = nodeapi::router(Listener::Node, principal, inbox.clone());
+                let app = nodeapi::router(Listener::Node, principal, inbox.clone())
+                    .layer(axum::Extension(nodeapi::Presented(peer.as_slice().into())));
                 let builder = hyper::server::conn::http1::Builder::new();
                 let connection = builder.serve_connection(
                     hyper_util::rt::TokioIo::new(stream),
