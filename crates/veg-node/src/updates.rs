@@ -739,15 +739,39 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
     result
 }
 fn critical_units_active() -> bool {
+    // Incus never starts without a workspace pool, and the broker listens on its bridge.
+    let workspaces: &[&str] = if crate::pool::exists() {
+        &["incus.service", "veg-broker.service"]
+    } else {
+        &[]
+    };
     // is-active with several units succeeds if ANY unit is active.
     [
-        "incus.service",
-        "veg-broker.service",
         "vegetableos-fleet-agent.service",
         "vegetableos-node-control.socket",
     ]
     .iter()
+    .chain(workspaces)
     .all(|unit| command("/usr/bin/systemctl", &["is-active", unit]).is_ok())
+}
+#[test]
+fn a_machine_without_workspaces_can_be_updated() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    crate::panic::EFFECT.with(|f| {
+        *f.borrow_mut() = Some(Box::new(|_, args| match args[1].as_str() {
+            Some("incus.service" | "veg-broker.service") => Err("inactive".into()),
+            _ => Ok(json!("active")),
+        }));
+    });
+    // Nothing answers for Incus here, and nothing needs to.
+    assert_eq!(crate::windows_workspace::running(), Ok(Vec::new()));
+    assert!(critical_units_active());
+    fs::create_dir_all(root.path().join("var/lib/incus/storage-pools/workspaces")).unwrap();
+    assert!(crate::windows_workspace::running().is_err());
+    assert!(!critical_units_active());
+    crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }
 #[test]
 fn one_inactive_critical_unit_refuses_healthy_rollback() {
@@ -1256,6 +1280,7 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().unwrap();
             crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+            fs::create_dir_all(dir.path().join("var/lib/incus/storage-pools/workspaces")).unwrap();
             let target = fixture_target();
             let previous = if outcome == "already_target" {
                 target.image_digest.clone()
@@ -1325,13 +1350,20 @@ mod tests {
             assert_eq!(read().unwrap()["state"], "staged");
             assert_eq!(read().unwrap()["pending_health"], true);
             apply().unwrap();
+            let asked = std::rc::Rc::new(std::cell::Cell::new(false));
             crate::incus::TEST_API.with(|slot| {
-                *slot.borrow_mut() = Some(Box::new(|method, path| {
+                let asked = asked.clone();
+                *slot.borrow_mut() = Some(Box::new(move |method, path| {
                     assert_eq!((method, path), ("GET", "/instances?recursion=1"));
+                    asked.set(true);
                     Ok(Some(json!([])))
                 }));
             });
             worker("apply").unwrap();
+            assert!(
+                asked.get(),
+                "running Windows workspaces must be stopped cleanly"
+            );
             crate::incus::TEST_API.with(|slot| *slot.borrow_mut() = None);
             assert!(
                 calls

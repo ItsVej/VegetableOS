@@ -298,16 +298,20 @@ pub(crate) fn collect() -> Result<Sample, String> {
         .ok_or("missing uptime")?
         .parse::<f64>()
         .map_err(|e| e.to_string())?;
-    host.insert(
-        "snapshot_tick_age_seconds".into(),
-        snapshot_tick_age(
-            fs::read_to_string("/var/lib/vegetableos/snapshots/last-successful-tick")
-                .ok()
-                .as_deref(),
-            now,
-            uptime,
-        ),
-    );
+    // A small disk has no workspace pool. A pool that exists but cannot be read is an error.
+    let pool = crate::pool::exists();
+    if pool {
+        host.insert(
+            "snapshot_tick_age_seconds".into(),
+            snapshot_tick_age(
+                fs::read_to_string("/var/lib/vegetableos/snapshots/last-successful-tick")
+                    .ok()
+                    .as_deref(),
+                now,
+                uptime,
+            ),
+        );
+    }
     let (a, idle_a) = cpu()?;
     std::thread::sleep(std::time::Duration::from_millis(200));
     let (b, idle_b) = cpu()?;
@@ -359,22 +363,28 @@ pub(crate) fn collect() -> Result<Sample, String> {
     }
     host.insert("network_received_bytes".into(), received);
     host.insert("network_sent_bytes".into(), sent);
-    let (data, metadata) = lvm(&command(
-        "/usr/sbin/lvs",
-        &[
-            "--reportformat",
-            "json",
-            "-o",
-            "lv_name,data_percent,metadata_percent",
-            "veg-workspaces",
-        ],
-    )?)?;
-    host.insert("pool_data_percent".into(), data);
-    host.insert("pool_metadata_percent".into(), metadata);
+    if pool {
+        let (data, metadata) = lvm(&command(
+            "/usr/sbin/lvs",
+            &[
+                "--reportformat",
+                "json",
+                "-o",
+                "lv_name,data_percent,metadata_percent",
+                "veg-workspaces",
+            ],
+        )?)?;
+        host.insert("pool_data_percent".into(), data);
+        host.insert("pool_metadata_percent".into(), metadata);
+    }
     host.extend(battery_metrics(std::path::Path::new(
         "/sys/class/power_supply",
     )));
-    let workspaces = optional_workspaces(workspace_metrics());
+    let workspaces = if pool {
+        optional_workspaces(workspace_metrics())
+    } else {
+        BTreeMap::new()
+    };
     let sample = Sample { host, workspaces };
     sample.validate()?;
     Ok(sample)
