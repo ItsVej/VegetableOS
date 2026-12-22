@@ -7542,3 +7542,63 @@ summary::before {
 [tabindex="-1"]:focus {
   outline: none;
 }
+
+/* Honesty: what Canopy knows, and how old it is. */
+.connection-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0 0 20px;
+  padding: 12px 16px;
+  border: 1px solid var(--amber);
+  border-radius: var(--r-card);
+  background: var(--amber-soft);
+  color: var(--text);
+  font-size: 0.9375rem;
+}
+.connection-banner strong {
+  font-weight: 600;
+}
+.connection-banner button,
+.auth-unreachable button {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-ctl);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.auth-unreachable {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+}
+/* While the hub is silent nothing on screen is live: status colours drain to ink. */
+[data-hub="stale"] :is(.status-pill, .state-pill),
+[data-stale] .status-pill {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-2);
+}
+[data-hub="stale"] :is(.status-pill-dot, .state-dot),
+[data-stale] .status-pill-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-3);
+}
+[data-hub="stale"] .meter-fill {
+  background: var(--text-3);
+}
+.machine-quiet,
+.stale-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 0.875rem;
+}
+.stale-note {
+  margin-block: 4px 12px;
+}

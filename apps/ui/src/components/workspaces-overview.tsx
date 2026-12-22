@@ -19,7 +19,9 @@ export function WorkspacesOverview() {
       </header>
       <PendingApprovals />
       {nodes.isPending && <p role="status">Checking machines…</p>}
-      {nodes.error && <p role="alert">Machines unavailable. Try again when the hub returns.</p>}
+      {nodes.error && !nodes.data && (
+        <p role="alert">Machines unavailable. Try again when the hub returns.</p>
+      )}
       {nodes.data?.length === 0 && <p>No machines or workspaces yet. Add a machine in Settings to begin.</p>}
       {nodes.data?.map((machine) => (
         <Workspaces

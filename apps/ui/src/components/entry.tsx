@@ -67,7 +67,12 @@ export function Entry({ children }: { children: ReactNode }) {
             <p role="status">Opening your garden…</p>
           ) : status.error &&
             !(status.error instanceof ApiError && [401, 403].includes(status.error.status)) ? (
-            <p role="alert">Couldn't reach your garden — try again</p>
+            <div role="alert" className="auth-unreachable">
+              <p>Couldn’t reach your garden.</p>
+              <button type="button" disabled={status.isFetching} onClick={() => void status.refetch()}>
+                {status.isFetching ? "Trying…" : "Try again"}
+              </button>
+            </div>
           ) : status.data && (!status.data.owner || replacingPasskey()) ? (
             <FirstRun onSuccess={refresh} />
           ) : (

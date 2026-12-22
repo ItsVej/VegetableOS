@@ -2,7 +2,7 @@ import { AccountRouting, type Routing } from "./account-routing";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { request } from "@/lib/api";
-import { useMachines } from "@/lib/machines";
+import { startWorkQuery, useMachines } from "@/lib/machines";
 import { ProviderLogin } from "./provider-login";
 import { ChatGPT, type Setup } from "./start-work";
 
@@ -26,16 +26,7 @@ const providers: Record<string, string> = {
 export function Models() {
   const machines = useMachines();
   const hub = machines.data?.find((machine) => machine.role === "hub");
-  const route = useQuery({
-    queryKey: ["start-work", hub?.node],
-    enabled: !!hub,
-    queryFn: () =>
-      request("GET", `/owner/nodes/${encodeURIComponent(hub?.node ?? "")}/start-work`) as Promise<
-        Partial<Setup>
-      >,
-    refetchInterval: 30000,
-    retry: false,
-  });
+  const route = useQuery({ ...startWorkQuery(hub?.node ?? ""), enabled: !!hub });
   const inventory = useQuery({
     queryKey: ["models"],
     queryFn: async () => {

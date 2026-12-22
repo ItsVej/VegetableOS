@@ -2,9 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type * as React from "react";
-import { request } from "@/lib/api";
 import { visibleText } from "@/lib/approval";
-import { useMachines } from "@/lib/machines";
+import { startWorkQuery, useMachines } from "@/lib/machines";
 import { spaced } from "@/lib/utils";
 import { Icon } from "./shell";
 import type { Setup } from "./start-work";
@@ -27,12 +26,7 @@ export const tabs: [Tab, string][] = [
 const tabPath = (tab: Tab) => `/workspaces/$node/$workspace/${tab}` as const;
 
 export function useWorkspaceListing(node: string) {
-  return useQuery({
-    queryKey: ["start-work", node],
-    queryFn: () => request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`) as Promise<Setup>,
-    retry: false,
-    refetchInterval: 30000,
-  });
+  return useQuery(startWorkQuery(node));
 }
 export function useWorkspace(node: string, name: string) {
   const listing = useWorkspaceListing(node);
@@ -42,6 +36,8 @@ export function useWorkspace(node: string, name: string) {
     workspace: workspaces?.find((w) => w.name === name),
     windows: listing.data?.windows_pilots?.find((w) => w.name === name),
     workspaces,
+    /** A start the hub is still waiting on for this workspace. */
+    starting: listing.data?.operations?.some((o) => o.workspace === name && o.action === "start") === true,
   };
 }
 export function useIsHub(node: string) {

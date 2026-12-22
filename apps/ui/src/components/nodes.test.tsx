@@ -44,7 +44,10 @@ it.each([true, false])("shows battery percentage only on a laptop (%s)", async (
         url === "/owner/nodes"
           ? [{ node: "node-one", name: "Carrot", state: "Ready" }]
           : url.endsWith("/metrics") && url !== "/owner/metrics"
-            ? { points: [{ observed_at: 1, metrics: laptop ? { battery_percent: 17 } : {} }], workspaces: [] }
+            ? {
+                points: [{ observed_at: Date.now() / 1000, metrics: laptop ? { battery_percent: 17 } : {} }],
+                workspaces: [],
+              }
             : [],
     })),
   );

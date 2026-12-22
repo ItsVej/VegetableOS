@@ -1,4 +1,5 @@
-import { ApiError, request } from "./api";
+import { ApiError, HubUnreachable, request } from "./api";
+import { hubLinkForTests, hubStale, resetHubLinkForTests } from "./hub-link";
 
 afterEach(() => vi.unstubAllGlobals());
 it("preserves workspace refusal messages and status", async () => {
@@ -42,4 +43,70 @@ it("carries node refusals for system replacement and recovery", async () => {
   );
   await expect(request("POST", "/owner/updates/packages", {})).rejects.toThrow(message);
   await expect(request("POST", "/owner/nodes/hub/workspaces/demo/restore", {})).rejects.toThrow(message);
+});
+
+describe("a hub that does not answer", () => {
+  beforeEach(() => {
+    resetHubLinkForTests();
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+  const silent = () =>
+    vi.fn(
+      (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) =>
+          init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))),
+        ),
+    );
+  it("gives up on a request the hub accepted and never answered", async () => {
+    vi.stubGlobal("fetch", silent());
+    const result = request("GET", "/owner/nodes").catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await result).toMatchObject({ reason: "timeout" });
+    expect(await result).toBeInstanceOf(HubUnreachable);
+    expect(hubStale(hubLinkForTests())).toBe(true);
+  });
+  it("lets a write wait as long as the hub lets a machine take", async () => {
+    vi.stubGlobal("fetch", silent());
+    let settled = false;
+    const result = request("POST", "/owner/nodes/hub/workspaces/demo/start").catch((e: unknown) => {
+      settled = true;
+      return e;
+    });
+    await vi.advanceTimersByTimeAsync(900_000);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await result).toBeInstanceOf(HubUnreachable);
+  });
+  it("counts a failed connection as silence and the next answer as recovery", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    await expect(request("GET", "/owner/nodes")).rejects.toMatchObject({ reason: "network" });
+    expect(hubStale(hubLinkForTests())).toBe(true);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json([])));
+    await request("GET", "/owner/nodes");
+    expect(hubStale(hubLinkForTests())).toBe(false);
+  });
+  it.each([
+    ["a proxy error page", "/owner/nodes", 502, "text/html", true],
+    ["a proxy timeout", "/owner/nodes", 524, "text/plain", true],
+    ["a hub that is up but not serving", "/owner/nodes", 503, "text/plain", true],
+    ["a proxy page on a machine's path", "/owner/nodes/a/start-work", 502, "text/html", true],
+    ["the hub saying one machine is unreachable", "/owner/nodes/a/start-work", 503, "text/plain", false],
+    ["a refusal", "/owner/nodes", 403, "text/html", false],
+  ])("treats %s correctly", async (_name, path, status, type, stale) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("x", { status, headers: { "content-type": type } })),
+    );
+    await request("GET", path).catch(() => undefined);
+    expect(hubStale(hubLinkForTests())).toBe(stale);
+  });
+  it("does not take a proxy giving up on a slow write for a silent hub", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("x", { status: 524, headers: { "content-type": "text/html" } })),
+    );
+    await request("POST", "/owner/nodes/a/workspaces/demo/start").catch(() => undefined);
+    expect(hubStale(hubLinkForTests())).toBe(false);
+  });
 });

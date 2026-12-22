@@ -1,12 +1,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { Link, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
 import { type Ref, useEffect, useRef, useState } from "react";
-import { api, request } from "@/lib/api";
+import { api } from "@/lib/api";
+import { hubStale, useHubLink } from "@/lib/hub-link";
+import { followHash, inAppHref } from "@/lib/in-app-links";
+import { useMachines } from "@/lib/machines";
 import { saveCredentialId, signIn } from "@/lib/passkey";
 import { Authentication } from "./authentication";
 import { ConsoleRegistration } from "./console-registration";
 import { Entry } from "./entry";
 import { LostPasskey } from "./lost-passkey";
+import { HubLinkNotice } from "./hub-link";
 import { Panic } from "./panic";
 import { Button } from "./ui/button";
 
@@ -127,12 +131,9 @@ function ShellContent() {
   const client = useQueryClient();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
 
-  const session = useQuery({
-    queryKey: ["owner-session"],
-    queryFn: () => request("GET", "/owner/nodes"),
-    retry: false,
-    refetchInterval: 60000,
-  });
+  // The machine list is the shell's heartbeat: every screen needs it, and it polls.
+  const session = useMachines();
+  const stale = hubStale(useHubLink());
   useQuery({
     queryKey: ["approvals"],
     queryFn: api.queue,
@@ -140,6 +141,23 @@ function ShellContent() {
     retry: false,
     refetchInterval: 30000,
   });
+
+  // Plain links anywhere in the app go through the router instead of reloading the document.
+  const router = useRouter();
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      const href = inAppHref(event);
+      if (!href) return;
+      event.preventDefault();
+      void router.navigate({ href });
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, [router]);
+
+  const hash = useRouterState({ select: (state) => state.location.hash });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page with the same hash is a new target
+  useEffect(() => followHash(hash), [hash, pathname]);
 
   const isInitial = useRef(true);
   const prevPathname = useRef(pathname);
@@ -229,12 +247,8 @@ function ShellContent() {
           onSettled={() => void client.invalidateQueries({ queryKey: ["start-work"] })}
         />
       </div>
-      <div id="main-content" className="page" tabIndex={-1}>
-        {session.error && (
-          <p role="status" className="connection-banner">
-            Can’t reach your garden. Try again shortly.
-          </p>
-        )}
+      <div id="main-content" className="page" tabIndex={-1} data-hub={stale ? "stale" : undefined}>
+        <HubLinkNotice />
         <Outlet />
       </div>
       <nav className="bottom-bar" aria-label="Mobile navigation">

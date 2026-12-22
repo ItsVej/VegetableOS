@@ -14,7 +14,7 @@ function Names() {
 
 it("escapes unsigned display names and fallback IDs before approval presentation", () => {
   const client = new QueryClient();
-  client.setQueryData(["machine-names"], [{ node: "node-a", name: "Carrot\u202E\u200B" }]);
+  client.setQueryData(["nodes"], [{ node: "node-a", name: "Carrot\u202E\u200B", state: "Ready" }]);
   render(
     <QueryClientProvider client={client}>
       <Names />
