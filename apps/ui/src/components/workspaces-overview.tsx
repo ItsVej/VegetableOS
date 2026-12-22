@@ -1,7 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api";
-import { useMachines } from "@/lib/machines";
+import { startWorkQuery, useMachines } from "@/lib/machines";
 import { Workspaces } from "./nodes";
 import { Icon } from "./shell";
 
@@ -9,6 +9,15 @@ export function WorkspacesOverview() {
   const nodes = useMachines();
   // One create form open at a time: the node id of the machine whose form is open.
   const [openForm, setOpenForm] = useState<string | null>(null);
+  // The same listings the machines below read. With every machine heard from and nothing
+  // created anywhere, this is a first run.
+  const listings = useQueries({ queries: (nodes.data ?? []).map((machine) => startWorkQuery(machine.node)) });
+  const firstRun =
+    listings.length > 0 &&
+    listings.every(
+      ({ data }) =>
+        Array.isArray(data?.workspaces) && !data.workspaces.length && !data.windows_pilots?.length,
+    );
   return (
     <main className="workspaces-overview">
       <header className="page-head">
@@ -30,6 +39,7 @@ export function WorkspacesOverview() {
           machine={machine.name || machine.node}
           headingLevel={2}
           newWorkspace
+          firstRun={firstRun && machine.role === "hub"}
           createOpen={openForm === machine.node}
           onCreate={() => setOpenForm(machine.node)}
           onCloseCreate={() => setOpenForm(null)}

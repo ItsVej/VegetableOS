@@ -358,6 +358,7 @@ export function Workspaces({
   headingLevel = 3,
   newWorkspace = false,
   createOpen = false,
+  firstRun = false,
   onCreate,
   onCloseCreate,
 }: {
@@ -366,6 +367,8 @@ export function Workspaces({
   headingLevel?: 2 | 3;
   newWorkspace?: boolean;
   createOpen?: boolean;
+  /** Nothing has been created anywhere yet: the empty state leads through the first steps. */
+  firstRun?: boolean;
   onCreate?: () => void;
   onCloseCreate?: () => void;
 }) {
@@ -525,7 +528,9 @@ export function Workspaces({
               </li>
             ))}
           </ul>
-        ) : createOpen ? null : (
+        ) : createOpen ? null : firstRun ? (
+          <FirstSteps connected={data.chatgpt?.state === "done"} onCreate={() => onCreate?.()} />
+        ) : (
           <div className="workspace-empty">
             <p className="help">No workspaces on this machine yet.</p>
             {newWorkspace && (
@@ -542,6 +547,60 @@ export function Workspaces({
             )}
           </div>
         ))}
+    </section>
+  );
+}
+
+/**
+ * The first run, from an empty garden to a working agent. It stands where the first workspace
+ * will be, and gives way to it: the workspace's own page carries on from there.
+ */
+function FirstSteps({ connected, onCreate }: { connected: boolean; onCreate: () => void }) {
+  const headingId = useId();
+  return (
+    <section className="first-steps" aria-labelledby={headingId}>
+      <h3 id={headingId}>Three steps to your first agent</h3>
+      <ol className="steps">
+        <li data-step={connected ? "done" : "active"}>
+          <span className="step-number" aria-hidden="true">
+            1
+          </span>
+          <div className="step-body">
+            <h4>Connect a model account</h4>
+            {!connected && (
+              <>
+                <p>Agents run on a subscription you already have. The sign-in stays on your hub.</p>
+                <a className="button-primary" href="/models">
+                  Connect an account
+                </a>
+              </>
+            )}
+          </div>
+        </li>
+        <li data-step={connected ? "active" : undefined}>
+          <span className="step-number" aria-hidden="true">
+            2
+          </span>
+          <div className="step-body">
+            <h4>Create a workspace</h4>
+            <p>A private computer for one project, on this machine.</p>
+            {connected && (
+              <Button type="button" onClick={onCreate}>
+                New workspace
+              </Button>
+            )}
+          </div>
+        </li>
+        <li>
+          <span className="step-number" aria-hidden="true">
+            3
+          </span>
+          <div className="step-body">
+            <h4>Open it in T3 Code</h4>
+            <p>The workspace’s page shows how, on your computer or your phone.</p>
+          </div>
+        </li>
+      </ol>
     </section>
   );
 }

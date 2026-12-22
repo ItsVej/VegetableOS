@@ -7602,3 +7602,40 @@ summary::before {
 .stale-note {
   margin-block: 4px 12px;
 }
+
+/* First run: the hub's empty state leads to the first agent. */
+.first-steps {
+  display: grid;
+  gap: 20px;
+  padding: clamp(16px, 5vw, 24px);
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+  background: var(--card);
+}
+.first-steps > h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.first-steps .step-body h4 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 30px;
+}
+.first-steps .step-body > :is(a, button) {
+  justify-self: start;
+}
+
+/* A link dressed as a button keeps the button's ink, not the link's. */
+a[data-slot="button"]:hover {
+  text-decoration: none;
+}
+a[data-slot="button"][data-variant="default"] {
+  color: var(--on-primary);
+}
+a[data-slot="button"][data-variant="outline"] {
+  color: var(--text);
+}
