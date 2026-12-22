@@ -784,8 +784,8 @@ The host keeps 1 CPU thread and 3 GiB RAM on a normal node, or 2 CPU threads and
 5 GiB on a hub (hub, broker, CLIProxyAPI and cloudflared). These defaults live in
 `crates/veg-node/src/start_work.rs` as `NODE_RESERVE` and `HUB_RESERVE`. Existing
 non-workspace VMs, including an unmanaged `op-operator`, retain their CPU and
-memory commitments across all Incus projects, including CI runners in
-`vegetableos-ci`. Explicit bytes, MiB/GiB and MB/GB limits are supported; their
+memory commitments across all Incus projects, including retained CI
+runners in `vegetableos-ci`. Explicit bytes, MiB/GiB and MB/GB limits are supported; their
 sum rounds up to GiB. Unknown or unbounded commitments refuse sizing. Machines below the normal
 minimum of 1 CPU, 1 GiB RAM and 1 GiB workspace disk refuse creation.
 

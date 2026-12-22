@@ -4,19 +4,14 @@ Run from the repository root with `CARGO_INCREMENTAL=0`:
 
 - `cargo xtask itest drills-all --dry-run`: print the complete inventory as JSON
   lines, including hermetic and live commands; execute nothing.
-- `cargo xtask itest drills-all --hermetic`: run credential-free protocol tests,
-  local TLS/HTTP stubs and runner controls. Disk-full, hub-down and ten actual
+- `cargo xtask itest drills-all --hermetic`: run credential-free protocol tests
+  and local TLS/HTTP stubs. Disk-full, hub-down and ten actual
   restore/hash drills remain **pending live run**.
-- `cargo xtask itest drills-all --runner-plan /path/to/targets.json`: run both
-  hermetic probes and live extensions on the disposable bench. The nonsecret
-  JSON array supplies the existing runner-escape options (`--image`,
-  `--repository`, `--workspace`, `--lan`, `--fleet-mcp`, `--hub-api`, `--peer-ci`,
-  two `--host-port` entries and `--ipv6`). The existing runner reads its scoped
-  job token from stdin. Do not put tokens in the targets file or command line.
+- `cargo xtask itest drills-all`: run both hermetic probes and live extensions on
+  the disposable bench.
 
 Live execution requires the existing dev VM prerequisites and a checkout under
-`~/Projects/_agent-work`; the runner requires its separate disposable-bench
-sentinel and live listeners. This command does not SSH, provision credentials,
+`~/Projects/_agent-work`. This command does not SSH, provision credentials,
 change installed fleet policy, or start anything in dry-run/hermetic mode.
 Run only on a disposable bench. After the existing egress controls, the disk
 drill fills an oversized scratch thin volume until the shared thin pool reaches

@@ -28,8 +28,6 @@ fn legacy_model_grants_and_limits_are_ignored_but_tokens_still_require_authentic
         assert!(broker.model_allowed(&token, model));
         assert!(!broker.model_allowed("invalid", model));
     }
-    let runner = broker.issue_runner("ci-job", 60).unwrap();
-    assert!(broker.model_allowed(&runner, "grok-future"));
     broker.revoke(&token).unwrap();
     assert!(!broker.model_allowed(&token, "claude-haiku-5-5"));
 }
@@ -270,34 +268,6 @@ fn failed_reissue_blocks_old_tokens_and_retains_barrier_across_restart() {
 }
 
 #[test]
-fn runner_scope_is_bounded_persistent_and_revocable() {
-    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-    let mut config = Config::test(dir.path());
-    config.models = vec![veg_common::DEFAULT_MODEL.into(), "gpt-other".into()];
-    let mut broker = Broker::open_owned(config.clone(), owner(dir.path())).unwrap();
-    for (job, ttl) in [("ci-test", 0), ("ci-test", 1201), ("workspace", 60)] {
-        assert!(broker.issue_runner(job, ttl).is_err());
-    }
-    let token = broker.issue_runner("ci-test", 1200).unwrap();
-    assert!(broker.model_allowed(&token, veg_common::DEFAULT_MODEL));
-    assert!(broker.model_allowed(&token, "gpt-other"));
-    assert!(broker.model_allowed(&token, "unknown"));
-    assert!(broker.begin_request(&token, "ci-test", "ci-test").is_ok());
-    let token2 = broker.issue_runner("ci-second", 60).unwrap();
-    drop(broker);
-    let mut broker = Broker::open_owned(config, owner(dir.path())).unwrap();
-    assert!(broker.model_allowed(&token2, "gpt-other"));
-    assert!(
-        broker
-            .begin_request(&token2, "ci-second", "ci-second")
-            .is_ok()
-    );
-    broker.invalidate_workspace("ci-second").unwrap();
-    assert!(broker.authenticate(&token2).is_err());
-    assert!(!broker.model_allowed(&token2, veg_common::DEFAULT_MODEL));
-}
-
-#[test]
 fn reissue_preserves_paused_and_multiple_tasks_and_longest_ttl() {
     let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
     let c = Config::test(dir.path());
@@ -355,18 +325,4 @@ fn reissue_preserves_paused_and_multiple_tasks_and_longest_ttl() {
     )
     .unwrap();
     assert_eq!(ledger.records_for_actor("broker").unwrap().iter().filter(|r| matches!(&r.data, Payload::Decision {detail:Some(d), ..} if d == "workspace_token_rotated")).count(), 2);
-}
-
-#[test]
-fn restore_never_reissues_a_runner_token() {
-    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-    let mut config = Config::test(dir.path());
-    config.models.push(veg_common::DEFAULT_MODEL.into());
-    let mut b = Broker::open_owned(config.clone(), owner(dir.path())).unwrap();
-    let token = b.issue_runner("ci-restore", 1200).unwrap();
-    let workspace = config.workspace_dir.join("ci-restore");
-    std::fs::create_dir_all(&workspace).unwrap();
-    std::fs::write(workspace.join("broker-refresh-required"), "").unwrap();
-    assert!(b.reissue_workspace("ci-restore").unwrap().is_empty());
-    assert!(b.authenticate(&token).is_err());
 }

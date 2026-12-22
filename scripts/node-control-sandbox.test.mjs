@@ -137,11 +137,9 @@ test("kernel modules and sysctl writes are boot-only effects", () => {
     // including indirect writes through a path variable or a shell command.
     const withoutReads = outsideBoot
       .replace(/(?:fs|std::fs)::read_to_string\("\/proc\/sys\/[^"\n]+"\)/g, "")
-      .replace(/check_forwarding\(std::path::Path::new\(\s*"\/proc\/sys\/[^"\n]+",?\s*\)\)/g, "")
       .replace(/run\(\s*"\/usr\/bin\/cat",\s*&\[&format!\("\/proc\/sys\/[^"\n]+"\)\],\s*None,?\s*\)/g, "");
     assert(!withoutReads.includes("/proc/sys"), `${file}: unreviewed kernel path access`);
   }
-  assert(source.includes("fn check_forwarding("));
 });
 
 test("image units.sh control assertions run against repository units", () => {

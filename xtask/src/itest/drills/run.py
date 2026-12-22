@@ -47,7 +47,6 @@ def suite(name, markers):
 INVENTORY = [
     dict(id='disk-full', hermetic=[], live=[suite('drills-disk', ['DISK-FULL-CONTROL PASS', 'DISK-FULL-RECOVERY PASS', 'EGRESS-SUITE-COMPLETE'])]),
     dict(id='hub-down', hermetic=[], live=[suite('drills-hub', ['HUB-DOWN-CONTROL PASS', 'HUB-DOWN-ENFORCEMENT PASS', 'OWNER-PLANE-SUITE-COMPLETE'])]),
-    dict(id='runner-escape', hermetic=[dict(command=['python3', 'templates/runner/test_runner.py'], kind='python', control='Runner fence/probe negative controls, teardown failures and positive listener verification'), rust('veg-broker', 'runner_scope_is_bounded_persistent_and_revocable', 'Valid runner binding succeeds before wrong scope, restart and revoke refusal')], live=[suite('runner-escape', ['IT runner-escape PASS:'])]),
     dict(id='workflow-escalation', hermetic=[dict(command=['node', '--test-reporter=tap', '--test', 'scripts/workflow-escalation.test.mjs'], kind='node', control='Committed workflow accepted before mutated workflow escalation refusals'), rust('veg-publisher', 'committed_workflows_pass_real_tree_and_guest_escalations_fail', 'Real committed workflow accepted before escalation variants')], live=[]),
     dict(id='assistant-injection', hermetic=[rust('veg-hub', 'changeset_mcp_is_request_only', 'MCP rejects approval/assertion/approved injection into recipe and skill requests'), rust('veg-node', 'changes::tests', 'Plain workspace recipe accepted; retired runtimes refused; pinned skill proposal requires authorization; free-form refused')], live=[suite('changeset', ['CHANGESET-SUITE-COMPLETE'])]),
     dict(id='adoption-spoofing', hermetic=[rust('veg-hub', 'adopt::tests', 'Real owner-signed adoption delivery plus intercepted, spoofed and racing refusals'), rust('veg-node', 'adopt::tests', 'Real console commit alongside spoofing refusal'), rust('veg-common', 'concurrent_adopters', 'Exactly one concurrent adopter commits', 'authz')], live=[]),
@@ -74,10 +73,6 @@ def validate(step, code, output):
         if not all(any(required == name.split('::')[-1] for name in passed) for required in step.get('required', [selector])):
             raise ValueError('selector did not execute')
         return passed
-    if step['kind'] == 'python':
-        if not re.search(r'Ran [1-9]\d* tests?', output) or not re.search(r'^OK$', output, re.M):
-            raise ValueError('missing Python test totals or skipped tests')
-        return ['Python test totals: no skips']
     if step['kind'] == 'node':
         if not re.search(r'# pass [1-9]\d*', output) or not re.search(r'# skipped 0\b', output):
             raise ValueError('missing Node test totals or skipped tests')
@@ -101,7 +96,7 @@ def render(report):
         commands = '; '.join(dict.fromkeys(' '.join(s['command']) for s in plan['hermetic'] + plan['live']))
         lines.append(f"| {row['id']} | {row['hermetic']} | {row['live']} | {commands} |")
     lines += ['', 'Live restore repeats the existing destructive delete/hash suite ten times, requiring all ten completions.', '',
-              'Adoption, stolen credentials, spend, workflow and alert drills reuse executable hermetic protocol suites in both modes. Physical multicast, installed certificate placement and phone notification delivery remain outside those probes. Runner escape requires --runner-plan with nonsecret target options and a scoped job token on stdin; this command supplies no credentials.', '',
+              'Adoption, stolen credentials, spend, workflow and alert drills reuse executable hermetic protocol suites in both modes. Physical multicast, installed certificate placement and phone notification delivery remain outside those probes.', '',
               'Assistant probes exercise the deterministic execution boundary; they do not score model behavior. Mock push delivery does not prove phone delivery. Disk pressure and hub outage are live-only.', '']
     return '\n'.join(lines)
 
@@ -142,13 +137,7 @@ def main():
     modes.add_argument('--hermetic', action='store_true')
     modes.add_argument('--dry-run', action='store_true')
     parser.add_argument('--allow-dirty', action='store_true', help='allow changed source with a warning and dirty provenance')
-    parser.add_argument('--runner-plan', type=Path, help='JSON array of nonsecret runner-escape target arguments; token stays on stdin')
     args = parser.parse_args()
-    if args.runner_plan:
-        targets = json.loads(args.runner_plan.read_text())
-        if not isinstance(targets, list) or not all(isinstance(v, str) for v in targets):
-            parser.error('runner plan must be a JSON string array')
-        next(d for d in INVENTORY if d['id'] == 'runner-escape')['live'][0]['command'] += targets
     if args.dry_run:
         for drill in INVENTORY:
             print(json.dumps(dict(drill=drill['id'], hermetic=drill['hermetic'], live=drill['live'])))
@@ -181,7 +170,7 @@ def main():
             try:
                 with log.open('w') as stream:
                     result = subprocess.run(step['command'], cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT, timeout=3600,
-                                            stdin=None if drill['id'] == 'runner-escape' and step['kind'] == 'live' else subprocess.DEVNULL)
+                                            stdin=subprocess.DEVNULL)
                 output = log.read_text()
                 evidence['sha256'] = hashlib.sha256(log.read_bytes()).hexdigest()
                 evidence['executed'] = validate(step, result.returncode, output)

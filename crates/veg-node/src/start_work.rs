@@ -1415,7 +1415,7 @@ fn whole_capacity_for(
             .checked_add(
                 config["limits.memory"]
                     .as_str()
-                    .and_then(crate::garm::memory_limit)
+                    .and_then(memory_limit)
                     .filter(|value| *value > 0)
                     .ok_or("Cannot size whole machine: an existing VM has no fixed memory limit")?,
             )
@@ -1425,6 +1425,30 @@ fn whole_capacity_for(
     let used_memory = u16::try_from(used_memory.div_ceil(1024_u64.pow(3)))
         .map_err(|_| "Memory commitment overflow")?;
     reserved_capacity(cpu, memory, hub, used_cpu, used_memory)
+}
+
+fn memory_limit(s: &str) -> Option<u64> {
+    for (suffix, multiplier) in [
+        ("GiB", 1024_u64.pow(3)),
+        ("MiB", 1024_u64.pow(2)),
+        ("GB", 1000_u64.pow(3)),
+        ("MB", 1000_u64.pow(2)),
+        ("", 1),
+    ] {
+        if let Some(n) = s.strip_suffix(suffix).and_then(|v| v.parse::<u64>().ok()) {
+            return n.checked_mul(multiplier);
+        }
+    }
+    None
+}
+
+#[test]
+fn memory_limits_fail_closed() {
+    assert_eq!(memory_limit("2GiB"), Some(2 * 1024_u64.pow(3)));
+    assert_eq!(memory_limit("2GB"), Some(2_000_000_000));
+    assert_eq!(memory_limit("512MB"), Some(512_000_000));
+    assert_eq!(memory_limit("50%"), None);
+    assert_eq!(memory_limit("18446744073709551615GiB"), None);
 }
 
 #[test]

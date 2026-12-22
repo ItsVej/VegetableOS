@@ -5,7 +5,7 @@ it must never claim an unexecuted Incus integration passed. Run later on the dev
 bench in a disposable dev VM. Do not run against an appliance or create real pressure.
 
 1. Boot the image with a provisioned pool, enrolled local node and configured owner
-   Access. Start a workspace, bot and runner VM from the installed template. Verify
+   Access. Start a workspace from the installed template. Verify
    the monitoring timer is enabled and submits once per minute. Confirm Incus has
    no TCP metrics listener; capture the Unix-socket `/1.0/metrics` response.
 2. Compare host CPU and memory with `/proc/stat` and `/proc/meminfo`, PSI with

@@ -6,7 +6,7 @@ here=$(dirname "$0")
 fail=0
 . "$here/t3-units.sh"
 # First stable retires publisher, fleet CI and Vej without touching retained data.
-for unit in veg-publisher@.service veg-publisher-init@.service garm.service veg-garm-runner.service veg-runner-sweep.service veg-runner-sweep.timer vegetableos-garm-admission.socket vegetableos-garm-admission@.service; do
+for unit in veg-publisher@.service veg-publisher-init@.service; do
   [ "$(readlink "/usr/lib/systemd/system/$unit")" = /dev/null ] || { echo "$unit must be retired"; fail=1; }
 done
 for binary in veg-vej veg-vej-export veg-publisher; do

@@ -842,13 +842,6 @@ fn check_workspace_forwarding() -> Result<(), String> {
     }
     Ok(())
 }
-fn check_forwarding(path: &std::path::Path) -> Result<(), String> {
-    let value = std::fs::read_to_string(path).map_err(|_| BRIDGE_NOT_READY.to_owned())?;
-    if value.trim() != "0" {
-        return Err(BRIDGE_NOT_READY.into());
-    }
-    Ok(())
-}
 // No Incus API calls: this gate must run before the daemon can start a VM.
 fn install_workspace_fence(addresses: &[String]) -> Result<(), String> {
     // Incus requires bridge netfilter for the per-NIC IPv4/IPv6 spoofing guard.
@@ -1243,16 +1236,6 @@ mod tests {
         assert!(validate(&live).is_err());
     }
     #[test]
-    fn runtime_forwarding_check_never_repairs_inherited_value() {
-        let file = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(file.path(), "1\n").unwrap();
-        assert_eq!(check_forwarding(file.path()).unwrap_err(), BRIDGE_NOT_READY);
-        assert_eq!(std::fs::read_to_string(file.path()).unwrap(), "1\n");
-        std::fs::write(file.path(), "0").unwrap();
-        check_forwarding(file.path()).unwrap();
-        assert!(check_forwarding(&file.path().join("missing")).is_err());
-    }
-    #[test]
     fn only_host_tcp_and_gateway_arp_are_exceptions() {
         for object in objects() {
             if object["chain"]["family"] == "inet" {
@@ -1424,78 +1407,7 @@ mod t3_tests {
     }
 }
 
-/// Runner network uses the same audited L2/L3 fence, with no SSH exception.
-/// The host runner lifecycle must call this before attaching a guest.
-pub fn ensure_runner() -> Result<(), String> {
-    bridge_filtering()?;
-    let mut commands = Vec::new();
-    for family in ["bridge", "inet", "arp"] {
-        commands.push(json!({"add":{"table":{"family":family,"name":"veg_ci"}}}));
-        commands.push(json!({"delete":{"table":{"family":family,"name":"veg_ci"}}}));
-    }
-    commands.extend(runner_objects().into_iter().map(|o| json!({"add":o})));
-    crate::workspace::command(
-        "/usr/sbin/nft",
-        &["-j", "-f", "-"],
-        Some(&json!({"nftables":commands}).to_string()),
-    )?;
-    let mut config = bridge_config();
-    config["ipv4.address"] = json!("10.233.0.1/24");
-    if crate::incus::api("GET", "/networks/vegbr-ci", None, true)?.is_none() {
-        crate::incus::api(
-            "POST",
-            "/networks",
-            Some(&json!({"name":"vegbr-ci","type":"bridge","config":config})),
-            false,
-        )?;
-    }
-    let live = crate::incus::api("GET", "/networks/vegbr-ci", None, false)?
-        .ok_or("runner bridge missing")?;
-    let actual = live["config"]
-        .as_object()
-        .ok_or("runner bridge config missing")?;
-    if live["type"] != "bridge"
-        || live["managed"] != true
-        || config
-            .as_object()
-            .ok_or("runner config")?
-            .iter()
-            .any(|(k, v)| actual.get(k) != Some(v))
-        || actual
-            .keys()
-            .any(|k| config.get(k).is_none() && !k.starts_with("volatile."))
-    {
-        return Err("conflicting runner bridge configuration".into());
-    }
-    check_forwarding(std::path::Path::new(
-        "/proc/sys/net/ipv4/conf/vegbr-ci/forwarding",
-    ))?;
-    let addresses: Value = serde_json::from_str(&crate::workspace::command(
-        "/usr/sbin/ip",
-        &["-json", "address", "show", "dev", "vegbr-ci"],
-        None,
-    )?)
-    .map_err(|e| e.to_string())?;
-    if !addresses.as_array().is_some_and(|a| {
-        a.len() == 1
-            && a[0]["addr_info"].as_array().is_some_and(|info| {
-                info.len() == 1
-                    && info[0]["family"] == "inet"
-                    && info[0]["local"] == "10.233.0.1"
-                    && info[0]["prefixlen"] == 24
-            })
-    }) {
-        return Err("runner bridge kernel addresses differ from pin".into());
-    }
-    let live: Value = serde_json::from_str(&crate::workspace::command(
-        "/usr/sbin/nft",
-        &["-j", "list", "ruleset"],
-        None,
-    )?)
-    .map_err(|e| e.to_string())?;
-    validate_fence(live, runner_objects(), "veg_ci")
-}
-
+/// Fence for the retired CI bridge: retained runner VMs may still be attached to it.
 fn runner_objects() -> Vec<Value> {
     fn translate(value: &mut Value) {
         match value {
@@ -1812,9 +1724,6 @@ mod connect_tests {
             TABLE,
         )
         .unwrap();
-        let forwarding = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(forwarding.path(), "0\n").unwrap();
-        check_forwarding(forwarding.path()).unwrap();
         let mut drift = bridge;
         drift["config"]["ipv4.routing"] = json!("true");
         assert!(validate_bridge_config(&drift).is_err());

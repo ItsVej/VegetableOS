@@ -33,7 +33,6 @@ deploy/*
 !deploy/cliproxyapi/
 !deploy/workspace-clis/
 !deploy/smokescreen/
-!deploy/garm/
 !templates/
 templates/*
 !templates/ubuntu-26.04/
@@ -104,20 +103,6 @@ apps/ui/**/node_modules
 **/vegos.toml
 **/*.iso
 **/.tmp*
-
-!templates/runner/
-templates/runner/*
-!templates/runner/lifecycle.py
-!templates/runner/host-egress.py
-!templates/runner/controller.py
-!templates/runner/hub-check.py
-!templates/runner/provider.sh
-!templates/runner/github-endpoints.json
-!templates/runner/install-host.sh
-!templates/runner/veg-garm-runner.service
-!templates/runner/veg-runner-sweep.service
-!templates/runner/veg-runner-sweep.timer
-!templates/runner/veg-runner-egress@.service
 
 !templates/ubuntu-26.04/installed-skills.py
 !templates/ubuntu-26.04/opencode-launch.py
