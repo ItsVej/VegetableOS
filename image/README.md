@@ -759,7 +759,7 @@ The live installer uses bootc 1.17.1's supported `install to-disk --root-size`,
 with 100G on disks of at least 167 GiB and 44G from 111 GiB. After bootc finalizes and unmounts the target, it
 verifies the BIOS/ESP/root GPT layout and ext4 root, then appends a Linux LVM partition
 named `vegetableos-pool` using sfdisk. Read-back requires unchanged BIOS/ESP/root
-entries, the exact root size, a pool of at least 64 GiB filling the free tail,
+entries, the exact root size, a pool that fills the free tail,
 and no filesystem/PV signatures. Identity is checked against the selected disk;
 an unexpected layout aborts rather than shrinking, formatting or repairing it.
 The 3 GiB boot/alignment allowance makes the threshold conservative. The boot

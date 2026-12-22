@@ -142,7 +142,7 @@ mcopy -i /work/vegconfig.img /work/README.txt ::/README.txt
 # ISO level 3 permits single OCI blobs of 4 GiB or more (the workspace template layer).
 # `veg` refuses installers that do not know its settings: raise the number with a new setting
 # (INSTALLER in crates/veg-cli/src/iso.rs).
-xorriso -as mkisofs -iso-level 3 -R -J -V VEGOS-LIVE -A 'VEGETABLEOS INSTALLER 3' -partition_offset 16 \
+xorriso -as mkisofs -iso-level 3 -R -J -V VEGOS-LIVE -A 'VEGETABLEOS INSTALLER 4' -partition_offset 16 \
     -append_partition 2 0xef /work/efiboot.img \
     -append_partition 3 0x0c /work/vegconfig.img -appended_part_as_gpt \
     -e --interval:appended_partition_2:all:: -no-emul-boot \

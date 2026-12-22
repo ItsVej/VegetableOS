@@ -11,8 +11,9 @@ named `vegetableos-pool` that holds the workspaces:
 
 44 GiB holds the running version, the previous one and an update being staged,
 with their workspace templates. A Windows workspace also keeps its Windows image on
-the OS partition, so use a larger drive for those. See
-[storage overrides](personalised-install-reference.md#root-and-workspace-pool-sizing) to choose a size.
+the OS partition, so use a larger drive for those. If you
+[choose the OS size yourself](personalised-install-reference.md#root-and-workspace-pool-sizing),
+the pool may be as small as 20 GiB, enough for one modest workspace.
 Existing whole-disk installations are not repartitioned by an OS update.
 
 Fresh installs automatically start Incus, ensure the pool and admit workspaces
@@ -45,7 +46,7 @@ Only the exact installer reservation may share a mounted boot disk; every other
 partition still requires a disk with no mounted siblings (including swap, root
 and ESP). A kernel-enforced writable/exclusive open also rejects busy targets,
 including mounts in other namespaces. Separately prepared partitions must be at
-least 16 GiB; the installer reserves a more useful minimum of 64 GiB. These
+least 16 GiB; the installer by itself reserves a more useful minimum of 64 GiB. These
 commands never partition disks. Keep other root storage administration stopped
 while provisioning; a node-local file lock serializes pool commands.
 

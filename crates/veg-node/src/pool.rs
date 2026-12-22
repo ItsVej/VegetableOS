@@ -12,7 +12,7 @@ use std::{
     path::{Component, Path, PathBuf},
     process::Command,
 };
-use veg_common::install_config::{MIN_POOL_BYTES, POOL_LABEL, POOL_TYPE};
+use veg_common::install_config::{POOL_LABEL, POOL_TYPE, SMALLEST_POOL_BYTES};
 
 const VG: &str = "veg-workspaces";
 const THIN: &str = "IncusThinPool";
@@ -112,7 +112,7 @@ fn reserved(devices: &[Device]) -> Result<&Device, String> {
             .parttype
             .as_deref()
             .is_some_and(|t| t.eq_ignore_ascii_case(POOL_TYPE))
-        || pool.size < MIN_POOL_BYTES
+        || pool.size < SMALLEST_POOL_BYTES
         || pool.ro
         || pool.partuuid.as_deref().is_none_or(str::is_empty)
     {

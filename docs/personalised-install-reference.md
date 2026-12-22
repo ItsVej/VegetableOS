@@ -79,8 +79,8 @@ root_gib = 100
 For v2 use `[fleet.install.storage]`. A machine override may contain
 `[fleet.overrides.storage]` with the same two fields, alongside its existing
 `serial` or `dmi` selector; it replaces the fleet storage setting for that machine.
-Your size is used on every disk it applies to: the pool threshold is then
-`root_gib + 67` GiB (for example 115 GiB with a 48 GiB root). Unknown fields/versions, missing fields and out-of-range sizes abort.
+Your size is used on every disk it applies to, and the pool may then be as small as
+**20 GiB**: the threshold is `root_gib + 23` GiB (for example 71 GiB with a 48 GiB root). Unknown fields/versions, missing fields and out-of-range sizes abort.
 The wizard does not ask; write a config with the size and pass `--config`.
 
 After boot the pool oneshot starts Incus, runs pool ensure and admits workspaces

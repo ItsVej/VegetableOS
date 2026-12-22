@@ -238,8 +238,9 @@ fn optional_storage_is_versioned_strict_and_preserves_old_single_configs() {
     let text = format!("{BASE}\n[install.storage]\nversion = 1\nroot_gib = 48\n");
     let c = InstallConfig::parse(&text).unwrap();
     let chosen = c.install.storage.as_ref();
-    assert_eq!(Storage::root_size(chosen, 115 << 30), Some(48));
-    assert_eq!(Storage::root_size(chosen, (115 << 30) - 1), None);
+    // Someone who chose the size may have a smaller pool than the installer makes by itself.
+    assert_eq!(Storage::root_size(chosen, 71 << 30), Some(48));
+    assert_eq!(Storage::root_size(chosen, (71 << 30) - 1), None);
     // An owner who chose 100 GiB keeps it, also when it leaves no room for a pool.
     let chosen = Storage {
         version: 1,

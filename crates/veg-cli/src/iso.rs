@@ -33,7 +33,7 @@ pub(crate) fn check_interrupted() -> Result<(), String> {
     }
 }
 /// Which settings an installer understands, as image/build-live-iso.sh writes it.
-const INSTALLER: u32 = 3;
+const INSTALLER: u32 = 4;
 /// Where an ISO names its application: the primary volume descriptor.
 const APPLICATION: u64 = 16 * 2048 + 574;
 pub(crate) fn validate_input(path: &Path) -> Result<(), String> {

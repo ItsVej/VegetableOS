@@ -88,7 +88,12 @@ pub struct Storage {
 }
 pub const POOL_LABEL: &str = "vegetableos-pool";
 pub const POOL_TYPE: &str = "e6d6d379-f507-44c2-a23c-238f2a3df928";
-pub const MIN_POOL_BYTES: u64 = 64 << 30;
+/// The smallest pool the installer makes by itself.
+const POOL_GIB: u64 = 64;
+/// The smallest pool at all, for an owner who chose the size of the OS root. It holds one modest
+/// workspace: 15 GiB of its own system, thinly provisioned, and its data.
+const SMALLEST_POOL_GIB: u64 = 20;
+pub const SMALLEST_POOL_BYTES: u64 = SMALLEST_POOL_GIB << 30;
 /// Bootc's BIOS partition, 2 GiB ESP, GPT and alignment. The 2 GiB ESP is bootc 1.17.1's layout:
 /// re-check installer scenarios S18 and S18b whenever bootc is bumped, because a larger ESP would
 /// make a disk near the threshold fail after bootc has already written it.
@@ -109,22 +114,29 @@ impl Storage {
         }
         Ok(())
     }
-    /// The smallest disk, in GiB, that holds this root and a pool.
-    const fn threshold(root_gib: u64) -> u64 {
-        root_gib + BOOT_GIB + (MIN_POOL_BYTES >> 30)
+    /// The smallest disk, in GiB, that holds this root and this pool.
+    const fn threshold(root_gib: u64, pool_gib: u64) -> u64 {
+        root_gib + BOOT_GIB + pool_gib
+    }
+    /// What must be left for the pool beside this root.
+    #[must_use]
+    pub const fn pool_bytes(root_gib: u64, disk_bytes: u64) -> u64 {
+        disk_bytes.saturating_sub((root_gib + BOOT_GIB) << 30)
     }
     /// The OS root in GiB when the disk also has room for a workspace pool. Without that room,
     /// bootc gives the whole disk to the OS rather than reserve an unusably small pool.
     #[must_use]
     pub fn root_size(chosen: Option<&Self>, disk_bytes: u64) -> Option<u64> {
-        let fits = |root: &u64| disk_bytes >= Self::threshold(*root) << 30;
+        let fits = |root: u64, pool| disk_bytes >= Self::threshold(root, pool) << 30;
         match chosen {
             Some(storage) => storage
                 .validate()
                 .ok()
                 .map(|()| storage.root_gib)
-                .filter(fits),
-            None => [ROOT_GIB, SMALL_ROOT_GIB].into_iter().find(fits),
+                .filter(|root| fits(*root, SMALLEST_POOL_GIB)),
+            None => [ROOT_GIB, SMALL_ROOT_GIB]
+                .into_iter()
+                .find(|root| fits(*root, POOL_GIB)),
         }
     }
     #[must_use]
@@ -133,13 +145,13 @@ impl Storage {
             return format!(
                 "{} GiB for the OS, the rest for workspaces; a disk below {} GiB gets no workspaces",
                 storage.root_gib,
-                Self::threshold(storage.root_gib)
+                Self::threshold(storage.root_gib, SMALLEST_POOL_GIB)
             );
         }
         format!(
             "{ROOT_GIB} GiB for the OS ({SMALL_ROOT_GIB} GiB on a disk below {} GiB), the rest for workspaces; a disk below {} GiB gets no workspaces",
-            Self::threshold(ROOT_GIB),
-            Self::threshold(SMALL_ROOT_GIB)
+            Self::threshold(ROOT_GIB, POOL_GIB),
+            Self::threshold(SMALL_ROOT_GIB, POOL_GIB)
         )
     }
 }
