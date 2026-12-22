@@ -61,10 +61,13 @@ struct Cache {
     last_fetch: Option<u64>,
 }
 #[derive(Default)]
+#[allow(clippy::struct_field_names)] // The sessions among what sign-in keeps.
 struct Sessions {
     challenges: BTreeMap<String, (Identity, u64, Vec<u8>)>,
     /// Token -> (identity, idle expiry, absolute expiry).
     sessions: BTreeMap<String, (Identity, u64, u64)>,
+    /// The passkey that opened all of these.
+    passkey: String,
 }
 pub struct Auth {
     config: OwnerAccess,
@@ -431,19 +434,49 @@ async fn finish(
         return Err(StatusCode::FORBIDDEN);
     }
     let config = auth.config.clone();
-    tokio::task::spawn_blocking(move || {
-        store()?.verify_sign_in(
+    let passkey = tokio::task::spawn_blocking(move || {
+        let signed = store()?.verify_sign_in(
             &config.hostname,
             &format!("https://{}", config.hostname),
             &challenge,
             input.assertion,
-        )
+        )?;
+        veg_common::authz::Result::Ok(signed.media_pin()?.cose_key)
     })
     .await
     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
     .map_err(|_| StatusCode::FORBIDDEN)?;
+    let token = open_session(&auth, identity, &passkey, pinned).await?;
+    Ok((
+        [("set-cookie", cookie(&token))],
+        Json(json!({"signed_in":true})),
+    )
+        .into_response())
+}
+
+/// The passkey that root published. There is none while it is being replaced.
+fn pinned() -> Option<String> {
+    let pin = std::fs::read(PIN).ok()?;
+    let pin: veg_common::authz::Owner = serde_json::from_slice(&pin).ok()?;
+    Some(pin.media_pin().ok()?.cose_key)
+}
+/// The passkey can be replaced while a sign-in with the lost one is being checked. Look again at the
+/// one that is pinned, under the same lock that `then_sign_out` ends the sessions with.
+async fn open_session(
+    auth: &Auth,
+    identity: Identity,
+    passkey: &str,
+    pinned: impl FnOnce() -> Option<String>,
+) -> Result<String, Failure> {
     let token = B64.encode(random(32)?);
     let mut sessions = auth.sessions.lock().await;
+    if pinned().as_deref() != Some(passkey) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if sessions.passkey != passkey {
+        sessions.sessions.clear();
+        sessions.passkey = passkey.into();
+    }
     let time = now();
     sessions.sessions.retain(|_, (_, exp, _)| *exp > time);
     if sessions.sessions.len() >= 128 {
@@ -452,11 +485,7 @@ async fn finish(
     sessions
         .sessions
         .insert(token.clone(), (identity, time + IDLE, time + MAX));
-    Ok((
-        [("set-cookie", cookie(&token))],
-        Json(json!({"signed_in":true})),
-    )
-        .into_response())
+    Ok(token)
 }
 
 #[cfg(test)]
@@ -513,6 +542,7 @@ pub async fn test_service(keys: Vec<Value>, service: bool) -> Shared {
 
 // The Access identity middleware covers this route; no session or bearer bypass.
 async fn bootstrap(
+    State(auth): State<Shared>,
     axum::Extension(_identity): axum::Extension<Identity>,
     Json(request): Json<Value>,
 ) -> Result<Json<Value>, Failure> {
@@ -524,11 +554,33 @@ async fn bootstrap(
     let node = identity["node_id"]
         .as_str()
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let response =
-        crate::api::local_node(node.into(), vec!["bootstrap".into(), request.to_string()])
-            .await
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let relay = crate::api::local_node(node.into(), vec!["bootstrap".into(), request.to_string()]);
+    let response = if request["action"] == "finish" {
+        then_sign_out(auth, relay, pinned).await?
+    } else {
+        relay.await
+    };
+    let response = response.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     bootstrap_response(&response.0.to_string())
+}
+/// A new passkey ends every session that the one before it opened, whatever the answer was and also
+/// when the browser is gone before it. A refused attempt ends none.
+async fn then_sign_out<T: Send + 'static>(
+    auth: Shared,
+    relay: impl Future<Output = T> + Send + 'static,
+    pinned: impl FnOnce() -> Option<String> + Send + 'static,
+) -> Result<T, Failure> {
+    tokio::spawn(async move {
+        let answer = relay.await;
+        let mut sessions = auth.sessions.lock().await;
+        if pinned().as_ref() != Some(&sessions.passkey) {
+            sessions.sessions.clear();
+        }
+        drop(sessions);
+        answer
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 
 fn bootstrap_response(response: &str) -> Result<Json<Value>, Failure> {

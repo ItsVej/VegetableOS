@@ -302,17 +302,20 @@ async fn serve_nodes(
         let inbox = inbox.lock().await;
         (inbox.adoption.clone(), Arc::clone(&inbox.accepted))
     };
-    let adopted = move |peer: &[u8]| {
-        adoption
-            .as_ref()
-            .and_then(|hub| hub.lock().ok()?.principal(peer))
+    let adopted = {
+        let adoption = adoption.clone();
+        move |peer: &[u8]| {
+            adoption
+                .as_ref()
+                .and_then(|hub| hub.lock().ok()?.principal(peer))
+        }
     };
     // Bound concurrent handshakes/connections and idle lifetime.
     let permits = Arc::new(tokio::sync::Semaphore::new(64));
     let mut check = tokio::time::interval(renewal_check);
     check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        let (permit, socket) = tokio::select! {
+        let (permit, socket, address) = tokio::select! {
             _ = check.tick() => {
                 if tls.needs_renewal().unwrap_or(true) {
                     return Err("fleet leaf renewal due; exiting for restart".into());
@@ -321,12 +324,13 @@ async fn serve_nodes(
             }
             accepted = async {
                 let permit = Arc::clone(&permits).acquire_owned().await?;
-                let (socket, _) = nodes.accept().await?;
-                Ok::<_, Box<dyn std::error::Error>>((permit, socket))
+                let (socket, address) = nodes.accept().await?;
+                Ok::<_, Box<dyn std::error::Error>>((permit, socket, address.ip()))
             } => accepted?,
         };
         let (acceptor, tls, inbox) = (acceptor.clone(), tls.clone(), inbox.clone());
         let (adopted, connections) = (adopted.clone(), Arc::clone(&connections));
+        let adoption = adoption.clone();
         tokio::spawn(async move {
             let permit = permit;
             {
@@ -348,6 +352,9 @@ async fn serve_nodes(
                 if principal == Principal::Anonymous
                     && let Some(id) = adopted(peer.as_ref())
                 {
+                    if let Some(hub) = adoption.as_ref().and_then(|hub| hub.lock().ok()) {
+                        hub.connected(&id, address);
+                    }
                     principal = Principal::Node(id);
                 }
                 if principal == Principal::Anonymous {

@@ -4,10 +4,13 @@ import os
 import random
 import re
 import shlex
+import shutil
 import socket
+import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+from owner import Owner
 from vm import BenchError, PushService, install, log, wait
 
 ALL = {}
@@ -363,6 +366,112 @@ def hub_rebuilt(fleet):
     work.intact()
     copied(time.time() - seconds)  # The new hub can be lost as well.
     return {"hub_back_after_seconds": round(seconds)}
+
+
+def node_id(vm):
+    return vm.sh("jq -r .node_id /var/lib/vegetableos/tls/local.json").strip()
+
+
+def refused(what, action):
+    try:
+        action()
+    except BenchError as error:
+        log(f"{what}: refused, as it should be ({str(error)[:120]})")
+        return
+    raise BenchError(f"{what} was accepted")
+
+
+def sql(vm, database, query):
+    return json.loads(vm.python(
+        "import sqlite3,json\n"
+        f"db=sqlite3.connect('file:{database}?mode=ro',uri=True,timeout=10)\n"
+        f"print(json.dumps(db.execute({query!r}).fetchall()))"))
+
+
+def consumed(vm):
+    """The IDs of the approvals that this machine already used."""
+    return {row[0] for row in sql(vm, "/var/lib/vegetableos/authorization/owner.sqlite3", "select hex(id) from consumed")}
+
+
+def freeze_and_thaw(fleet, node):
+    """The machine itself checks the passkey before it resumes."""
+    fleet.request("POST", f"/owner/nodes/{node}/panic")
+    fleet.approve(fleet.request("POST", f"/owner/nodes/{node}/thaw"))
+
+
+@drill
+def lost_passkey(fleet):
+    """The owner lost the passkey while one member is off. Their SSH key makes a new one."""
+    work = Workspace(fleet)
+    fleet.allow_owner_api()
+    answering(fleet, time.monotonic())
+    here, away = fleet.members
+    nodes = [node_id(vm) for vm in (here, away)]
+    for node in (node_id(fleet.hub), *nodes):
+        freeze_and_thaw(fleet, node)
+    used = {vm.name: consumed(vm) for vm in fleet.vms}
+    away.shutdown()
+    fleet.owner_computer()  # Writes the SSH settings.
+    veg = [f"/work/files/veg-{fleet.running}", "owner", "recover"]
+    settings = {"text": True, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT,
+                "env": {**os.environ, "HOME": "/root"}}
+    command = subprocess.Popen(veg, **settings)
+    said = ""
+    while "Waiting for your new passkey" not in said:
+        line = command.stdout.readline()
+        if not line:
+            raise BenchError(f"veg owner recover stopped: {said}")
+        said += line
+    code = next(c for c in (re.sub(r"[^0-9a-f]", "", l) if re.fullmatch(r"[\s0-9a-f-]+", l) else ""
+                            for l in said.splitlines()) if len(c) == 32)
+    home = fleet.dir / "new-owner"
+    home.mkdir(exist_ok=True)
+    for name in ("access.pem", "release.pem"):
+        shutil.copy(fleet.dir / name, home / name)
+    old, new = fleet.owner, Owner(home)
+    wait("the setup page", 90, lambda: up(fleet))
+    refused("a wrong code", lambda: fleet.request("POST", "/auth/bootstrap", {"action": "start", "code": "0" * 32}))
+    options = fleet.request("POST", "/auth/bootstrap", {"action": "start", "code": code})
+    fleet.request("POST", "/auth/bootstrap", {"action": "finish", "credential": new.register(options)})
+    said += command.communicate(timeout=300)[0]
+    log(said)
+    if command.returncode == 0 or "still trusts the lost passkey" not in said:
+        raise BenchError("the command must name the machine that was off")
+    fleet.cookie = None
+    refused("signing in with the lost passkey", fleet.sign_in)
+    fleet.owner = new
+    fleet.sign_in()
+    freeze_and_thaw(fleet, nodes[0])
+    away.start()
+    away.wait_boot()
+    wait("the last machine to be told", 300, lambda: finished(veg, settings), 10)
+    answering(fleet, time.monotonic())
+    freeze_and_thaw(fleet, nodes[1])
+    fleet.owner = old
+    fleet.request("POST", f"/owner/nodes/{nodes[1]}/panic")
+    pending = fleet.request("POST", f"/owner/nodes/{nodes[1]}/thaw")
+    refused("an approval by the lost passkey", lambda: fleet.approve(pending))
+    fleet.owner = new
+    fleet.approve(fleet.request("POST", f"/owner/nodes/{nodes[1]}/thaw"))
+    for vm in fleet.vms:
+        if not used[vm.name] or used[vm.name] - consumed(vm):
+            raise BenchError(f"{vm.name} forgot approvals that were already used")
+    fleet.hub.sh("test -s /var/lib/vegetableos/authorization/break-glass.jsonl")
+    work.intact()
+    return {"machines": len(fleet.vms)}
+
+
+def up(fleet):
+    try:
+        return fleet.request("GET", "/auth/status") is not None
+    except (OSError, BenchError):
+        return False
+
+
+def finished(veg, settings):
+    done = subprocess.run([*veg, "--finish"], timeout=300, **settings)
+    log(done.stdout)
+    return done.returncode == 0 and "Done." in done.stdout
 
 
 # What must not grow while nobody looks: memory, files and threads of the long-running services, and disks.

@@ -22,14 +22,26 @@ pub fn run() -> Result<(), String> {
         "hub-sign-in",
     )
     .map_err(|_| "owner store unavailable")?;
+    // After a stop while the passkey was withdrawn.
+    crate::approve::sync_owner()?;
     let listener = bind_socket(std::path::Path::new(SOCKET))?;
     listener
         .set_nonblocking(true)
         .map_err(|_| "bootstrap socket unavailable")?;
     loop {
-        if store.has_owner().map_err(|_| "owner store unavailable")? {
-            fs::remove_file("/var/lib/vegetableos/owner-bootstrap.json")
-                .map_err(|_| "bootstrap cleanup failed")?;
+        if !store
+            .bootstrap_pending(&config)
+            .map_err(|_| "owner store unavailable")?
+        {
+            // Also after a stop between pinning the passkey and publishing it. Only this puts the
+            // code away, so that such a stop is always repaired.
+            crate::approve::sync_owner()?;
+            match fs::remove_file("/var/lib/vegetableos/owner-bootstrap.json") {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err("bootstrap cleanup failed".into());
+                }
+                _ => {}
+            }
             let _ = fs::remove_file(SOCKET);
             return Ok(());
         }
@@ -43,15 +55,18 @@ pub fn run() -> Result<(), String> {
         };
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-        let result = handle(&stream, &mut store, &config, &owner);
-        let result = result.and_then(|value| {
-            if value["registered"] == true {
-                crate::approve::sync_owner()?;
-            }
-            Ok(value)
-        });
+        let result = handle(&stream, &mut store, &config, &owner, unpublish);
+        // Whichever passkey is pinned now signs in.
+        let result = crate::approve::sync_owner().and(result);
         let response = result.unwrap_or_else(|_| json!({"error":"bootstrap refused; use root-console recovery if lost, expired, used or locked"}));
         let _ = writeln!(stream, "{response}");
+    }
+}
+/// Nobody signs in while the passkey changes, not even if this stops halfway.
+fn unpublish() -> Result<(), String> {
+    match fs::remove_file("/var/lib/vegetableos-hub-public/owner.json") {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
     }
 }
 fn load_owner(path: &std::path::Path) -> Result<veg_common::install_config::OwnerAccess, String> {
@@ -70,6 +85,7 @@ fn handle(
     store: &mut veg_common::authz::Store,
     config: &veg_common::bootstrap::Bootstrap,
     owner: &veg_common::install_config::OwnerAccess,
+    unpublish: impl FnOnce() -> Result<(), String>,
 ) -> Result<Value, String> {
     let mut bytes = Vec::new();
     let mut reader = BufReader::new(reader);
@@ -102,7 +118,7 @@ fn handle(
                 Some("start") => serde_json::to_value(store.bootstrap_start(config, request["code"].as_str().ok_or("bootstrap refused")?, &owner.hostname, &format!("https://{}", owner.hostname)).map_err(|_| "bootstrap refused; use root-console recovery if lost, used, expired or locked")?).map_err(|_| "bootstrap refused".into()),
                 Some("finish") => {
                     let response = serde_json::from_value(request["credential"].clone()).map_err(|_| "bootstrap refused")?;
-                    store.bootstrap_finish(&response).map_err(|_| "bootstrap refused")?;
+                    store.bootstrap_finish(config, &response, unpublish).map_err(|_| "bootstrap refused")?;
                     Ok(json!({"registered":true}))
                 }
                 _ => Err("bootstrap refused".into()),
@@ -133,23 +149,25 @@ mod tests {
         let mut config = veg_common::bootstrap::Bootstrap {
             hash: [0; 32],
             expires: u64::MAX,
+            replaces: None,
         };
+        let hidden = || panic!("only a finished registration changes the passkey");
         for input in [vec![b' '; 16385], b"{\"action\":\"unknown\"}\n".to_vec()] {
-            assert!(handle(input.as_slice(), &mut store, &config, &owner).is_err());
+            assert!(handle(input.as_slice(), &mut store, &config, &owner, hidden).is_err());
         }
         let status = b"{\"action\":\"status\"}\n";
         assert_eq!(
-            handle(status.as_slice(), &mut store, &config, &owner).unwrap()["attempts_left"],
+            handle(status.as_slice(), &mut store, &config, &owner, hidden).unwrap()["attempts_left"],
             5
         );
         config.expires = 1;
         assert_eq!(
-            handle(status.as_slice(), &mut store, &config, &owner).unwrap(),
+            handle(status.as_slice(), &mut store, &config, &owner, hidden).unwrap(),
             json!({"expired": true})
         );
         for action in ["start", "finish"] {
             let input = serde_json::to_vec(&json!({"action": action})).unwrap();
-            assert!(handle(input.as_slice(), &mut store, &config, &owner).is_err());
+            assert!(handle(input.as_slice(), &mut store, &config, &owner, hidden).is_err());
         }
         assert_eq!(store.bootstrap_attempts_left().unwrap(), 5);
     }

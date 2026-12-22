@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, request } from "@/lib/api";
+import { passkeyReplaced, replacingPasskey } from "@/lib/new-passkey";
 import { checkOrigin, createOwnerCredential, credentialJSON, signIn } from "@/lib/passkey";
 import { ConsoleRegistration } from "./console-registration";
 import { Button } from "./ui/button";
@@ -14,11 +15,14 @@ export function Authentication({
   setCredentialId: (id: string) => void;
   onSignedIn?: () => void;
 }) {
+  const [replacing] = useState(replacingPasskey);
   const [code, setCode] = useState("");
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [registered, setRegistered] = useState(false);
+  // No answer came: the new passkey may work already, or the code may still be good.
+  const [unsure, setUnsure] = useState(false);
   const [attempts, setAttempts] = useState<number>();
   const [recovery, setRecovery] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
@@ -81,9 +85,14 @@ export function Authentication({
     setError("");
     try {
       await signIn();
+      passkeyReplaced();
       onSignedIn();
     } catch {
-      setError("Your passkey is set up — sign in");
+      setError(
+        unsure
+          ? "That didn't sign you in. Try again, or choose Create your passkey to use your code."
+          : "Your passkey is set up — sign in",
+      );
     } finally {
       setBusy(false);
     }
@@ -94,6 +103,7 @@ export function Authentication({
     setBusy(true);
     let starting = false;
     let started = false;
+    let unanswered = false;
     try {
       checkOrigin();
       const canonical = code.toLowerCase().replace(/[^0-9a-f]/g, "");
@@ -117,9 +127,11 @@ export function Authentication({
       let credential: Awaited<ReturnType<typeof createOwnerCredential>>;
       try {
         credential = await createOwnerCredential(options.publicKey);
-      } catch {
+      } catch (e) {
         setError(
-          "Passkey creation was cancelled or interrupted. Your setup code was not used up — choose Create your passkey to try again.",
+          e instanceof Error && e.name === "InvalidStateError"
+            ? "This device already has your current passkey. Sign in with it."
+            : "Passkey creation was cancelled or interrupted. Your setup code was not used up — choose Create your passkey to try again.",
         );
         return;
       }
@@ -127,6 +139,20 @@ export function Authentication({
       try {
         await request("POST", "/auth/bootstrap", { action: "finish", credential: response });
       } catch {
+        if (replacing) {
+          // There is an owner either way. Only the code tells whether it was used.
+          try {
+            await request("POST", "/auth/bootstrap", { action: "status" });
+            setError(
+              "Your new passkey was not saved. If your code is still valid, choose Create your passkey to try again.",
+            );
+          } catch {
+            unanswered = true;
+            setUnsure(true);
+            setError("Your new passkey may work already. Choose Sign in to check.");
+          }
+          return;
+        }
         try {
           const status = (await request("GET", "/auth/status")) as { owner: boolean };
           if (status.owner) {
@@ -146,6 +172,9 @@ export function Authentication({
         }
         return;
       }
+      // Reloading must not ask for the used code again, also when signing in fails.
+      passkeyReplaced();
+      setUnsure(false);
       setRegistered(true);
       setCode("");
       setResult("Your passkey is ready.");
@@ -164,48 +193,65 @@ export function Authentication({
       }
     } finally {
       setBusy(false);
-      if (!starting) void refreshAttempts();
+      if (!starting && !unanswered) void refreshAttempts();
     }
   }
   return (
     <section aria-label="Passkey setup" className="auth-flow">
-      <h1>Welcome to your garden</h1>
-      <p className="welcome-intro muted">Create your passkey to securely manage your computers.</p>
-      <details id="bootstrap-code-provenance" className="provenance-disclosure my-2 text-sm text-muted">
-        <summary>Where do I find my setup code?</summary>
-        <p className="mt-1">
-          Your setup code was generated when you ran <code>veg iso personalize --fleet</code> on your personal
-          computer. It was shown once at the end of installer preparation; look for your saved copy. This
-          single-use code expires after 14 days and completes when your passkey is saved. If registration is
-          cancelled or interrupted before finishing, you can try again with the same code; only the latest
-          ceremony can finish. Your passkey stays securely on your device or chosen password manager. Your hub
-          verifies your passkey; agents cannot approve changes.
-        </p>
-      </details>
-      <details className="lost-code-disclosure my-2 text-sm text-muted">
-        <summary>Lost code?</summary>
-        <p className="mt-1">
-          If you did not save your setup code or it was lost, you can recover access locally from the hub root
-          console. Follow the{" "}
-          <a
-            href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/access.md#root-console-recovery-fallback"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            console fallback runbook
-          </a>
-          . Recovery commands and secrets are never displayed or reset remotely over the network.
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="mt-2"
-          onClick={() => setShowRecoveryBridge((v) => !v)}
-        >
-          {showRecoveryBridge ? "Hide root console recovery" : "Use root console recovery on this device"}
-        </Button>
-      </details>
+      {replacing ? (
+        <>
+          <h1>Make a new passkey</h1>
+          <p id="bootstrap-code-provenance" className="welcome-intro muted">
+            It replaces the passkey you lost. Enter the code that <code>veg owner recover</code> shows on your
+            computer.
+          </p>
+          {!registered && !unsure && (
+            <p className="muted">
+              Made your new passkey already? <a href="/">Sign in</a>.
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <h1>Welcome to your garden</h1>
+          <p className="welcome-intro muted">Create your passkey to securely manage your computers.</p>
+          <details id="bootstrap-code-provenance" className="provenance-disclosure my-2 text-sm text-muted">
+            <summary>Where do I find my setup code?</summary>
+            <p className="mt-1">
+              Your setup code was generated when you ran <code>veg iso personalize --fleet</code> on your
+              personal computer. It was shown once at the end of installer preparation; look for your saved
+              copy. This single-use code expires after 14 days and completes when your passkey is saved. If
+              registration is cancelled or interrupted before finishing, you can try again with the same code;
+              only the latest ceremony can finish. Your passkey stays securely on your device or chosen
+              password manager. Your hub verifies your passkey; agents cannot approve changes.
+            </p>
+          </details>
+          <details className="lost-code-disclosure my-2 text-sm text-muted">
+            <summary>Lost code?</summary>
+            <p className="mt-1">
+              If you did not save your setup code or it was lost, you can recover access locally from the hub
+              root console. Follow the{" "}
+              <a
+                href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/access.md#root-console-recovery-fallback"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                console fallback runbook
+              </a>
+              . Recovery commands and secrets are never displayed or reset remotely over the network.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-2"
+              onClick={() => setShowRecoveryBridge((v) => !v)}
+            >
+              {showRecoveryBridge ? "Hide root console recovery" : "Use root console recovery on this device"}
+            </Button>
+          </details>
+        </>
+      )}
       {!registered && (
         <>
           <label htmlFor="bootstrap-code">Setup code</label>
@@ -235,7 +281,7 @@ export function Authentication({
           </div>
         </>
       )}
-      {registered && (
+      {(registered || unsure) && (
         <Button disabled={busy} onClick={login}>
           Sign in
         </Button>
@@ -244,6 +290,10 @@ export function Authentication({
         <p role="status" id="bootstrap-code-error">
           Your garden is still starting up or temporarily unreachable. Check your hub connection, then check
           again.
+        </p>
+      ) : !registered && recovery && replacing ? (
+        <p role="alert" id="bootstrap-code-error">
+          This code no longer works. Run <code>veg owner recover</code> again for a new one.
         </p>
       ) : !registered && recovery ? (
         <div role="alert" id="bootstrap-code-error" className="space-y-2">

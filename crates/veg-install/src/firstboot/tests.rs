@@ -635,6 +635,7 @@ fn bootstrap_config_is_written_privately() {
     let bootstrap = veg_common::bootstrap::Bootstrap {
         hash: [42; 32],
         expires: u64::MAX,
+        replaces: None,
     };
     config.cloudflare.as_mut().unwrap().owner_bootstrap = Some(bootstrap.clone());
     let dir = tempfile::tempdir().unwrap();

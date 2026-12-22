@@ -436,7 +436,8 @@ async fn bootstrap_access_boundary_and_node_errors() {
     };
     let app = Router::new()
         .route("/auth/bootstrap", post(bootstrap))
-        .layer(axum::middleware::from_fn_with_state(auth, access));
+        .layer(axum::middleware::from_fn_with_state(auth.clone(), access))
+        .with_state(auth);
     // A valid signed service token still cannot act as the owner.
     let message = format!("{}.{}", B64.encode(br#"{"alg":"RS256","kid":"test"}"#),
         B64.encode(serde_json::to_vec(&json!({"aud":[config().audience],"iss":issuer(&config()),"exp":time+300,"nbf":time-1,"sub":"service","common_name":"client.access"})).unwrap()));
@@ -476,5 +477,70 @@ async fn bootstrap_access_boundary_and_node_errors() {
         bootstrap_response(r#"{"error":"refused"}"#).unwrap_err(),
         StatusCode::FORBIDDEN
     );
-    assert!(bootstrap_response(r#"{"registered":true}"#).is_ok());
+    // Sessions end with the passkey that opened them, also when the browser left meanwhile.
+    let auth = test_session();
+    let (answer, relay) = tokio::sync::oneshot::channel::<()>();
+    let request = then_sign_out(auth.clone(), relay, || Some("new".into()));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(20), request)
+            .await
+            .is_err()
+    );
+    assert_eq!(auth.sessions.lock().await.sessions.len(), 1);
+    answer.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !auth.sessions.lock().await.sessions.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn only_a_new_passkey_ends_sessions() {
+    let auth = Auth::new(config()).unwrap();
+    let open = async |key: &str| {
+        let pinned = Some(key.to_owned());
+        open_session(&auth, test_identity(), key, || pinned)
+            .await
+            .unwrap();
+        auth.sessions.lock().await.sessions.len()
+    };
+    let finish = async |pinned: Option<&str>| {
+        let pinned = pinned.map(str::to_owned);
+        then_sign_out(auth.clone(), async {}, move || pinned)
+            .await
+            .unwrap();
+        auth.sessions.lock().await.sessions.len()
+    };
+    assert_eq!(open("old").await, 1);
+    assert_eq!(open("old").await, 2);
+    // Anyone past Access can send an attempt that is refused.
+    assert_eq!(finish(Some("old")).await, 2);
+    assert_eq!(finish(Some("new")).await, 0);
+    assert_eq!(open("old").await, 1);
+    assert_eq!(finish(None).await, 0, "withdrawn, and not published again");
+    // Should the hub have missed the change, the first sign-in with the new passkey ends them.
+    assert_eq!(open("old").await, 1);
+    assert_eq!(open("new").await, 1);
+}
+
+#[tokio::test]
+async fn sign_in_with_a_passkey_that_was_just_replaced_opens_no_session() {
+    let auth = Auth::new(config()).unwrap();
+    // Verified against the old passkey; then another one was published, or none for a moment.
+    for now in [Some("new".to_owned()), None] {
+        let refused = open_session(&auth, test_identity(), "old", || now).await;
+        assert_eq!(refused.unwrap_err(), StatusCode::FORBIDDEN);
+    }
+    assert!(auth.sessions.lock().await.sessions.is_empty());
+    let current = open_session(&auth, test_identity(), "old", || Some("old".into())).await;
+    assert!(
+        auth.sessions
+            .lock()
+            .await
+            .sessions
+            .contains_key(&current.unwrap())
+    );
 }

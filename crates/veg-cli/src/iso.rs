@@ -176,6 +176,7 @@ fn maximum_hub_block(key: &str) -> Result<String, String> {
         owner_bootstrap: Some(veg_common::bootstrap::Bootstrap {
             hash: [255; 32],
             expires: i64::MAX as u64,
+            replaces: None,
         }),
         access_verification: Some(AccessVerification {
             config_sha256: "0".repeat(64),
@@ -374,17 +375,7 @@ fn personalize_text_deferred(
     let mut login = None;
     // The passkey of a restored hub comes back with it.
     if let Some(cf) = cf.filter(|c| !restoring && c.owner_access.is_some()) {
-        let random =
-            veg_common::identity::random_hex(16).map_err(|_| "bootstrap entropy unavailable")?;
-        let code = Zeroizing::new(
-            random
-                .as_str()
-                .as_bytes()
-                .chunks(4)
-                .map(|c| String::from_utf8_lossy(c))
-                .collect::<Vec<_>>()
-                .join("-"),
-        );
+        let code = veg_common::bootstrap::code()?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| "clock unavailable")?
@@ -392,6 +383,7 @@ fn personalize_text_deferred(
         cf.owner_bootstrap = Some(veg_common::bootstrap::Bootstrap {
             hash: veg_common::bootstrap::hash(&code)?,
             expires: now + 14 * 86400,
+            replaces: None,
         });
         login = cf
             .owner_access

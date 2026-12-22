@@ -1733,4 +1733,15 @@ async fn restored_hub_accepts_members_that_renewed_after_the_backup() {
         h.lock().unwrap().member(&backed_up.node_id).unwrap().1,
         newer.client
     );
+    let known: Vec<String> = h
+        .lock()
+        .unwrap()
+        .db
+        .prepare("SELECT address FROM addresses JOIN machines USING(fingerprint)")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<std::result::Result<_, _>>()
+        .unwrap();
+    assert_eq!(known, ["127.0.0.1"], "`veg owner recover` finds the member");
 }

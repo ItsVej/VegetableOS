@@ -6,6 +6,7 @@ import { saveCredentialId, signIn } from "@/lib/passkey";
 import { Authentication } from "./authentication";
 import { ConsoleRegistration } from "./console-registration";
 import { Entry } from "./entry";
+import { LostPasskey } from "./lost-passkey";
 import { Panic } from "./panic";
 import { Button } from "./ui/button";
 
@@ -110,6 +111,7 @@ export function SignIn({
             }}
           />
         </details>
+        <LostPasskey />
       </div>
     </div>
   );

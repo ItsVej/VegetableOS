@@ -310,6 +310,8 @@ impl Hub {
             CREATE TABLE IF NOT EXISTS machines (fingerprint TEXT PRIMARY KEY, record TEXT NOT NULL, payload BLOB, client BLOB, last_seen INTEGER);
             -- When a renewed member's adoption certificate was issued; older ones are refused.
             CREATE TABLE IF NOT EXISTS adopted (fingerprint TEXT PRIMARY KEY, issued INTEGER NOT NULL);
+            -- Where a member last connected from, for `veg owner recover`.
+            CREATE TABLE IF NOT EXISTS addresses (fingerprint TEXT PRIMARY KEY, address TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS joins (credential TEXT NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY(credential,fingerprint));
             CREATE TABLE IF NOT EXISTS deliveries (fingerprint TEXT PRIMARY KEY, envelope BLOB NOT NULL);").map_err(|_| ERROR)?;
         // Upgrade legacy verifier-as-ID rows without resetting use counts or revocation.
@@ -545,6 +547,12 @@ impl Hub {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .ok()
+    }
+    pub fn connected(&self, node_id: &str, address: std::net::IpAddr) {
+        let _ = self.db.execute(
+            "INSERT INTO addresses SELECT fingerprint,?2 FROM machines WHERE 'node-' || substr(fingerprint,1,58)=?1 ON CONFLICT(fingerprint) DO UPDATE SET address=excluded.address WHERE address!=excluded.address",
+            params![node_id, address.to_canonical().to_string()],
+        );
     }
     pub fn seen(&self, fingerprint: &str, _report: &Value) {
         if let Ok(fp) = self.db.query_row("SELECT fingerprint FROM machines WHERE 'node-' || substr(fingerprint,1,58)=?1 AND client IS NOT NULL", [fingerprint], |r| r.get::<_, String>(0)) {

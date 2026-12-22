@@ -793,6 +793,11 @@ mod tests {
             vec!["prepare-template", "build", "[]"],
             vec!["apply", "{}"],
             vec!["approve", "pin-owner", "{}"],
+            vec!["approve", "recover-start", "{}"],
+            vec!["approve", "recover-owner", "{}"],
+            vec!["recover-start", "{}"],
+            vec!["recover-wait"],
+            vec!["recover-owner", "{}"],
             vec!["systemctl", "start", "evil.service"],
             vec!["prepare-clear-pause", "../x"],
         ] {

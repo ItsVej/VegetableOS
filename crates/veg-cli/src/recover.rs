@@ -82,6 +82,7 @@ fn fetch(from: &str) -> Result<Vec<u8>, String> {
         return Err(format!("{from} is not a file"));
     }
     let output = std::process::Command::new("ssh")
+        .args(identity(from))
         .args([
             from,
             "sudo",
@@ -98,6 +99,16 @@ fn fetch(from: &str) -> Result<Vec<u8>, String> {
         ));
     }
     Ok(output.stdout)
+}
+/// The setup wizard names the owner's key for the hub only; a machine's address needs the same one.
+fn identity(from: &str) -> Vec<String> {
+    let read = || {
+        let config = default_ssh_config(None).ok()?;
+        let text = std::fs::read_to_string(&config).ok()?;
+        crate::owner::hub_identity(&config, hub_alias(&text).ok()?).ok()
+    };
+    let address = from.contains('@') || from.parse::<std::net::IpAddr>().is_ok();
+    address.then(read).flatten().unwrap_or_default()
 }
 fn stick(args: &[String]) -> Result<(), String> {
     let (mut from, mut media, mut wipe, mut iter) = (None, Vec::new(), None, args.iter());
@@ -123,7 +134,7 @@ fn stick(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let mut copy = recovery::unlock(&code, &locked)?;
     println!(
-        "This copy of {} was made on {}. Machines that joined later have to be installed again; one that you removed later, removed again. A passkey that you replaced later signs in again: replace it once more.",
+        "This copy of {} was made on {}. Machines that joined later have to be installed again; one that you removed later, removed again. A passkey that you replaced later signs in again: run veg owner recover once more.",
         copy.restore.hostname,
         iso::utc_date(copy.restore.created)
     );

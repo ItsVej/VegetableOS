@@ -67,6 +67,8 @@ cargo xtask itest fleet drill --image=candidate update-broken-hub update-broken-
 # The hub's disk dies; rebuild it from a member's copy and the recovery code:
 cargo xtask itest fleet image candidate veg:dev --iso target/iso/vegetableos-live.iso
 cargo xtask itest fleet drill --image=candidate hub-rebuilt
+# The owner's passkey is lost while a member is off; their SSH key makes a new one:
+cargo xtask itest fleet drill --image=candidate lost-passkey
 # Three days of random faults, watching for leaks; the same seed repeats the same faults:
 SOAK_HOURS=72 SOAK_SEED=72 cargo xtask itest fleet drill --image=candidate soak
 ```

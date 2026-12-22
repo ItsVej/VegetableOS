@@ -1,10 +1,27 @@
-//! Single-use first-owner media authority; never serialize the plaintext code.
+//! Single-use setup code for the owner's passkey; never serialize the plaintext code.
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bootstrap {
     pub hash: [u8; 32],
     pub expires: u64,
+    /// The public key of the lost passkey this code may replace. Only root writes it, after
+    /// `veg owner recover` over the owner's SSH. Without it a code registers the first owner only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
+}
+/// A new code in the grouping that the setup page shows.
+/// # Errors
+/// Fails without system randomness.
+pub fn code() -> Result<zeroize::Zeroizing<String>, &'static str> {
+    let code = crate::identity::random_hex(16)?;
+    let groups = code
+        .as_bytes()
+        .chunks(4)
+        .map(|g| std::str::from_utf8(g).unwrap_or_default());
+    Ok(zeroize::Zeroizing::new(
+        groups.collect::<Vec<_>>().join("-"),
+    ))
 }
 /// Canonicalize pasted or grouped codes before hashing.
 /// # Errors

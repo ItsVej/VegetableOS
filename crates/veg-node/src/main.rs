@@ -22,6 +22,7 @@ mod metrics;
 mod model_login;
 mod monitoring;
 mod net;
+mod owner_recovery;
 mod panic;
 mod peer_ssh;
 mod pool;

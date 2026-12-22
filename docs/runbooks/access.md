@@ -170,6 +170,9 @@ Strict host key checking is always enforced; the tooling will never set `StrictH
 
 ## Root-console recovery fallback
 
+This is for a fleet that has no passkey yet. If you had one and lost it, run
+[`veg owner recover`](../owner-authorisation.md#i-lost-my-passkey).
+
 If the setup code is lost, expired or locked, register the first passkey from the
 hub's console instead: follow [console registration](../owner-authorisation.md)
 (`veg-node approve register-start <rpId> <origin> --first-node > options.json` from the physical console if an optional console password was configured, or `veg owner register-start <rpId> <origin>` via SSH using your owner key if password was skipped; then
@@ -194,8 +197,8 @@ the ceremony can be retried with the same code. Five incorrect attempts
 lock the path until console recovery (deliberately stricter than a timed window);
 reboot alone cannot reset attempts. If lost, expired or locked, use the PWA's
 "Lost code? -> Use root console recovery" bridge and
-[console registration](../owner-authorisation.md). A pinned owner permanently
-closes this path. Bearer and fleet MCP credentials cannot use it.
+[console registration](../owner-authorisation.md). A pinned owner closes this path;
+only root can open it again, for [a lost passkey](../owner-authorisation.md#i-lost-my-passkey). Bearer and fleet MCP credentials cannot use it.
 
 An attacker who compromises only the owner's email inbox can pass Access OTP
 and exhaust the five incorrect code attempts. This denies automatic

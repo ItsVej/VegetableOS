@@ -3,6 +3,7 @@ mod cloudflare;
 mod fat;
 mod instructions;
 mod iso;
+mod lost_passkey;
 mod owner;
 mod recover;
 mod restore;

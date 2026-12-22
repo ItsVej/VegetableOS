@@ -51,6 +51,43 @@ for (const [owner, signed_in, heading] of [
   });
 }
 
+it("offers a new passkey at the address that veg owner recover prints", async () => {
+  window.history.replaceState(null, "", "/?new-passkey");
+  let expired = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => ({
+      ok: true,
+      json: async () =>
+        path === "/auth/status"
+          ? { owner: true, signed_in: false }
+          : expired
+            ? { expired }
+            : { attempts_left: 5 },
+    })),
+  );
+  const show = () =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <Entry>{content}</Entry>
+      </QueryClientProvider>,
+    );
+  show();
+  expect(await screen.findByRole("heading", { name: "Make a new passkey" })).toBeVisible();
+  expect(screen.getByText(/It replaces the passkey you lost/)).toHaveTextContent("veg owner recover");
+  expect(await screen.findByText("5 attempts left")).toBeVisible();
+  expect(screen.queryByText("Lost code?")).not.toBeInTheDocument();
+  cleanup();
+  expired = true;
+  show();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Run veg owner recover again");
+  expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/");
+  cleanup();
+  window.history.replaceState(null, "", "/");
+  show();
+  expect(await screen.findByRole("heading", { name: "Sign in to Canopy" })).toBeVisible();
+});
+
 it("keeps Home and its state mounted while the expired session is renewed", async () => {
   vi.stubGlobal(
     "fetch",
