@@ -25,6 +25,8 @@ pub struct Inbox {
     pub(crate) shells: crate::shell::Shells,
     pub(crate) desktops: crate::desktop::Desktops,
     pub(crate) adoption: Option<crate::adopt::Shared>,
+    /// Handshakes finished by the node listener, so a self-check can tell a queue from a hang.
+    pub(crate) accepted: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) monitoring: Option<Arc<std::sync::Mutex<crate::rollup::Store>>>,
     pub(crate) push: Option<Arc<crate::push::Push>>,
     pub(crate) telemetry: BTreeMap<String, serde_json::Value>,

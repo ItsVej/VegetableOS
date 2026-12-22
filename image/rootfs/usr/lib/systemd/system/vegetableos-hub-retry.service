@@ -1,0 +1,9 @@
+[Unit]
+Description=Start the hub again after its preparation failed
+StartLimitIntervalSec=0
+
+[Service]
+# Not oneshot: nothing, least of all boot, waits for this. It keeps trying by itself,
+# because a second failure cannot start a unit that is still running.
+Type=exec
+ExecStart=/bin/sh -c 'until sleep 15; systemctl start vegetableos-hub.service; do :; done'

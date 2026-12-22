@@ -7,11 +7,21 @@ After=vegetableos-owner-bootstrap.service vegetableos-adoption-config.service ne
 ConditionPathExists=/etc/vegetableos/role
 ConditionKernelCommandLine=!veg.install
 
-StartLimitIntervalSec=60
-StartLimitBurst=3
+# Stopping the hub also ends a pending retry.
+PropagatesStopTo=vegetableos-hub-retry.service
+# Keep trying. A hub that gives up after three crashes stays down until someone notices.
+StartLimitIntervalSec=0
 
 [Service]
-Type=exec
+# The hub reports in only after using its own state, store and listeners (liveness.rs).
+# Detection, abort and restart together stay under two minutes.
+Type=notify
+WatchdogSec=60
+TimeoutAbortSec=10
+TimeoutStartSec=90
+TimeoutStopSec=15
+# Memory holds the serving key, so the watchdog abort leaves no core file.
+LimitCORE=0
 User=veg-hub
 Group=veg-hub
 StateDirectory=vegetableos-hub
@@ -21,8 +31,10 @@ LoadCredential=join-verifier:/var/lib/vegetableos-hub-public/join-verifier
 LoadCredential=serving:/var/lib/vegetableos-hub-public/serving.json
 ExecCondition=/usr/bin/grep -qx hub /etc/vegetableos/role
 ExecStart=/usr/bin/veg-hub
-Restart=on-failure
-RestartSec=5
+Restart=always
+RestartSec=2
+RestartSteps=5
+RestartMaxDelaySec=30
 UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=

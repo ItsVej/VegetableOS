@@ -1475,3 +1475,92 @@ async fn adoption_refreshes_the_rotated_pin_before_verification() {
     .await;
     assert!(result.is_err());
 }
+
+// December 2026 outage: a node's request handler queued for the inbox lock while the same
+// connection's revocation tick awaited that lock too. The FIFO mutex granted the handler, which
+// nothing polled any more, so the whole hub waited forever while systemd called it healthy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revocation_check_never_strands_the_inbox_lock() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_rustls::rustls::{
+        self,
+        pki_types::{PrivatePkcs8KeyDer, ServerName},
+    };
+    let h = hub(Path::new(":memory:"));
+    let node = {
+        let h = h.lock().unwrap();
+        let mut m = machine(1);
+        m.state = "Ready".into();
+        let mut issued: veg_common::tls::FleetTls =
+            serde_json::from_slice(&serde_json::to_vec(&h.tls).unwrap()).unwrap();
+        issued.node_id = format!("node-{}", &m.fingerprint[..58]);
+        issued.renew_node_leaves().unwrap();
+        h.db.execute(
+            "INSERT INTO machines(fingerprint,record,client) VALUES(?,?,?)",
+            params![
+                m.fingerprint,
+                serde_json::to_string(&m).unwrap(),
+                issued.client
+            ],
+        )
+        .unwrap();
+        issued
+    };
+    let tls = Arc::new(h.lock().unwrap().tls.serving());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls.server_config().unwrap()));
+    let inbox = Arc::new(tokio::sync::Mutex::new(crate::nodeapi::Inbox {
+        adoption: Some(h.clone()),
+        ..Default::default()
+    }));
+    let served = inbox.clone();
+    let serve = tokio::spawn(async move {
+        let _ =
+            crate::serve_nodes(listener, acceptor, tls, served, Duration::from_secs(3600)).await;
+    });
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(node.ca.clone().into()).unwrap();
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_client_auth_cert(
+        vec![node.client.clone().into()],
+        PrivatePkcs8KeyDer::from(node.client_key.clone()).into(),
+    )
+    .unwrap();
+    let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+    let mut stream = tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(ServerName::try_from("veg-hub.local").unwrap(), socket)
+        .await
+        .unwrap();
+    let request = format!(
+        "POST /nodes/{}/telemetry HTTP/1.1\r\nHost: veg-hub.local\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}",
+        node.node_id
+    );
+    let mut reply = [0; 12];
+    stream.write_all(request.as_bytes()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut reply))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&reply, b"HTTP/1.1 204");
+    // Ordinary contention, held just long enough for one revocation tick to pass.
+    let held = inbox.lock().await;
+    stream.write_all(request.as_bytes()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(5500)).await;
+    drop(held);
+    // The queued request must be answered, which also proves the lock went round again.
+    let mut rest = Vec::new();
+    let answered = tokio::time::timeout(Duration::from_secs(5), async {
+        while !rest.windows(12).any(|w| w == b"HTTP/1.1 204") {
+            assert_ne!(stream.read_buf(&mut rest).await.unwrap(), 0);
+        }
+        drop(inbox.lock().await);
+    });
+    assert!(answered.await.is_ok(), "the hub inbox lock is stranded");
+    serve.abort();
+}
