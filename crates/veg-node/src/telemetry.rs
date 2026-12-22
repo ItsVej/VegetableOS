@@ -508,7 +508,7 @@ fn execute(args: Vec<String>) -> serde_json::Value {
         })();
         return command_result(output);
     }
-    // Fixed executable and argv; stderr never enters the transport.
+    // Fixed executable and argv.
     command_result(
         std::process::Command::new("/usr/bin/timeout")
             .args(["--signal=KILL", "880s", "/usr/bin/veg-node", "control"])
@@ -567,7 +567,16 @@ fn command_result(output: std::io::Result<std::process::Output>) -> serde_json::
     {
         return value;
     }
-    serde_json::json!({"error":"node operation failed"})
+    // The reason, as the hub gets it from its own machine; the hub shows the owner only the ones it
+    // knows. What else the command printed stays here, in the journal.
+    let printed = String::from_utf8_lossy(&output.stderr);
+    eprint!("veg-node: refused: {printed}");
+    let reason = printed
+        .lines()
+        .last()
+        .and_then(|line| line.strip_prefix("veg-node: "))
+        .unwrap_or("node operation failed");
+    serde_json::json!({"error":reason})
 }
 fn upload_exports(
     directory: &Path,
@@ -784,6 +793,21 @@ mod tests {
             }))["error"],
             "outcome unknown; do not automatically retry"
         );
+    }
+    #[test]
+    fn a_refusal_keeps_its_reason_and_nothing_else() {
+        use std::os::unix::process::ExitStatusExt;
+        let refused = |stderr: &str| {
+            command_result(Ok(std::process::Output {
+                status: std::process::ExitStatus::from_raw(1 << 8),
+                stdout: vec![],
+                stderr: stderr.into(),
+            }))["error"]
+                .clone()
+        };
+        assert_eq!(refused("lvm: /dev/x\nveg-node: no room\n"), "no room");
+        assert_eq!(refused("lvm: /dev/x\n"), "node operation failed");
+        assert_eq!(refused(""), "node operation failed");
     }
     #[test]
     fn template_download_requires_one_content_length_and_refuses_chunked() {

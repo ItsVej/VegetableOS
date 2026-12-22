@@ -334,9 +334,14 @@ pub fn workspace_prepare_message(message: &str) -> &str {
             "The workspace template is not installed on this machine yet."
         }
         "invalid workspace request" => "Choose a valid workspace name and resource sizes.",
+        "workspace operation already running: locked" => {
+            "This machine is busy with another workspace operation. Try again shortly."
+        }
         "The workspace template is not installed on this machine yet."
+        | "This machine is busy with another workspace operation. Try again shortly."
         | "Choose a valid workspace name and resource sizes."
         | "This machine cannot provide the requested CPU or memory."
+        | "This machine does not have that much CPU or memory free. Choose a smaller size or delete a workspace."
         | "A workspace with this name already exists. Choose another name."
         | "Workspace storage is unavailable. Check this machine's storage pool and try again."
         | "There is not enough safe storage capacity for this workspace. Free space or choose a smaller size."

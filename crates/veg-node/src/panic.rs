@@ -890,7 +890,13 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     {
         return crate::instructions::installed(workspace);
     }
-    let _operation_guard = ws::operation_lock()?;
+    // Model accounts have their own lock, and reading them must not wait for a workspace.
+    if let [action, verb, owner] = args
+        && action == "model-login"
+    {
+        return crate::model_login::request(verb, owner);
+    }
+    let _operation_guard = ws::owner_lock()?;
     if let [action, body] = args
         && action == "network-controls-sync"
     {
@@ -907,9 +913,6 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
             crate::instructions::mcp(args)?
         }
         [action, body] if action == "instructions-sync" => crate::instructions::sync(body)?,
-        [action, verb, owner] if action == "model-login" => {
-            crate::model_login::request(verb, owner)?
-        }
         [action, body] if action == "prepare-repository-binding" => {
             crate::repository_binding::prepare(body)?
         }
@@ -1544,6 +1547,13 @@ mod tests {
             result.unwrap(),
             json!({"workspaces":[{"name":"alpha","state":"Running"}]})
         );
+    }
+    #[test]
+    fn model_accounts_do_not_wait_for_a_workspace() {
+        let _fixture = Fixture::new();
+        let _lock = ws::operation_lock().unwrap();
+        let answer = dispatch(&["model-login".into(), "unknown".into(), "owner".into()]);
+        assert_ne!(answer.unwrap_err(), ws::BUSY);
     }
     #[test]
     fn fleet_workspace_start_keeps_the_panic_barrier() {

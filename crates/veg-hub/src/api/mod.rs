@@ -1145,6 +1145,7 @@ mod multinode_remediation {
             let (status, body) = result.unwrap_err();
             assert_eq!(status, StatusCode::CONFLICT);
             assert_eq!(body, create_message(message));
+            assert_eq!(body, create_message(&body), "the relay already worded it");
             assert!(!body.contains("secret"));
             assert!(state.lock().await.requests.is_empty());
         }
@@ -1181,6 +1182,7 @@ mod multinode_remediation {
             let (status, body) = task.await.unwrap().unwrap_err();
             assert_eq!(status, StatusCode::CONFLICT);
             assert_eq!(body, create_message(message));
+            assert_eq!(body, create_message(&body), "the relay already worded it");
             assert!(!body.contains("secret"));
             assert!(s.lock().await.requests.is_empty());
         }
