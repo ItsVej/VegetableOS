@@ -823,29 +823,6 @@ it("explains irreversible workspace deletion and the local disk boundary", async
   expect(screen.getByText("2026-01-01T00:00:00Z")).toBeInTheDocument();
 });
 
-it("repository binding describes host staging without blanket publication authority", async () => {
-  const operation = {
-    ...op,
-    kind: "repository-bind",
-    target: "demo",
-    parameters: {
-      repository: "owner/repo",
-      repository_id: "42",
-      installation_id: "9",
-      default_branch: "main",
-    },
-  };
-  render(
-    <ApprovalScreen
-      pending={{ operation, digest: hex(await operationDigest(operation)) }}
-      credentialId="AQ"
-      submit={vi.fn()}
-    />,
-  );
-  expect(
-    await screen.findByText(/Enables host staging after quota and configuration validation/),
-  ).toHaveTextContent("this does not approve every push");
-});
 it("shows the exact local-disk scope wording on a restore approval", async () => {
   const operation = { ...op, kind: "restore", target: "demo", parameters: { snapshot: "clean-1" } };
   render(

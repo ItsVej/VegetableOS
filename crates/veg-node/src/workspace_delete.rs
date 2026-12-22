@@ -59,7 +59,7 @@ pub(crate) fn disk_identity(disk: &Value) -> String {
     )
 }
 fn gate(name: &str) -> Result<(), String> {
-    crate::repository_binding::delete_allowed(name)?;
+    crate::workspace::validate_name(name)?;
     crate::panic::allow_operations()?;
     crate::snapshot::allow_start(name)
 }

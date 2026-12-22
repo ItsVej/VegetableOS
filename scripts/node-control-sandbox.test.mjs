@@ -21,13 +21,6 @@ test("audited filesystem writes are bounded and block-device access is explicit"
   );
   for (const [verb, effects] of Object.entries(audit.verbs)) {
     for (const path of effects.writes) {
-      if (path.startsWith("/dev/")) {
-        assert.equal(verb, "apply/repository-bind");
-        assert(["/dev/mapper/control", "/dev/veg-workspaces/veg-publisher-<workspace>"].includes(path));
-        assert(effects.devices.length > 0);
-        assert(unit.includes("PrivateDevices=no"));
-        continue;
-      }
       assert(
         roots.some((r) => path === r || path.startsWith(`${r}/`)) &&
           !readonly.some((r) => path === r || path.startsWith(`${r}/`)),
@@ -148,11 +141,8 @@ test("image units.sh control assertions run against repository units", () => {
   });
 });
 
-test("GitHub writable directory is provisioned and checked", () => {
-  const line = "d /etc/vegetableos/github 0700 root root - -";
-  assert(read("image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf").split("\n").includes(line));
-  assert(read("image/checks/units.sh").includes(`grep -qxF '${line}'`));
-  const pending = "d /etc/vegetableos/github/pending 0700 root root 10m -";
+test("an abandoned GitHub App key still expires", () => {
+  const pending = "e /etc/vegetableos/github/pending 0700 root root 10m -";
   assert(read("image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf").split("\n").includes(pending));
   assert(read("image/checks/units.sh").includes(`grep -qxF '${pending}'`));
 });

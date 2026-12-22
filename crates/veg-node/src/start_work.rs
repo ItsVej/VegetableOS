@@ -337,24 +337,10 @@ pub(crate) fn status() -> Result<Value, String> {
     let signed_in = std::path::Path::new("/var/lib/vegetableos/cliproxyapi/ready").is_file();
     let template_status = crate::workspace::template_fingerprint();
     let installing = template_status.is_err() && crate::template::kick();
-    // No keys, token files, device codes or publisher configuration cross this boundary.
+    // No keys, token files, or device codes cross this boundary.
     Ok(
-        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"resource_availability":sizing,"availability_error":availability_error,"defaults":{"size_gib":64.min(free),"vcpu":4.min(available_cpu),"memory_gib":8.min(available_memory)},"capacity":{"size_gib":free.min(1024),"vcpu":available_cpu.min(64),"memory_gib":available_memory.min(256)},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"whole_machine":whole_machine.as_ref().and_then(|names| names.first()),"whole_machine_available":sizing.as_ref().is_some_and(|v| v["single_workspace_available"] == true) && workspaces.as_ref().is_some_and(Vec::is_empty) && whole_machine.as_ref().is_some_and(Vec::is_empty),"workspaces":workspaces,"windows_pilots":windows_pilots,"windows_template":windows_template,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str), installing),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open the workspace’s Set up tab to connect with T3 Code."}}),
+        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"resource_availability":sizing,"availability_error":availability_error,"defaults":{"size_gib":64.min(free),"vcpu":4.min(available_cpu),"memory_gib":8.min(available_memory)},"capacity":{"size_gib":free.min(1024),"vcpu":available_cpu.min(64),"memory_gib":available_memory.min(256)},"whole_machine":whole_machine.as_ref().and_then(|names| names.first()),"whole_machine_available":sizing.as_ref().is_some_and(|v| v["single_workspace_available"] == true) && workspaces.as_ref().is_some_and(Vec::is_empty) && whole_machine.as_ref().is_some_and(Vec::is_empty),"workspaces":workspaces,"windows_pilots":windows_pilots,"windows_template":windows_template,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str), installing),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open the workspace’s Set up tab to connect with T3 Code."}}),
     )
-}
-fn orphan_repository_bindings(workspaces: Option<&[Value]>) -> Option<Vec<Value>> {
-    workspaces.map(|rows| {
-        crate::repository_binding::orphans(
-            &rows
-                .iter()
-                .filter_map(|r| r["name"].as_str().map(str::to_owned))
-                .collect::<Vec<_>>(),
-        )
-    })
-}
-#[test]
-fn unavailable_listing_has_no_orphan_claims() {
-    assert_eq!(json!(orphan_repository_bindings(None)), Value::Null);
 }
 fn workspace_listing(
     instances: Result<Option<Value>, String>,
@@ -468,7 +454,6 @@ fn list_workspaces(
     instances: &Value,
     volume: &mut impl FnMut(&str) -> Result<Option<Value>, String>,
 ) -> Result<Vec<Value>, String> {
-    let services = crate::repository_binding::services();
     Ok(instances
         .as_array()
         .ok_or("invalid workspace listing")?
@@ -480,14 +465,14 @@ fn list_workspaces(
             }
             let config = &v["expanded_config"];
             let disk = volume(name).ok().flatten();
-            let delete_blocked_reason = if let Err(reason)=crate::repository_binding::delete_allowed(name) { Some(reason) } else if v["created_at"].as_str().is_none_or(str::is_empty) {
+            let delete_blocked_reason = if v["created_at"].as_str().is_none_or(str::is_empty) {
                 Some(format!("Workspace creation record missing: inspect it on the machine before using sudo veg-node workspace delete {name}. Deletion refuses isolation mismatches."))
             } else if crate::workspace::upgraded_instance(v, name).is_err() {
                 Some(format!("Workspace isolation or template metadata invalid: inspect on the machine and repair before using sudo veg-node workspace delete {name}. Deletion refuses isolation mismatches."))
             } else if disk.as_ref().is_none_or(|d| crate::workspace::validate_volume(d, name).is_err() || d["config"]["size"].as_str().is_none()) {
                 Some(format!("Workspace disk missing or invalid: repair or clean up on the machine with sudo veg-node workspace delete {name}."))
             } else { None };
-            Some(json!({"repository_binding":crate::repository_binding::status_for(name,Some(v),Some(&services)),"delete_blocked_reason":delete_blocked_reason,"name":name,"whole_machine":crate::changes_vm::whole_machine(name).ok().flatten().is_some(),"t3_connect":crate::t3_connect::enabled(name),"mcp_delivery":crate::guest_mcp::status(name),"claude_delivery":crate::workspace_clis::status(name),"grok_delivery":crate::workspace_clis::delivery(name,"grok"),"antigravity_delivery":crate::workspace_clis::delivery(name,"agy"),"muse_delivery":crate::workspace_clis::delivery(name,"muse"),"state":v["status"],
+            Some(json!({"delete_blocked_reason":delete_blocked_reason,"name":name,"whole_machine":crate::changes_vm::whole_machine(name).ok().flatten().is_some(),"t3_connect":crate::t3_connect::enabled(name),"mcp_delivery":crate::guest_mcp::status(name),"claude_delivery":crate::workspace_clis::status(name),"grok_delivery":crate::workspace_clis::delivery(name,"grok"),"antigravity_delivery":crate::workspace_clis::delivery(name,"agy"),"muse_delivery":crate::workspace_clis::delivery(name,"muse"),"state":v["status"],
             "size":disk.as_ref().map(|d| &d["config"]["size"]),
             "cpus":config["limits.cpu"],"memory":config["limits.memory"],
             "template":config["user.vegetableos.template"],"created_at":v["created_at"]}))
@@ -1115,7 +1100,7 @@ fn listing_includes_incomplete_stopped_workspaces_with_runtime_limits() {
     assert_eq!(rows.len(), 2);
     assert_eq!(
         rows[0],
-        json!({"repository_binding":{"state":"not connected"},"delete_blocked_reason":"Workspace isolation or template metadata invalid: inspect on the machine and repair before using sudo veg-node workspace delete test. Deletion refuses isolation mismatches.","name":"test","whole_machine":false,"state":"Stopped","t3_connect":false,"mcp_delivery":"unchecked","claude_delivery":"unchecked","grok_delivery":"unchecked","antigravity_delivery":"unchecked","muse_delivery":"unchecked","size":"64GiB","cpus":"4","memory":"8GiB","template":"test-template","created_at":"2026-11-03T10:00:00Z"})
+        json!({"delete_blocked_reason":"Workspace isolation or template metadata invalid: inspect on the machine and repair before using sudo veg-node workspace delete test. Deletion refuses isolation mismatches.","name":"test","whole_machine":false,"state":"Stopped","t3_connect":false,"mcp_delivery":"unchecked","claude_delivery":"unchecked","grok_delivery":"unchecked","antigravity_delivery":"unchecked","muse_delivery":"unchecked","size":"64GiB","cpus":"4","memory":"8GiB","template":"test-template","created_at":"2026-11-03T10:00:00Z"})
     );
     assert_eq!(rows[1]["name"], "partial");
     assert!(rows[1]["size"].is_null());

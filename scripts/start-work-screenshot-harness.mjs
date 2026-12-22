@@ -123,10 +123,6 @@ const server = createServer(async (req, res) => {
           state: "not started",
           reason: "Sign in to connect ChatGPT, then approve it with your passkey so agents can use it.",
         },
-        github: {
-          state: "unavailable",
-          reason: "Needs a one-time setup on the machine. See how.",
-        },
         t3: {
           state: "not started",
           reason: "Create a workspace, then use the hub jump host in T3 SSH mode.",
@@ -172,7 +168,6 @@ const server = createServer(async (req, res) => {
     }
     if (fixtureState === "all-set" && path.endsWith("/start-work")) {
       data.chatgpt = { state: "done", reason: "" };
-      data.github = { state: "unavailable", reason: "" };
       data.t3 = { state: "in progress", reason: "" };
       data.whole_machine_available = false;
       data.workspaces = [{ name: "project", state: "Running" }];

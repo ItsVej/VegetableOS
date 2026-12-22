@@ -178,7 +178,6 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 | "start-work-status"
                 | "network-control-addresses"
                 | "prepare-model-route"
-                | "prepare-github-connect"
                 | "prepare-thaw"
                 | "paused-tasks"
                 | "update-check"
@@ -212,11 +211,6 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 && serde_json::from_str::<veg_common::instructions::Config>(body)
                     .is_ok_and(|c| c.validate().is_ok())
         }
-        [verb, body] if verb == "prepare-repository-binding" => {
-            serde_json::from_str::<crate::repository_binding::Request>(body)
-                .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
-        }
-        [verb, body] if verb == "github-connect" => body.len() < 4096 && object(body),
         [verb, body] if verb == "adoption-mint" => {
             serde_json::from_str::<veg_common::adoption_control::Mint>(body)
                 .is_ok_and(|r| r.valid())
@@ -334,9 +328,6 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                             | "workspace-create"
                             | "workspace-delete"
                             | "model-route"
-                            | "github-connect"
-                            | "repository-bind"
-                            | "repository-unbind"
                     )
             })
         }
@@ -413,9 +404,6 @@ const LOCAL_ONLY: &[&str] = &[
     "adoption-mint",
     "adoption-sign",
     "recovery-copy",
-    "github-connect",
-    "prepare-github-connect",
-    "prepare-repository-binding",
 ];
 pub(crate) fn dispatch_relay(args: &[String]) -> Result<Value, String> {
     if args
@@ -777,6 +765,10 @@ mod tests {
             let body = json!({"operation":{"kind":kind,"node":"node","target":"build","parameters":{},"id":vec![0u8;32],"expires":123},"assertion":{}}).to_string();
             validate(&["apply".into(), body]).unwrap();
         }
+        for kind in ["github-connect", "repository-bind", "repository-unbind"] {
+            let body = json!({"operation":{"kind":kind,"node":"node","target":"build","parameters":{},"id":vec![0u8;32],"expires":123},"assertion":{}}).to_string();
+            assert!(validate(&["apply".into(), body]).is_err());
+        }
         for args in [
             vec!["/bin/sh"],
             vec!["activate", "extra"],
@@ -800,6 +792,9 @@ mod tests {
             vec!["recover-owner", "{}"],
             vec!["systemctl", "start", "evil.service"],
             vec!["prepare-clear-pause", "../x"],
+            vec!["github-connect", "{}"],
+            vec!["prepare-github-connect"],
+            vec!["prepare-repository-binding", "{}"],
         ] {
             assert!(validate(&args.into_iter().map(str::to_owned).collect::<Vec<_>>()).is_err());
         }

@@ -727,10 +727,6 @@ fn apply(a: Approval) -> Result<Value, String> {
     }
     match op.kind.as_str() {
         "thaw" if op.target == "node" => thaw(op, a.assertion),
-        "github-connect" => crate::github::apply(op, || consume(op, a.assertion)),
-        "repository-bind" | "repository-unbind" => {
-            crate::repository_binding::apply(op, || consume(op, a.assertion))
-        }
         "model-route" => {
             crate::start_work::require_model_route(op, &crate::start_work::model_route()?)?;
             allow_operations()?;
@@ -862,11 +858,6 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         crate::workspace_ssh::provision(workspace)?;
         return Ok(json!({"status":"installed"}));
     }
-    if let [action, body] = args
-        && action == "github-connect"
-    {
-        return crate::github::request(body);
-    }
     if let [action, name] = args
         && action == "workspace-network-show"
     {
@@ -913,14 +904,6 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
             crate::instructions::mcp(args)?
         }
         [action, body] if action == "instructions-sync" => crate::instructions::sync(body)?,
-        [action, body] if action == "prepare-repository-binding" => {
-            crate::repository_binding::prepare(body)?
-        }
-        [action] if action == "prepare-github-connect" => pending(
-            &store()?
-                .issue("github-connect", "node", crate::github::parameters()?, 300)
-                .map_err(|e| e.to_string())?,
-        ),
         [action] if action == "prepare-model-route" => {
             crate::start_work::check_model()?;
             pending(

@@ -971,11 +971,6 @@ mod discovery_tests {
     }
 }
 
-/// Full receiver ceiling is admitted before creating any node-owned LV.
-pub(crate) fn publisher_admit() -> Result<(), String> {
-    headroom_admit(4.0 * 1024.0 * 1024.0 * 1024.0)
-}
-
 #[test]
 fn whole_size_is_maximal_below_both_thresholds() {
     let gib = 1024.0_f64.powi(3);
