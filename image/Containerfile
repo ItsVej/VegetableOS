@@ -221,7 +221,7 @@ COPY --from=workspace-template --chmod=0644 artifacts.json ubuntu-26.04-*.metada
 RUN chmod 0755 /usr/share/vegetableos/workspace-template
 # Retain legacy source/configuration for recovery, but do not ship its executables
 # or allow retired services to restart on fresh installations.
-RUN for unit in veg-vej.service vegetableos-vej-export@.service vegetableos-vej-export-node.timer vegetableos-vej-export-broker.timer veg-publisher@.service veg-publisher-init@.service garm.service veg-garm-runner.service veg-runner-sweep.service veg-runner-sweep.timer vegetableos-garm-admission.socket vegetableos-garm-admission@.service; do \
+RUN for unit in veg-publisher@.service veg-publisher-init@.service garm.service veg-garm-runner.service veg-runner-sweep.service veg-runner-sweep.timer vegetableos-garm-admission.socket vegetableos-garm-admission@.service; do \
       ln -sf /dev/null "/usr/lib/systemd/system/$unit"; \
     done
 COPY --from=logo /vej-pod.txt /usr/share/vegetableos/vej-pod.txt

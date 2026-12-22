@@ -76,8 +76,6 @@ pub mod workspace_access;
 
 pub mod scoring;
 
-pub mod termination;
-
 /// Fleet prompts are data, bounded in UTF-8 bytes. Ordinary multiline text is allowed.
 #[must_use]
 pub fn valid_work_prompt(prompt: &str) -> bool {

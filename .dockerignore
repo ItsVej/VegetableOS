@@ -2,9 +2,6 @@
 *
 !image/
 !image/rootfs/usr/lib/systemd/system/vegetableos-ledger-migrate.service
-# Includes the Vej unit and its image checks.
-!image/rootfs/usr/lib/systemd/system/veg-vej.service
-!image/rootfs/usr/lib/systemd/system/vegetableos-vej-export*
 !image/rootfs/usr/lib/sysusers.d/vegetableos-vej.conf
 !Cargo.toml
 !Cargo.lock

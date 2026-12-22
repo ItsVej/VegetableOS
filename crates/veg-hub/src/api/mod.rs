@@ -491,18 +491,8 @@ fn outcome_unknown() -> (StatusCode, String) {
 async fn approvals(State(s): State<Shared>) -> Json<Value> {
     let mut inbox = s.lock().await;
     updates::prune(&mut inbox);
-    let mut rows = inbox.requests.clone();
-    let push = inbox.push.clone();
+    let rows = inbox.requests.clone();
     drop(inbox);
-    if let Some(push) = push {
-        let original = rows.clone();
-        rows = tokio::task::spawn_blocking(move || {
-            push.order(&mut rows);
-            rows
-        })
-        .await
-        .unwrap_or(original);
-    }
     Json(json!(
         rows
             .iter()
@@ -704,7 +694,6 @@ async fn queue(s: &Shared, node_id: String, pending: Value) -> Result<Value> {
     drop(inbox);
     if let Some(push) = push {
         tokio::task::spawn_blocking(move || {
-            push.observe_operation(&operation);
             let _ = push.notify(crate::push::Event::Approval(operation.id));
         });
     }

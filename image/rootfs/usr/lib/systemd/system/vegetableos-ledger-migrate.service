@@ -5,7 +5,7 @@ DefaultDependencies=no
 After=local-fs.target systemd-tmpfiles-setup.service
 Conflicts=shutdown.target
 Before=shutdown.target
-Before=vegetableos-vej-export-node.timer vegetableos-vej-export-broker.timer vegetableos-vej-export@node.service vegetableos-vej-export@broker.service vegetableos-ledger-export.timer vegetableos-ledger-export.service vegetableos-node-control.socket vegetableos-node-tenant.socket vegetableos-fleet-agent.service
+Before=vegetableos-ledger-export.timer vegetableos-ledger-export.service vegetableos-node-control.socket vegetableos-node-tenant.socket vegetableos-fleet-agent.service
 ConditionKernelCommandLine=!veg.install
 
 [Service]

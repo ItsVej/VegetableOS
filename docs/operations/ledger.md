@@ -10,8 +10,8 @@ mount the directory in a workspace or expose a write API to guests.
 Every event has an increasing ledger-local ID, UTC Unix-second timestamp, node,
 component, explicit trust, kind and closed JSON payload. Trust describes the
 source: guest/model-derived observations must be untrusted, even when recorded
-by a host component. Vej scores are always untrusted and shadow-only. Neither a
-score nor a recorded approval authorises an operation: deterministic host policy
+by a host component. Scores in older ledgers, from the retired Vej service, are
+always untrusted and shadow-only. Neither a score nor a recorded approval authorises an operation: deterministic host policy
 and node-side passkey verification remain responsible for enforcement.
 
 Corrections append another record with `corrects` referencing an earlier ID of
@@ -165,8 +165,8 @@ integrations/tests; node production requires `(0, 0)`. Export uses
 Guest-authored egress requests and their `egress-host-*` Decision records are
 `Untrusted`, even though the broker authenticates the workspace and writes them.
 The chunks use `Deny` / `ApprovalRequired` to store pending request metadata in
-schema v3, not a host policy denial. Decision consumers (including rollups and
-Vej scoring) must filter on trust before treating records as host policy decisions.
+schema v3, not a host policy denial. Decision consumers (including rollups)
+must filter on trust before treating records as host policy decisions.
 The request label identifies the host chunks for preimage recovery; see the
 [egress encoding](../../deploy/smokescreen/README.md).
 

@@ -544,46 +544,11 @@ async fn slow_failed_push_does_not_delay_metrics_or_maintenance() {
 }
 
 #[test]
-fn scoring_socket_failures_preserve_notification_and_digest() {
-    use std::io::Write;
-    use std::os::unix::net::UnixListener;
-    for mode in ["timeout", "garbage", "crash", "absent"] {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("scoring.sock");
-        let p = Push::open(dir.path()).unwrap();
-        let worker = if mode == "absent" {
-            None
-        } else {
-            let listener = UnixListener::bind(&socket).unwrap();
-            Some(std::thread::spawn(move || {
-                for _ in 0..2 {
-                    let (mut stream, _) = listener.accept().unwrap();
-                    match mode {
-                        "timeout" => std::thread::sleep(Duration::from_millis(300)),
-                        "garbage" => {
-                            let _ = stream.write_all(b"garbage\n");
-                        }
-                        _ => {
-                            let status = std::process::Command::new("sh")
-                                .args(["-c", "ulimit -c 0; kill -ABRT $$"])
-                                .stdin(std::process::Stdio::from(std::os::fd::OwnedFd::from(
-                                    stream,
-                                )))
-                                .status()
-                                .unwrap();
-                            assert!(!status.success());
-                        }
-                    }
-                }
-            }))
-        };
-        p.notify_at(Event::Approval([7; 32]), &socket).unwrap();
-        assert!(!p.stored.lock().unwrap().digest, "{mode}");
-        p.notify_at(Event::Alert(AlertKind::Spend, 77), &socket)
-            .unwrap();
-        assert!(p.stored.lock().unwrap().digest, "{mode}");
-        if let Some(worker) = worker {
-            worker.join().unwrap();
-        }
-    }
+fn approvals_are_sent_now_and_spend_waits_for_the_digest() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = Push::open(dir.path()).unwrap();
+    p.notify(Event::Approval([7; 32])).unwrap();
+    assert!(!p.stored.lock().unwrap().digest);
+    p.notify(Event::Alert(AlertKind::Spend, 77)).unwrap();
+    assert!(p.stored.lock().unwrap().digest);
 }

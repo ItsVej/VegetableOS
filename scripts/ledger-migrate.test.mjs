@@ -12,8 +12,6 @@ test("boot migration is enabled and precedes ledger readers", () => {
   assert.match(unit, /^RemainAfterExit=yes$/m);
   const before = [...unit.matchAll(/^Before=(.+)$/gm)].flatMap((m) => m[1].split(" "));
   for (const name of [
-    "vegetableos-vej-export-node.timer",
-    "vegetableos-vej-export-broker.timer",
     "vegetableos-ledger-export.timer",
     "vegetableos-node-control.socket",
     "vegetableos-node-tenant.socket",
@@ -25,7 +23,6 @@ test("boot migration is enabled and precedes ledger readers", () => {
     "vegetableos-node-tenant.socket",
     "vegetableos-fleet-agent.service",
     "vegetableos-ledger-export.service",
-    "vegetableos-vej-export@.service",
   ]) {
     const reader = read(units + name);
     const exporter = name.includes("export");

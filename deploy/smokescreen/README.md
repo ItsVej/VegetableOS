@@ -71,7 +71,7 @@ separated by NUL bytes. The node recomputes it before issuing an approval.
 All guest-authored egress request records are `Untrusted`, including the
 `egress-host-*` Decision chunks. Their `Deny` / `ApprovalRequired` fields encode
 pending request metadata in the existing schema, not host policy decisions.
-Rollups, Vej scoring and other decision consumers must filter on trust before
+Rollups and other decision consumers must filter on trust before
 interpreting policy decisions; the label identifies chunks for preimage recovery.
 
 ## Node-verified workspace grants

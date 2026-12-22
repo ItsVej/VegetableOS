@@ -1,4 +1,5 @@
-//! Minimized host observations. Never an authorization input.
+//! Record shapes of the retired Vej scoring service. Older ledgers hold these rows, so export
+//! must still decode them. Never an authorization input.
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

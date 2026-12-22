@@ -5,7 +5,7 @@ older schema after an OS upgrade, while the broker migrates its separate ledger
 on startup.
 
 The enabled `vegetableos-ledger-migrate.service` runs
-`veg-node ledger migrate` at boot, before Vej exporter timers, nightly export,
+`veg-node ledger migrate` at boot, before the nightly export,
 node control/tenant sockets and fleet telemetry. The control and tenant sockets and fleet agent use `Wants=` plus `After=` so
 a migration failure does not disconnect control or telemetry. Export services
 use `Requires=` plus `After=` because their only job needs ledger data. It uses `Ledger::open_owned` with root ownership, the
@@ -19,15 +19,13 @@ Ledger reads still refuse unsupported schemas.
 Read-only consumers never migrate. Older schemas return the closed status
 “ledger not yet migrated; run sudo veg-node ledger migrate on the ledger host”.
 Fleet queries return that error; nightly exports report it in source coverage;
-telemetry logs it and omits completions. Vej logs it and skips the cycle
-successfully, without advancing its cursor. Newer schemas remain refused.
+telemetry logs it and omits completions. Newer schemas remain refused.
 
 For an already running host after installing the updated binary and units:
 
 ```sh
 sudo systemctl daemon-reload
 sudo systemctl start vegetableos-ledger-migrate.service
-sudo systemctl start vegetableos-vej-export@node.service
 ```
 
 The migration command is host-local administration, not a node control operation;
