@@ -348,10 +348,6 @@ pre,
 .muted {
   color: var(--text-2);
 }
-.faint {
-  color: var(--text-3);
-  font-size: 13px;
-}
 .small {
   font-size: 13px;
 }
@@ -629,51 +625,6 @@ dd {
   background: var(--amber-soft);
   color: var(--amber-text);
 }
-.status-sentence {
-  display: flex;
-  gap: 12px;
-  padding-bottom: 28px;
-  align-items: baseline;
-}
-.status-sentence strong {
-  font-size: 17px;
-}
-.status-sentence p {
-  margin-top: 8px;
-  color: var(--text-2);
-  font-size: 14px;
-}
-.status-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--primary-text);
-}
-.needs-list li + li {
-  border-top: 1px solid var(--border);
-}
-.needs-list a {
-  display: flex;
-  gap: 16px;
-  align-items: center;
-  padding: 16px 0;
-  color: var(--text);
-}
-.needs-list a > span:last-child {
-  margin-left: auto;
-}
-.needs-list p {
-  color: var(--text-2);
-  font-size: 13px;
-  margin-top: 4px;
-}
-.need-icon {
-  background: var(--amber-soft);
-  color: var(--amber-text);
-  padding: 8px 12px;
-  border-radius: 8px;
-}
 .node-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
@@ -749,12 +700,6 @@ dd {
   display: block;
   font-size: 12px;
 }
-.metrics-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
-  gap: 16px;
-  margin-block: 16px;
-}
 .metric-card {
   padding: 16px;
   border: 1px solid var(--border);
@@ -814,20 +759,6 @@ th {
 .auth-card button {
   margin-top: 28px;
   width: 100%;
-}
-.step-strip {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 24px;
-}
-.step-strip span {
-  height: 4px;
-  width: 32px;
-  border-radius: 4px;
-  background: var(--border-strong);
-}
-.step-strip span:first-child {
-  background: var(--primary);
 }
 dialog {
   margin: auto;
@@ -918,16 +849,6 @@ footer {
   .auth-card {
     padding: 32px 24px;
   }
-  .status-sentence {
-    align-items: baseline;
-  }
-}
-.machine-open {
-  display: block;
-  color: var(--primary-text);
-  font-size: 13px;
-  min-height: 44px;
-  margin-top: 8px;
 }
 .machine-drawer {
   border-top: 1px solid var(--border);
@@ -1085,31 +1006,6 @@ button[data-variant="destructive"] {
   background: var(--primary);
   border-radius: 4px;
 }
-.activity-list {
-  padding-top: 4px;
-}
-.activity-list li {
-  padding: 16px 0;
-  border-bottom: 1px solid var(--border);
-}
-.activity-list strong {
-  font-size: 14px;
-  font-weight: 500;
-}
-.activity-list p {
-  margin: 4px 0;
-  font-size: 13px;
-  color: var(--text-2);
-}
-.step-strip {
-  border: 0;
-  padding: 0;
-}
-@media (max-width: 1000px) {
-  .activity-list {
-    margin-block: 24px;
-  }
-}
 .approval-layout {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
@@ -1166,17 +1062,6 @@ button[data-variant="destructive"] {
     grid-template-columns: 100px 1fr;
   }
 }
-.code-input {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-}
-.code-input label {
-  font-size: 12px;
-}
-.code-input input {
-  padding: 8px;
-}
 .sidebar-foot [role="status"]:not(:empty),
 .topbar [role="status"]:not(:empty) {
   padding: 12px;
@@ -1199,65 +1084,6 @@ button[data-variant="destructive"] {
 }
 header {
   margin-bottom: 8px;
-}
-.status-sentence {
-  gap: 8px;
-  padding-bottom: 32px;
-  align-items: center;
-}
-.status-sentence > div {
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
-  flex-wrap: wrap;
-}
-.status-sentence strong {
-  font-size: 16px;
-}
-.status-sentence p {
-  margin: 0;
-}
-.needs-section {
-  margin-bottom: 36px;
-}
-.needs-list.card {
-  padding: 0;
-  box-shadow: none;
-  overflow: hidden;
-}
-.needs-list a {
-  padding: 16px 20px;
-  gap: 14px;
-}
-.needs-list a > div {
-  min-width: 0;
-  flex: 1;
-}
-.needs-list strong {
-  font-size: 14px;
-  font-weight: 600;
-}
-.needs-list small {
-  display: block;
-  font-size: 12px;
-  margin-top: 4px;
-}
-.need-icon {
-  flex: none;
-  padding: 10px;
-}
-.need-action {
-  flex: none;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 16px;
-  font-size: 14px;
-  white-space: nowrap;
-}
-.need-action.primary {
-  background: var(--primary);
-  color: var(--on-primary);
-  border-color: var(--primary);
 }
 .metrics-bars {
   display: flex;
@@ -1345,10 +1171,6 @@ header {
 }
 .machine-meters {
   margin: 12px 0 0;
-}
-.machine-technical summary {
-  font-size: 12px;
-  color: var(--text-2);
 }
 .metric-card {
   --meter-color: var(--primary);
@@ -1519,10 +1341,6 @@ meter::-moz-meter-bar {
   font-size: 13px;
   margin-block: 8px;
 }
-.machine-drawer .metrics-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
 .machine-drawer .metric-card {
   padding: 8px 0;
   border: 0;
@@ -1574,17 +1392,6 @@ meter::-moz-meter-bar {
   position: absolute;
   left: 0;
 }
-.why-box {
-  padding: 16px;
-  background: var(--card-2);
-  border-radius: 8px;
-  margin-top: 20px;
-  font-size: 14px;
-}
-.why-box p {
-  margin-top: 8px;
-  color: var(--text-2);
-}
 .facts-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1600,11 +1407,6 @@ meter::-moz-meter-bar {
   gap: 8px;
 }
 .approval-actions {
-  margin-bottom: 20px;
-}
-.verify-note {
-  font-size: 13px;
-  color: var(--text-2);
   margin-bottom: 20px;
 }
 .approval-layout details {
@@ -1654,33 +1456,8 @@ meter::-moz-meter-bar {
     min-height: 44px;
     padding: 10px;
   }
-  .status-sentence {
-    align-items: flex-start;
-    padding-bottom: 24px;
-  }
-  .status-dot {
-    margin-top: 8px;
-  }
-  .status-sentence > div {
-    display: block;
-  }
-  .status-sentence p {
-    margin-top: 6px;
-  }
   .node-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .needs-list a {
-    flex-wrap: wrap;
-    padding: 16px;
-    gap: 12px;
-  }
-  .needs-list a > div {
-    flex-basis: calc(100% - 60px);
-  }
-  .needs-list a > .need-action {
-    margin-left: 52px;
-    min-height: 44px;
   }
   .approval-list {
     max-width: 100%;
@@ -1771,32 +1548,8 @@ meter::-moz-meter-bar {
   height: 1px;
   opacity: 0;
 }
-.metric-card .usage-meter {
-  display: block;
-  width: 100%;
-  height: 6px;
-  margin-block: 12px;
-}
-.usage-meter .meter-track {
-  fill: var(--card-2);
-  stroke: var(--border);
-  stroke-width: 1px;
-}
-.usage-meter .meter-fill {
-  fill: var(--meter-color);
-}
-.machine-meters .metric-card .usage-meter {
-  position: absolute;
-  left: 27%;
-  top: 11px;
-  width: 53%;
-  margin: 0;
-}
 .machine-meters .metric-card meter {
   width: 1px;
-}
-.machine-drawer .metrics-grid .metric-card svg:not(.usage-meter) {
-  height: 32px;
 }
 @media (max-width: 800px) {
   .fleet-layout .node-grid {
@@ -1842,15 +1595,6 @@ meter::-moz-meter-bar {
   }
 }
 /* Round 1: disclosure hierarchy, consistent controls and selected states. */
-.need-icon.approve {
-  background: var(--primary-soft);
-  color: var(--primary-text);
-}
-.status-dot {
-  width: 10px;
-  height: 10px;
-  box-shadow: 0 0 0 4px var(--primary-soft);
-}
 .state-pill,
 .approval-layout .state-pill {
   display: inline-flex;
@@ -1928,11 +1672,6 @@ main > section,
     0 0 0 1px var(--primary),
     0 4px 12px rgba(0, 0, 0, 0.06);
 }
-.list-label {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-2);
-}
 .change-summary li::before {
   content: none;
 }
@@ -1953,12 +1692,6 @@ main > section,
   width: 16px;
   height: 16px;
   color: var(--primary-text);
-}
-.signed-machine {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-top: 20px;
 }
 .approval-actions {
   margin-top: 24px;
@@ -2039,13 +1772,6 @@ main > section,
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-.machine-drawer .spark {
-  height: 36px;
-  width: 100%;
-}
-.spark polyline {
-  stroke-width: 1.5px;
-}
 .node-grid li:focus-within {
   outline: none;
 }
@@ -2056,28 +1782,6 @@ main > section,
 .node-grid li.selected {
   border-color: var(--border-strong);
   box-shadow: var(--shadow);
-}
-.activity-list small {
-  font-size: 12.5px;
-  color: var(--text-3);
-  font-variant-numeric: tabular-nums;
-}
-.owner-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  padding: 12px 0;
-}
-.avatar {
-  display: grid;
-  place-items: center;
-  background: var(--primary-soft);
-  color: var(--primary-text);
-  border-radius: 50%;
-  width: 28px;
-  height: 28px;
-  flex: none;
 }
 .nav-badge {
   display: inline-flex;
@@ -2109,26 +1813,6 @@ main > section,
   width: 18px;
   height: 18px;
 }
-.chat-sessions {
-  margin-block: 16px;
-  color: var(--text-2);
-}
-.chat-sessions section {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 8px 0;
-  border: 0;
-  background: none;
-}
-.chat-sessions label {
-  margin: 0;
-  align-self: center;
-}
-.chat-sessions select {
-  flex: 1;
-  min-width: 0;
-}
 button[data-variant="default"]:disabled {
   background: var(--card-2);
   color: var(--text-3);
@@ -2145,10 +1829,6 @@ button[data-variant="default"]:disabled {
   }
 }
 @media (max-width: 640px) {
-  .needs-list a > .need-action {
-    margin-left: 52px;
-    margin-right: auto;
-  }
   .approval-layout.has-detail .approval-list {
     display: none;
   }
@@ -2159,9 +1839,6 @@ button[data-variant="default"]:disabled {
     border-radius: 2px;
     background: var(--border-strong);
     margin: -8px auto 16px;
-  }
-  .chat-sessions select {
-    flex-basis: 100%;
   }
   .bottom-bar a[aria-current="page"] {
     background: transparent;
@@ -2204,12 +1881,6 @@ button[data-variant="default"]:disabled {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-}
-.machine-drawer [data-metric="cpu_percent"] .usage-meter,
-.machine-drawer [data-metric="memory_percent"] .usage-meter,
-.machine-drawer [data-metric="pool_data_percent"] .spark,
-.machine-drawer [data-metric="disk_percent"] .spark {
-  display: none;
 }
 .machine-drawer [data-metric="pool_data_percent"],
 .machine-drawer [data-metric="disk_percent"] {
@@ -2262,12 +1933,6 @@ button[data-variant="default"]:disabled {
   padding: 5px;
   margin-left: auto;
   border: 0;
-}
-.metric-alerts {
-  color: var(--amber-text);
-  font-size: 13px;
-}
-@media (max-width: 640px) {
 }
 
 .approval-facts > div {
@@ -2331,20 +1996,6 @@ input[type="checkbox"] {
   right: 0;
   top: 0;
 }
-.welcome-card {
-  margin-top: 20px;
-  padding: 24px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.welcome-card span {
-  flex-basis: 100%;
-  color: var(--text-3);
-}
 .machine-hardware {
   font-size: 13px;
 }
@@ -2380,19 +2031,9 @@ input[type="checkbox"] {
   width: 24px;
   height: 24px;
 }
-.fingerprint-guidance,
-.fingerprint-value {
+.fingerprint-guidance {
   font-size: 13px;
   color: var(--text-2);
-}
-.fingerprint-value code {
-  overflow-wrap: anywhere;
-  background: var(--card-2);
-  padding: 2px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  font-family: var(--font-mono, monospace);
-  font-size: 12px;
 }
 .adoption-card label {
   margin-top: 14px;
@@ -2412,10 +2053,6 @@ input[type="checkbox"] {
 .adoption-card > button {
   margin-top: 14px;
 }
-.tool-row {
-  font-size: 13px;
-  color: var(--text-3);
-}
 #chat-session {
   width: 240px;
   max-width: 100%;
@@ -2426,16 +2063,6 @@ input[type="checkbox"] {
   padding: 0 10px;
 }
 @media (max-width: 640px) {
-  .needs-list a {
-    display: grid;
-    grid-template-columns: 40px minmax(0, 1fr);
-    column-gap: 12px;
-  }
-  .needs-list a > .need-action {
-    grid-column: 2;
-    justify-self: start;
-    margin: 0;
-  }
   .adoption-card-head {
     flex-wrap: wrap;
   }
@@ -2637,10 +2264,6 @@ input[type="checkbox"] {
 /* Programmatic focus moves into the drawer for screen readers; no ring around the whole panel. */
 .machine-drawer:focus {
   outline: none;
-}
-.chat-status {
-  font-size: 12.5px;
-  color: var(--text-3);
 }
 
 .update-machines {
@@ -3184,24 +2807,12 @@ input[type="checkbox"] {
   background: transparent;
   color: var(--text-2);
 }
-#start-work .setup-not-started {
-  background: var(--card-2);
-  color: var(--text-2);
-}
-#start-work .setup-in-progress {
-  background: var(--amber-soft);
-  color: var(--amber-text);
-}
 #start-work .setup-done {
   background: var(--primary-soft);
   color: var(--primary-text);
 }
 #start-work .setup-done::before {
   display: none;
-}
-#start-work .setup-unavailable {
-  background: var(--card-2);
-  color: var(--text-3);
 }
 #start-work .machine-choice {
   display: flex;
@@ -3262,14 +2873,6 @@ input[type="checkbox"] {
   border-radius: 10px;
   padding: 12px 14px;
   margin: 0;
-}
-@media (max-width: 640px) {
-  .needs-list .setup-update-notice {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-  }
 }
 
 #start-work .get-started > ol > li {
@@ -3565,39 +3168,6 @@ input[type="checkbox"] {
   }
 }
 
-.connections-overview {
-  margin-block: 1rem;
-}
-.connections-list {
-  list-style: none;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-.connections-list > li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 1rem;
-  padding: 0.75rem 1rem;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-.connection-info {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-.template-builder {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  margin-block: 1rem;
-}
-
 /* Recovery shares the sign-in card, but its commands need room to wrap. */
 .auth-card:has(.console-recovery) {
   max-width: 760px;
@@ -3640,18 +3210,8 @@ input[type="checkbox"] {
 .workspace-setup > fieldset {
   margin-block: 24px;
 }
-.workspace-setup .t3-step {
-  border-left: 3px solid var(--primary);
-  padding-left: 20px;
-}
 .workspace-setup h2 {
   margin-top: 24px;
-}
-.workspace-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
 }
 
 .models-header {
@@ -4515,15 +4075,11 @@ button[data-slot="button"][data-size="icon-lg"] {
   color: var(--text);
   margin-top: 8px;
 }
-.disclosure-body ul,
-.plain-list {
+.disclosure-body ul {
   display: grid;
   gap: 8px;
   padding-left: 18px;
   list-style: disc;
-}
-.plain-list {
-  list-style: decimal;
 }
 .disclosure-body a,
 .inline-link {
@@ -4533,14 +4089,6 @@ button[data-slot="button"][data-size="icon-lg"] {
 .doc-links {
   list-style: none !important;
   padding-left: 0 !important;
-}
-.risk-list {
-  display: grid;
-  gap: 8px;
-  padding-left: 18px;
-  list-style: disc;
-  font-size: var(--fs-sm);
-  color: var(--text-2);
 }
 
 .facts {
@@ -4694,11 +4242,6 @@ button[data-slot="button"][data-size="icon-lg"] {
 .settings-row code {
   color: var(--text);
 }
-.settings-row-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
 .confirm {
   margin: 16px 0 0;
   padding: 18px 20px;
@@ -4851,13 +4394,6 @@ button[data-slot="button"][data-size="icon-lg"] {
   gap: 4px 14px;
   font-size: var(--fs-sm);
   color: var(--text-2);
-}
-.workspace-card-side {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 .workspace-card-open {
   display: inline-flex;
@@ -5062,14 +4598,6 @@ button[data-slot="button"][data-size="icon-lg"] {
 }
 .fleet-layout .node-grid h3 {
   padding-right: 0;
-}
-
-.passkey-help {
-  max-width: 720px;
-}
-.passkey-procedure {
-  display: grid;
-  gap: 16px;
 }
 
 .settings-actions {
@@ -5390,13 +4918,6 @@ section[aria-label="Replace my passkey"] > button {
   color: var(--text-2);
   font-size: 16px;
   max-width: 60ch;
-}
-.eyebrow {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-3);
 }
 
 /* ---- Buttons ----------------------------------------------------- */
@@ -5915,12 +5436,6 @@ dialog h3 {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-}
-.workspace-card-side {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
 }
 .workspace-card-meta {
   display: flex;
@@ -6478,14 +5993,6 @@ dialog h3 {
   color: var(--text-2);
   font-size: 13px;
   font-weight: 600;
-}
-.app-shell .list-label {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-3);
-  margin: 0 0 4px;
 }
 .app-shell .approval-list button[data-slot="button"] {
   display: grid;
