@@ -3,5 +3,5 @@ Description=Stage approved signed OS digest
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/veg-node update-worker stage
-TimeoutStartSec=15min
+TimeoutStartSec=5h
 UMask=0077

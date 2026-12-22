@@ -6,7 +6,7 @@ ConditionPathExists=!/var/lib/vegetableos/panic.json
 Requires=vegetableos-incus-boot.service
 Wants=network-online.target
 After=network-online.target vegetableos-incus-boot.service
-Before=vegetableos-update-apply.service vegetableos-update-health.service vegetableos-hub.service
+Before=vegetableos-update-apply.service vegetableos-hub.service
 
 [Service]
 Type=oneshot

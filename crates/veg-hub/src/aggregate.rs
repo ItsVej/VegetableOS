@@ -155,8 +155,10 @@ pub(crate) fn update_reason(message: &str) -> &str {
         | "workspace is frozen; thaw it first"
         | "workspace is neither stopped nor running; inspect it"
         | "Windows workspace must exit its current operation before updating the machine"
-        | "cannot discard staged composefs deployment with bootc 1.17.1; pending health retained; operator inspection required" => {
-            message
+        | "The download was interrupted. Try again."
+        | "The download took longer than five hours." => message,
+        "cannot discard staged composefs deployment with bootc 1.17.1; pending health retained; operator inspection required" => {
+            "The new version stays downloaded. Approve the update again to finish it."
         }
         _ => "Update stopped on this machine; check it before retrying.",
     }

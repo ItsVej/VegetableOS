@@ -113,7 +113,7 @@ async fn reconcile_hub(s: &Shared) {
         Some("staged") if orphaned => Err(("failed", NOT_STARTED.into())),
         _ if now - since > HUB_RESTART_LIMIT => Err((
             "failed",
-            "The hub did not finish restarting within 20 minutes. Check the machine itself.".into(),
+            "The hub did not finish restarting within 40 minutes. Check the machine itself.".into(),
         )),
         _ => return, // Still restarting or rolling back.
     };
@@ -136,7 +136,8 @@ async fn reconcile_hub(s: &Shared) {
 }
 const NOT_STARTED: &str =
     "The restart was not started on this machine. Approve the update again to finish it.";
-const HUB_RESTART_LIMIT: i64 = 20 * 60;
+/// Like a member's: long enough to fail the health check and return to the previous version.
+const HUB_RESTART_LIMIT: i64 = 40 * 60;
 const ROLLED_BACK: &str = "This machine did not start cleanly on the new version, so it went back to the previous one by itself.";
 /// Names are owner-chosen; keep log-safe single-line text in messages.
 fn visible(text: &str) -> String {
@@ -196,6 +197,10 @@ async fn update(s: &Shared, change: impl FnOnce(&mut Value)) {
     };
     let _ = tokio::task::spawn_blocking(move || persist(&record)).await;
 }
+/// A machine that hangs on the new version restarts after half an hour, into the old one.
+const HEALTH_WAIT: std::time::Duration = std::time::Duration::from_mins(40);
+/// Some gigabytes over a slow connection.
+const DOWNLOAD_WAIT: std::time::Duration = std::time::Duration::from_hours(5);
 const APPLY_REPLY: std::time::Duration = std::time::Duration::from_secs(90);
 const ACTIVE: [&str; 3] = ["verifying", "downloading", "restarting"];
 fn fresh(order: &[String], hub: &str, op: &veg_common::authz::Operation) -> Value {
@@ -533,7 +538,7 @@ async fn rollout(s: &Shared, order: &[String], hub: &str) -> std::result::Result
             set_phase(r, id, "downloading", None);
         })
         .await;
-        if let Err((_, message)) = node(s.clone(), id.clone(), vec!["update-stage".into()]).await {
+        if let Err(message) = download(s, id).await {
             let reason = node_reason(s, id, crate::aggregate::update_reason(&message)).await;
             // Include the failing node: a transport failure can hide successful staging.
             let error = format!("update-stage failed on {id}: {message}");
@@ -594,13 +599,43 @@ async fn rollout(s: &Shared, order: &[String], hub: &str) -> std::result::Result
     }
     Ok(())
 }
+/// Ask a machine to download the update, and wait for that. The connection to it may come and go.
+async fn download(s: &Shared, id: &str) -> std::result::Result<(), String> {
+    let deadline = tokio::time::Instant::now() + DOWNLOAD_WAIT;
+    let mut reply = node(s.clone(), id.into(), vec!["update-stage".into()]).await;
+    if let Err((StatusCode::SERVICE_UNAVAILABLE, e)) = reply {
+        return Err(e);
+    }
+    loop {
+        let mut next = "update-status";
+        match reply {
+            Ok(v) => match v.0["state"].as_str() {
+                Some("staged") => return Ok(()),
+                // The request itself was lost.
+                Some("approved") if v.0["pending_health"] != true => next = "update-stage",
+                Some("approved") => {}
+                _ if last_error(&v.0).is_empty() => {
+                    return Err("The download was interrupted. Try again.".into());
+                }
+                _ => return Err(last_error(&v.0).into()),
+            },
+            Err((StatusCode::GATEWAY_TIMEOUT | StatusCode::SERVICE_UNAVAILABLE, _)) => {}
+            Err((_, e)) => return Err(e),
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err("The download took longer than five hours.".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        reply = node(s.clone(), id.into(), vec![next.into()]).await;
+    }
+}
 /// Ok, or the node's final phase, an owner-facing reason and the log message.
 async fn wait_healthy(
     s: &Shared,
     id: &str,
 ) -> std::result::Result<(), (&'static str, String, String)> {
     let started = tokio::time::Instant::now();
-    let deadline = started + std::time::Duration::from_secs(600);
+    let deadline = started + HEALTH_WAIT;
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         // A reboot can lose a status response after delivery. Give each read
@@ -639,7 +674,7 @@ async fn wait_healthy(
         if tokio::time::Instant::now() >= deadline {
             return Err((
                 "failed",
-                "This machine did not come back within 10 minutes. Check that it is powered on and connected.".into(),
+                "This machine did not come back within 40 minutes. Check that it is powered on and connected.".into(),
                 format!("health wait timed out on {id}"),
             ));
         }
@@ -764,7 +799,8 @@ mod tests {
             .await
         });
         let mut calls = Vec::new();
-        for _ in 0..10000 {
+        let mut downloading = std::collections::BTreeSet::new();
+        for _ in 0..40000 {
             for id in ["a", "b", "hub"] {
                 let cmd = crate::aggregate::exchange(&mut *inbox.lock().await, id, &Value::Null);
                 if cmd.is_null() {
@@ -783,11 +819,18 @@ mod tests {
                     );
                 }
                 let result = if action == "update-status"
+                    && !downloading.contains(id)
                     && failure.is_some_and(|(n, f)| n == id && f != "lost-apply-reply")
                 {
                     json!({"state":failure.unwrap().1})
                 } else if failure == Some((id, action)) || (undo_fails && action == "update-undo") {
                     json!({"error":"refused (approval expired or command failed)"})
+                } else if action == "update-stage" {
+                    // Longer than one reply can wait; the outcome shows in the status.
+                    downloading.insert(id);
+                    json!({"state":"approved","pending_health":true})
+                } else if action == "update-status" && downloading.remove(id) {
+                    json!({"state":"staged","pending_health":true})
                 } else {
                     json!({"state":"healthy"})
                 };
@@ -844,7 +887,10 @@ mod tests {
                 .unwrap()
                 .contains("update-apply failed")
         );
-        let mut calls = calls;
+        let mut calls: Vec<_> = calls
+            .into_iter()
+            .filter(|(_, a)| a != "update-status")
+            .collect();
         calls[..3].sort();
         assert_eq!(
             calls,

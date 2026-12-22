@@ -30,16 +30,36 @@ and `manifest.json.sig` in a root-owned local directory on the hub and point
 `/etc/vegetableos/update-source` (or `VEG_RELEASE_SOURCE` for the CLI) at it.
 Verification against the pinned key is identical for every source.
 
-**No downgrades:** the target digest must differ from the booted digest. When a verified signed release exactly matches the booted image, the node saves `{tag, image_digest, created}` in root-owned, mode-0600, atomically written and fsynced `/var/lib/vegetableos/installed-release.json`. It also records a verified matching release after a healthy, blessed update. Guests and the hub cannot supply this record. Checks retry recording on the next idle check if a workspace or update operation holds the node lock. A recording failure after blessing is recorded as a warning without leaving health pending. A valid signed tag for the same booted image can repair a malformed recorded tag; otherwise malformed tags refuse. For that booted digest, only a strictly greater signed `v`-prefixed SemVer 2.0 tag is an update (numeric prerelease identifiers compare numerically; build metadata has no precedence). Invalid tags refuse. A republished tag for the same image cannot lower its recorded version. Without a matching record, manually deployed bench images retain the fallback: signed manifest `created` must be later than the booted image build timestamp; missing or malformed times refuse. Offer, approval consumption (before spending the assertion), and stage all enforce the same rule. Canopy shows the refusal reason, including unavailable image time, instead of silently claiming the machine is up to date (#VOBP9T88).
+**No downgrades:** the target digest must differ from the booted digest. When a verified signed release exactly matches the booted image, the node saves `{tag, image_digest, created}` in root-owned, mode-0600, atomically written and fsynced `/var/lib/vegetableos/installed-release.json`. It also records a verified matching release after a healthy update. Guests and the hub cannot supply this record. Checks retry recording on the next idle check if a workspace or update operation holds the node lock. A recording failure after a healthy update is recorded as a warning without leaving health pending. A valid signed tag for the same booted image can repair a malformed recorded tag; otherwise malformed tags refuse. For that booted digest, only a strictly greater signed `v`-prefixed SemVer 2.0 tag is an update (numeric prerelease identifiers compare numerically; build metadata has no precedence). Invalid tags refuse. A republished tag for the same image cannot lower its recorded version. Without a matching record, manually deployed bench images retain the fallback: signed manifest `created` must be later than the booted image build timestamp; missing or malformed times refuse. Offer, approval consumption (before spending the assertion), and stage all enforce the same rule. Canopy shows the refusal reason, including unavailable image time, instead of silently claiming the machine is up to date (#VOBP9T88).
 
 Only the manifest's registry reference with `@sha256:…` is passed to `bootc switch`.
 Tags are never upgrade inputs. Stage persists a durable pending-health marker before bootc can create a deployment, and does not reboot. Apply stops workspace task
 bindings and cleanly stops VMs, then
-reboots through a fixed root service. The health service checks Incus, broker and
-fleet agent plus the booted digest for up to five minutes. If the bootloader already returned to the previous digest, health records `rolled_back` without another rollback. Otherwise an unhealthy approved
-boot triggers `bootc rollback` and reboot. The following boot records the rollback
-outcome. An unapproved boot has no pending-health marker and cannot trigger this
-recovery flow. No update repartitions disks or installs Homebrew on the host.
+reboots through a fixed root service.
+
+**A new version gets one start.** bootc writes its boot entry at shutdown. Right
+after that `veg-node update-trial` keeps the old version as the boot default and
+lets the new one start once. Whatever goes wrong next, a kernel panic, a hang you
+end with the power button, or a failed check, the following start is the old
+version. A machine that cannot load the new kernel, fails before systemd takes
+over, ends in emergency mode or is not up after half an hour restarts by itself.
+
+`vegetableos-update-health.service` makes the new version permanent. For up to ten
+minutes it waits until the machine runs the approved digest, its own services are
+up (on the hub, the hub too, which reports ready only after checking itself), and
+the hub accepts this machine. That must hold for a full minute. If it does not, the
+machine restarts into the old version, records `rolled_back` and starts the
+workspaces the update stopped. A good version also goes back when the hub or the
+network is down for those ten minutes: approve it again afterwards. An unapproved boot has no pending-health marker and
+cannot trigger this recovery flow. Updating from a release without this mechanism
+still rolls back a version that starts but fails its checks; one that cannot start
+at all needs the previous entry picked in the boot menu. No update repartitions disks or installs Homebrew on the host.
+
+Three rare cases still need you at the machine, to end a hang or pick the previous
+entry in the boot menu: a kernel that hangs before systemd starts the hardware
+watchdog (or on a PC without one), power lost in the seconds between bootc writing the new entry and
+`update-trial`, and firmware that refuses to store the boot default. The last one
+shows in the journal as `veg-node: update-trial`.
 
 The OS update revokes running workspace bindings. Apply records the workspaces
 it stops, including Windows workspaces, in the update record. On every boot,
@@ -60,7 +80,9 @@ the Windows workspace and detach its context disc on the node with
 context volume so the node can reuse it after upgrading.
 
 The hub stages all selected nodes, applies one at a time and waits for health;
-it updates itself last. Rollback, failure or timeout stops further nodes.
+it updates itself last. A download may take up to five hours, survives short
+interruptions and leaves workspaces alone. If it fails in the end, nothing has
+changed on that machine: approve the update again. Rollback, failure or timeout stops further nodes.
 Node update state is durable. The hub saves its rollout record (IDs, digests,
 epoch-second phase times and fixed reasons, never an assertion) to
 `/var/lib/vegetableos-hub/update-rollout.json`. `GET /owner/updates/progress`
@@ -86,7 +108,8 @@ still refuses until health resolves. Apply waits up to 20 seconds for the node
 lifecycle lock instead of refusing on contention with a periodic job. A machine
 left `restarting` because its apply unit never ran is cleared by its next boot's
 health check; the hub gives up on it after its health wait.
-Real bootc staging, health checks and rollback still require validation on hardware.
+The [fleet drills](dev-bench.md) run staging, health checks and rollback on real
+bootc machines in KVM.
 
 In Canopy, open a workspace’s **Settings → Replace system disk** and confirm.
 This is maintenance and recovery, separate from routine agent CLI updates, which
@@ -150,7 +173,7 @@ still embeds it as `result.rollout` beside each node's durable `progress`.
 relay treats a top-level `error` as a refused command.
 Stage failures undo every attempted node in reverse order, including the failing
 node whose reply might be lost. Apply failure, failed/rolled-back health and the
-600-second wait timeout undo every remaining staged node in reverse order.
+40-minute wait timeout undo every remaining staged node in reverse order.
 A node whose apply was attempted is excluded because reboot may be in flight.
 Nodes already on the target release are refused before approval consumption.
 
@@ -166,17 +189,10 @@ only manages kernel options. None documents a safe composefs-only discard.
 The installed image deletes the OSTree sysroot, so `ostree admin cleanup` is
 inapplicable. We do not substitute rollback or manipulate deployment files.
 
-Undo therefore clears an unstaged approval, but **fails closed for pending
-deployments**, recording `undo_failed` and an explicit operator-inspection error.
-The hub reports `UNDO FAILED` and retains the rollout error. `pending_health`
-stays set so an incidental boot is still health-checked. A healthy incidental boot
-into the kept image is blessed and stays running, without the apply path pausing
-tasks or stopping VMs. An unhealthy boot requests rollback. A stopped rollout
-does **not** guarantee removal of staged deployments; inspect affected nodes before
-rebooting. A composefs-native discard requires verified support before enabling it.
-The health unit is required by both `boot-complete.target` and
-`systemd-bless-boot.service`, with ordering before both: health failure blocks
-automatic blessing.
+Undo therefore clears an approval as long as bootc confirms that nothing is
+staged. Otherwise the new version stays downloaded (`undo_failed`): approving the
+update again finishes it, and an ordinary restart in between gives it the same
+single start and health check. A composefs-native discard requires verified support before enabling it.
 The inbox removes failed requests and drops expired OS-update entries. Only an
 `os-update` operation for node `batch` and target `fleet` is a batch request.
 
@@ -185,10 +201,4 @@ The inbox removes failed requests and drops expired OS-update entries. Only an
 - Prove Incus refresh preserves existing root snapshots (including the new
   checkpoint), devices and configuration, and refreshes a 15 GiB source onto
   the existing root. Hermetic request-body assertions do not prove these semantics.
-- Prove real bootc switch and rollback on composefs/systemd-boot; staged discard remains unsupported as described above.
-- Prove `systemd-bless-boot good` behavior without boot counting. If it is
-  unavailable or errors after digest and service checks pass, health logs and
-  records the warning and marks the boot healthy; it does not stay pending forever.
-- Prove health-unit ordering against Incus, broker, fleet agent and
-  `boot-complete.target` on real boots, including fallback boots.
 - Exercise CLI and browser approval against a deployed owner API.

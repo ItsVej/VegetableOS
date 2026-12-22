@@ -3,7 +3,8 @@ use std::{fs, path::Path};
 pub(crate) const JUMP_PATH: &str = "/etc/ssh/vegetableos-jump.conf";
 pub(crate) const JUMP_INCLUDE: &str = "Include /etc/ssh/vegetableos-jump.conf";
 pub(crate) fn is_hub() -> bool {
-    fs::read_to_string("/etc/vegetableos/role").is_ok_and(|s| s.trim() == "hub")
+    fs::read_to_string(crate::trial::root().join("etc/vegetableos/role"))
+        .is_ok_and(|s| s.trim() == "hub")
 }
 pub(crate) fn addresses() -> Result<Vec<String>, String> {
     if !is_hub() {

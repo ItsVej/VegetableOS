@@ -241,6 +241,8 @@ fn write_hashed(
 }
 /// The connection ended or stalled before the whole answer arrived.
 pub(crate) const INCOMPLETE: &str = "incomplete hub response";
+/// The hub accepted this machine but is older than what it was asked.
+pub(crate) const UNKNOWN: &str = "the hub does not know this request";
 pub(crate) fn receive(stream: &mut impl Read) -> Result<serde_json::Value, String> {
     let mut header = Vec::new();
     while !header.ends_with(b"\r\n\r\n") {
@@ -261,6 +263,9 @@ pub(crate) fn receive(stream: &mut impl Read) -> Result<serde_json::Value, Strin
         .any(|code| header.starts_with(format!("HTTP/1.1 {code} ").as_bytes()))
     {
         return Err("hub rejected control reply (4xx)".into());
+    }
+    if header.starts_with(b"HTTP/1.1 404 ") {
+        return Err(UNKNOWN.into());
     }
     if !header.starts_with(b"HTTP/1.1 200 ") {
         return Err("hub refused node request".into());
@@ -438,7 +443,11 @@ impl Agent {
                 {
                     // Device replies bypass the ordinary completion/retry queue.
                     self.reply = serde_json::json!({"id":id,"result":(self.run)(args)});
-                } else if args.first().is_some_and(|a| a == "panic") {
+                } else if args
+                    .first()
+                    .is_some_and(|a| a == "panic" || a == "update-stage")
+                {
+                    // Neither waits for the owner's other requests, and a download holds up none.
                     let results = self.results.clone();
                     let id = id.clone();
                     let run = self.run;

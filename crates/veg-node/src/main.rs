@@ -36,6 +36,7 @@ mod t3_runtime;
 mod task_token;
 mod telemetry;
 mod template;
+mod trial;
 mod updates;
 mod vsock;
 mod windows_context;
@@ -77,6 +78,8 @@ fn main() -> std::process::ExitCode {
         dashboard_console::read().map(|text| println!("{text}"))
     } else if args == ["owner-bootstrap"] {
         bootstrap::run()
+    } else if args == ["update-trial"] {
+        trial::arm()
     } else if args == ["update-health"] {
         updates::health()
     } else if args == ["update-resume"] {
