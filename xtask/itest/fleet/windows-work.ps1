@@ -2,12 +2,10 @@
 param([switch]$Run)
 $ErrorActionPreference = 'Stop'
 if (-not $Run) {
-    # Once, at the first sign-in: from now on it starts with Windows.
-    Copy-Item -LiteralPath $PSCommandPath -Destination C:\work.ps1
+    # Once, while Windows sets itself up: from its next start on, this starts with it.
     & schtasks.exe /Create /SC ONSTART /RU SYSTEM /TN VegDrill /F `
         /TR 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\work.ps1 -Run' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Task registration failed' }
-    Start-ScheduledTask -TaskName VegDrill
     exit
 }
 $boot = 1 + [int](Get-Content C:\boots.txt -ErrorAction SilentlyContinue)

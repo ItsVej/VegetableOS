@@ -349,33 +349,36 @@ class WindowsWorkspace:
         log("importing the Windows image")
         vm.sh(f"curl -fsS -o /var/tmp/windows.tar.zst {fleet.files.url}/windows-11 && "
               "incus image import /var/tmp/windows.tar.zst --alias windows-11-pro -q; rm /var/tmp/windows.tar.zst", 3600)
-        for name in ("windows-unattend.xml", "windows-work.ps1"):
-            text = pathlib.Path(__file__).with_name(name).read_text()
-            target = {"windows-unattend.xml": "Autounattend.xml", "windows-work.ps1": "work.ps1"}[name]
-            vm.sh(f"mkdir -p /var/tmp/setup; printf %s {shlex.quote(text)} >/var/tmp/setup/{target}")
-        vm.sh("cd /var/tmp && xorriso -as mkisofs -quiet -J -R -V VEGSETUP -o setup.iso setup && "
-              "incus storage volume import workspaces setup.iso drill-setup --type=iso -q", 120)
         fleet.allow_owner_api()
         answering(fleet, time.monotonic())
         self.path = f"/owner/nodes/{node_id(vm)}/workspaces"
         fleet.request("POST", self.path, {"name": "desk", "template": "windows-11-pro", "vcpu": 2, "memory_gib": 4,
                                           "size_gib": 1, "windows_license_reviewed": True}, 880)
-        # Sets itself up from the disc once. The machine itself refuses to start a workspace that has one.
-        vm.sh("incus config device add win-desk setup disk pool=workspaces source=drill-setup io.bus=usb readonly=true "
-              "&& incus start win-desk", 120)
-        log("Windows sets itself up")
-        self.seen = {"boot": 0, "lines": 0}
-        self.intact(1800)
-        vm.sh("incus stop win-desk --timeout=300 && incus config device remove win-desk setup", 330)
+        # Windows runs SetupComplete.cmd once, before its first sign-in. All else is the owner's way.
+        work = pathlib.Path(__file__).with_name("windows-work.ps1").read_text()
+        vm.sh(f"""set -e
+disk=/dev/veg-workspaces/virtual-machines_win--desk.block; mkdir -p /var/tmp/windows
+lvchange -ay -K $disk; loop=$(losetup -fP --show $disk); sleep 1; mount.ntfs-3g ${{loop}}p3 /var/tmp/windows
+cd /var/tmp/windows; printf %s {shlex.quote(work)} >work.ps1; mkdir -p Windows/Setup/Scripts
+echo 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\work.ps1' >Windows/Setup/Scripts/SetupComplete.cmd
+cd /; umount /var/tmp/windows; losetup -d $loop; lvchange -an $disk""", 120)
         fleet.request("POST", f"{self.path}/win-desk/start?kind=windows", None, 880)
+        log("Windows sets itself up")
+        wait("Windows to finish its setup", 2400, lambda: "SETUP_COMPLETE:" in self.console(), 10)
+        for verb in ("stop", "start"):
+            fleet.request("POST", f"{self.path}/win-desk/{verb}?kind=windows", None, 880)
+        self.seen = {"boot": 0, "lines": 0}
         self.intact()
         fleet.forbid_owner_api()
         log("a Windows workspace is at work")
 
+    def console(self):
+        return self.vm.sh("incus console win-desk --show-log 2>/dev/null || true")
+
     def intact(self, timeout=600):
         """It started again, was shut down properly before that, and has everything that it wrote."""
         def told():
-            report = re.findall(r"VEG_DRILL (\{.*?\})", self.vm.sh("incus console win-desk --show-log 2>/dev/null || true"))
+            report = re.findall(r"VEG_DRILL (\{.*?\})", self.console())
             report = json.loads(report[-1]) if report else self.seen
             return report if report["boot"] > self.seen["boot"] else None
         now, _ = wait("the Windows workspace to work on", timeout, told, 5)
