@@ -149,11 +149,7 @@ fn self_update(args: &[String]) -> Result<(), String> {
             "unknown-linux-gnu"
         }
     );
-    let Some(artifact) = m
-        .cli
-        .as_ref()
-        .and_then(|a| a.iter().find(|a| a.platform == platform))
-    else {
+    let Some(artifact) = release.program(&platform) else {
         println!(
             "Release {} has no CLI artifact for {platform}. Install from a trusted source checkout; this binary was not replaced.",
             m.tag
@@ -183,12 +179,7 @@ fn self_update(args: &[String]) -> Result<(), String> {
     let binary = std::env::current_exe().map_err(|e| e.to_string())?;
     let parent = binary.parent().ok_or("CLI directory unavailable")?;
     let tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    release.file(&format!("veg-{platform}"), artifact.size, tmp.as_file())?;
-    if veg_common::release::checksum(fs::File::open(tmp.path()).map_err(|e| e.to_string())?)?
-        != (artifact.size, artifact.sha256.clone())
-    {
-        return Err("CLI artifact checksum mismatch; binary was not replaced".into());
-    }
+    release.fetch(artifact, tmp.path())?;
     tmp.as_file()
         .set_permissions(fs::Permissions::from_mode(0o755))
         .map_err(|e| e.to_string())?;

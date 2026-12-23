@@ -38,6 +38,13 @@ const INSTALLER: u32 = 4;
 const APPLICATION: u64 = 16 * 2048 + 574;
 pub(crate) fn validate_input(path: &Path) -> Result<(), String> {
     let mut source = File::open(path).map_err(|e| e.to_string())?;
+    check_installer(&mut source)?;
+    let partition = locate(&mut source)?;
+    read_config(&mut source, &partition)?;
+    Ok(())
+}
+/// This installer understands the settings that this command writes.
+pub(crate) fn check_installer(source: &mut File) -> Result<(), String> {
     let mut application = [0; 128];
     source
         .seek(SeekFrom::Start(APPLICATION))
@@ -52,8 +59,6 @@ pub(crate) fn validate_input(path: &Path) -> Result<(), String> {
             "This installer is older than your veg command. Use both from the same release.".into(),
         );
     }
-    let partition = locate(&mut source)?;
-    read_config(&mut source, &partition)?;
     Ok(())
 }
 fn parent(path: &Path) -> &Path {

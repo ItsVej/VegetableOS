@@ -7,7 +7,7 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-use veg_common::release::{self, Iso, Manifest, ReleaseKey};
+use veg_common::release::{self, CliArtifact, Iso, Manifest, ReleaseKey};
 
 /// Tries without a single new byte before giving up.
 const TRIES: u32 = 3;
@@ -181,17 +181,37 @@ impl Release {
             part,
         })
     }
-    /// One small file, such as `veg` itself. The caller checks it.
-    pub(crate) fn file(&self, name: &str, size: u64, file: &File) -> Result<(), String> {
-        self.files
-            .append(name, 0, file, size, &mut |_| {})
-            .map_err(|e| match e {
-                Stopped::Failed(reason) => format!("Cannot download {name}: {reason}"),
-                _ => format!("{name} does not match the signed release"),
-            })
+    /// `veg` itself, for a platform such as `x86_64-unknown-linux-musl`.
+    pub(crate) fn program(&self, platform: &str) -> Option<&CliArtifact> {
+        let programs = self.manifest.cli.as_ref()?;
+        programs.iter().find(|program| program.platform == platform)
+    }
+    /// Download that `veg` into an empty file, and check it.
+    pub(crate) fn fetch(&self, program: &CliArtifact, path: &Path) -> Result<(), String> {
+        let name = format!("veg-{}", program.platform);
+        let open = |options: &mut OpenOptions| options.open(path).map_err(|e| e.to_string());
+        let file = open(OpenOptions::new().append(true))?;
+        let fetched = self
+            .files
+            .append(&name, 0, &file, program.size, &mut |_| {});
+        if let Err(Stopped::Failed(reason)) = fetched {
+            return Err(format!("Cannot download {name}: {reason}"));
+        }
+        if release::checksum(open(OpenOptions::new().read(true))?)?
+            != (program.size, program.sha256.clone())
+        {
+            return Err(format!(
+                "{name} does not match the signed release, so it was not used."
+            ));
+        }
+        Ok(())
     }
     /// The checked installer in `dir`. It continues an earlier download.
-    fn installer(&self, dir: &Path, mut progress: impl FnMut(u64)) -> Result<PathBuf, String> {
+    pub(crate) fn installer(
+        &self,
+        dir: &Path,
+        mut progress: impl FnMut(u64),
+    ) -> Result<PathBuf, String> {
         fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         let name = format!("vegetableos-{}.iso", self.manifest.tag);
         let path = dir.join(&name);

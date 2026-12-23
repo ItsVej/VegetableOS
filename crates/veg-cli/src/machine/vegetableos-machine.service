@@ -1,0 +1,36 @@
+# Written by `veg machine add`. `veg machine remove` deletes it again.
+[Unit]
+Description=VegetableOS in a virtual machine
+After=network-online.target nftables.service ufw.service firewalld.service docker.service
+Wants=network-online.target
+RequiresMountsFor=DATA
+
+[Service]
+User=vegetableos-machine
+SupplementaryGroups=kvm
+UMask=0077
+ExecStartPre=+/usr/local/bin/vegetableos-machine machine here fence
+ExecStart=/usr/local/bin/vegetableos-machine machine run
+Restart=always
+RestartSec=10
+RestartPreventExitStatus=2
+KillMode=mixed
+TimeoutStopSec=3min
+RuntimeDirectory=vegetableos-machine
+RuntimeDirectoryPreserve=yes
+CPUWeight=50
+IOWeight=50
+# When the PC runs out of memory, its owner's programs go last.
+OOMScoreAdjust=500
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=DATA
+InaccessiblePaths=-/mnt -/media
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+
+[Install]
+WantedBy=multi-user.target

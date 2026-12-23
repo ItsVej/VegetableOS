@@ -5,6 +5,7 @@ mod fat;
 mod instructions;
 mod iso;
 mod lost_passkey;
+mod machine;
 mod owner;
 mod recover;
 mod restore;
@@ -33,6 +34,11 @@ fn main() {
         }
     } else if args.first().map(String::as_str) == Some("recover") {
         if let Err(e) = recover::run(&args[1..]) {
+            eprintln!("veg: {e}");
+            std::process::exit(1);
+        }
+    } else if args.first().map(String::as_str) == Some("machine") {
+        if let Err(e) = machine::run(&args[1..]) {
             eprintln!("veg: {e}");
             std::process::exit(1);
         }
