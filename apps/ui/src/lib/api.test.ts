@@ -133,3 +133,16 @@ it("calls a redirect to a sign-in page an expired sign-in, not a silent hub", as
   expect(hubLinkForTests()).toMatchObject({ signedOut: true });
   expect(hubStale(hubLinkForTests())).toBe(true);
 });
+it("asks once more after a read was cut off, and never repeats a change", async () => {
+  const fetch = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError("network changed"))
+    .mockResolvedValue(new Response("[]"));
+  vi.stubGlobal("fetch", fetch);
+  await expect(request("GET", "/owner/nodes")).resolves.toEqual([]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  const change = vi.fn().mockRejectedValue(new TypeError("network changed"));
+  vi.stubGlobal("fetch", change);
+  await expect(request("POST", "/owner/panic")).rejects.toBeInstanceOf(HubUnreachable);
+  expect(change).toHaveBeenCalledTimes(1);
+});

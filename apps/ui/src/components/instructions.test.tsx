@@ -129,6 +129,21 @@ it("reports saved and delivered separately for each machine", async () => {
   expect(screen.getByText(/Delivered to running workspaces/)).toBeVisible();
   expect(screen.getByText(/Not delivered yet: demo: guest instructions delivery failed/)).toBeVisible();
 });
+it("speaks of no delivery before anything was saved", async () => {
+  const pending = { status: "pending; machine has not acknowledged this revision" };
+  const config = { agents: "", skills: [], revision: "r0", machines: { "raw-a": pending } };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => Response.json(url === "/owner/instructions" ? config : [])),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Instructions />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("button", { name: "Save global instructions" })).toBeVisible();
+  expect(screen.queryByText("Delivery")).toBeNull();
+});
 it("updates a skill to latest or removes it on save", async () => {
   const fetcher = vi.fn(async (_url: string, _options?: RequestInit) => ({
     ok: true,

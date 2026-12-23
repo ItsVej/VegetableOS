@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, request } from "@/lib/api";
+import { api } from "@/lib/api";
 import { startWorkQuery } from "@/lib/machines";
 import { Button } from "./ui/button";
 import { Panic } from "./panic";

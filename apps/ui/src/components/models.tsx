@@ -1,5 +1,5 @@
 import { AccountRouting } from "./account-routing";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, request } from "@/lib/api";
 import { modelsQuery, startWorkQuery, useFirstRun, useMachines } from "@/lib/machines";
@@ -23,7 +23,6 @@ export function Models() {
   const route = useQuery({ ...startWorkQuery(hub?.node ?? ""), enabled: !!hub });
   const inventory = useQuery(modelsQuery);
   const firstRun = useFirstRun();
-  const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
   const [provider, setProvider] = useState("codex");
