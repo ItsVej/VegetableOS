@@ -92,6 +92,15 @@ export const modelsQuery = {
 } as const;
 
 /**
+ * The PC a machine runs inside, for one that `veg machine add` put on a PC its owner keeps using.
+ * Such a machine is a virtual one: its disk serial says so, and its model names the PC.
+ */
+export function keptIn(machine: { model?: string; disk_serial?: string } | undefined) {
+  if (!machine?.disk_serial?.startsWith("VEGPC-")) return undefined;
+  return (machine.model ?? "").replace(/ \(inside [^)]*\)$/, "") || undefined;
+}
+
+/**
  * What this browser has asked a machine to do with a workspace and is still waiting for. The hub
  * lists the starts it waits on, but a machine on an older release answers nothing until it is
  * done. The page that asked still knows, and every screen reads it from here.

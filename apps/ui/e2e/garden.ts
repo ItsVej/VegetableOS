@@ -53,6 +53,8 @@ export type Machine = {
   cores: number;
   memoryGib: number;
   diskGib: number;
+  /** The PC this machine runs inside, when it was added with `veg machine add` and not installed on a spare one. */
+  keptIn?: string;
 };
 /** A machine that has asked to join and is not in the garden yet. */
 export type Joining = {
@@ -311,7 +313,7 @@ function many(): World {
 }
 
 /** 64 hex characters that look like a fingerprint and are the same on every run. */
-const print = (seed: string) =>
+export const print = (seed: string) =>
   Array.from({ length: 16 }, (_, i) =>
     ((Number.parseInt(seed, 16) * (i * 2 + 1) * 40503 + i * 9973) % 65536).toString(16).padStart(4, "0"),
   ).join("");
@@ -341,6 +343,24 @@ function joiningSeveral(): World {
   };
 }
 
+/**
+ * `veg machine add` has just set up a PC the owner keeps using: it waits for the one approval.
+ * Another machine was only seen on the network, and Garlic runs inside a laptop that is asleep.
+ */
+function kept(): World {
+  const world = normal();
+  const third = world.machines[2] as Machine;
+  third.keptIn = "garlic-laptop";
+  third.seenAgo = 3 * 3600;
+  return {
+    ...world,
+    joining: [
+      asking("3f9c", "sorrel-desk (inside Tumbleweed)", { disk_serial: "VEGPC-3F9C2A771B04" }),
+      asking("c41d", "Tansy Book 14", { state: "Discovered", address: "192.0.2.50:4761" }),
+    ],
+  };
+}
+
 export const scenarios = {
   normal: async () => normal(),
   empty: async () => empty(),
@@ -349,6 +369,7 @@ export const scenarios = {
   many: async () => many(),
   joining: async () => joining(),
   "joining-several": async () => joiningSeveral(),
+  kept: async () => kept(),
   /** Nobody has registered a passkey yet. */
   unclaimed: async () => ({ ...empty(), auth: { owner: false, signed_in: false } }),
   /** An owner exists but this browser has no session. */
@@ -411,8 +432,10 @@ export function adoption(world: World) {
       fingerprint: m.node.slice(5).padEnd(64, m.node.slice(5, 7)),
       public_key: [] as number[],
       state: "Ready",
-      model: m.model,
-      disk_serial: `FIXTURE-${m.node.slice(5, 9).toUpperCase()}`,
+      // A machine inside a PC the owner keeps using is told apart by its disk serial, and its model
+      // names that PC: both come from the virtual machine `veg machine add` starts.
+      model: m.keptIn ? `${m.keptIn} (inside Tumbleweed)` : m.model,
+      disk_serial: `${m.keptIn ? "VEGPC" : "FIXTURE"}-${m.node.slice(5, 9).toUpperCase()}`,
       name: m.name,
       address: null as string | null,
     }));

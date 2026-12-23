@@ -1,12 +1,12 @@
 import { when } from "@/lib/age";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CopyBlock } from "@/components/desktop-connection-guide";
 import { Icon } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { ApiError, type Pending, request } from "@/lib/api";
 import { hex } from "@/lib/approval";
-import { adoptionQuery, type Joining, useMachines } from "@/lib/machines";
+import { adoptionQuery, type Joining, keptIn, useMachines } from "@/lib/machines";
 import { saveCredentialId, signOperation } from "@/lib/passkey";
 
 type Machine = Joining;
@@ -126,13 +126,18 @@ function Fingerprint({ value }: { value: string }) {
     </code>
   );
 }
-function refusal(err: unknown) {
+/** The fingerprint in the link that `veg machine add` prints. The link holds no secret. */
+export const joinLink = (hash: string) => /^#join=([a-f0-9]{64})$/.exec(hash)?.[1] ?? "";
+
+function refusal(err: unknown, pc?: string) {
   if (err instanceof ApiError)
     return (
       {
         400: "Could not add this machine: the approval was not valid or took too long. Try again.",
         404: "This machine or stick is no longer known to your hub.",
-        409: "That machine is not connected right now. Check that it is switched on, then try again.",
+        409: pc
+          ? `${pc} is not connected right now. Wake it; this page continues by itself.`
+          : "That machine is not connected right now. Check that it is switched on, then try again.",
       }[err.status] ?? err.message
     );
   if (!(err instanceof Error)) return "Could not add this machine.";
@@ -144,7 +149,9 @@ function refusal(err: unknown) {
 }
 
 export function Adoption({ credentialId }: { credentialId: string }) {
-  const machines = useQuery({ ...adoptionQuery, refetchInterval: 15000 });
+  // Read once: the link brought the owner here, and it is spent when its machine is let in.
+  const [link, setLink] = useState(() => joinLink(location.hash));
+  const machines = useQuery({ ...adoptionQuery, refetchInterval: link ? 3000 : 15000 });
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
   const [codes, setCodes] = useState<Record<string, string>>({});
@@ -171,7 +178,7 @@ export function Adoption({ credentialId }: { credentialId: string }) {
       await action();
     } catch (err) {
       setPrepared(null);
-      setError(refusal(err));
+      setError(refusal(err, keptIn(linked)));
     } finally {
       setBusy(false);
     }
@@ -184,14 +191,41 @@ export function Adoption({ credentialId }: { credentialId: string }) {
           HEX64.test(m.fingerprint),
       )
     : [];
+  // The link names a machine; only the hub can say that this machine holds the secret the command
+  // gave it. One that was merely seen on the network has proved nothing, whatever a link says.
+  const linked = rows.find(
+    (m) => m.fingerprint === link && m.state === "Awaiting approval" && m.address === null,
+  );
+  // The same link opened again, after its machine was let in: say so, and stop waiting for it.
+  const spent = rows.find((m) => m.fingerprint === link && m.state === "Ready");
+  useEffect(() => {
+    if (!spent) return;
+    setStatus(`${spent.name || "That machine"} is already in your garden.`);
+    history.replaceState(null, "", location.pathname + location.search);
+    setLink("");
+  }, [spent]);
+  // A link pasted into a tab that is already open changes only the address.
+  useEffect(() => {
+    const arrived = () => {
+      const next = joinLink(location.hash);
+      if (next) setLink(next);
+    };
+    window.addEventListener("hashchange", arrived);
+    return () => window.removeEventListener("hashchange", arrived);
+  }, []);
   // The hub's own machine was never let in by anyone, so only the machine list knows its name.
   const garden = Object.fromEntries((useMachines().data ?? []).map((m) => [m.node, m.name ?? ""]));
-  const waiting = rows.filter((m) => WAITING.includes(m.state));
+  const waiting = rows
+    .filter((m) => WAITING.includes(m.state))
+    .sort((a, b) => Number(b === linked) - Number(a === linked));
   // Machines already in the garden are on the list above. Here: the ones on their way in, and the
   // ones this page just let in.
-  const shown = rows.filter(
-    (m) => WAITING.includes(m.state) || JOINING.includes(m.state) || m.fingerprint in results,
-  );
+  const shown = [
+    ...waiting,
+    ...rows.filter(
+      (m) => JOINING.includes(m.state) || (!WAITING.includes(m.state) && m.fingerprint in results),
+    ),
+  ];
   // Each waiting machine gets a name nobody has: its own, the owner's choice, or the next free one.
   const names: Record<string, string> = {};
   for (const machine of waiting) {
@@ -216,7 +250,9 @@ export function Adoption({ credentialId }: { credentialId: string }) {
     ...Object.values(names),
   ]).map(hostname);
   const selected = Object.fromEntries(
-    waiting.filter((m) => confirmed[m.fingerprint]).map((m) => [m.fingerprint, names[m.fingerprint] ?? ""]),
+    waiting
+      .filter((m) => m === linked || confirmed[m.fingerprint])
+      .map((m) => [m.fingerprint, names[m.fingerprint] ?? ""]),
   );
   const count = Object.keys(selected).length;
   const ready =
@@ -249,6 +285,10 @@ export function Adoption({ credentialId }: { credentialId: string }) {
     setChosen({});
     setConfirmed({});
     setPrepared(null);
+    if (link) {
+      history.replaceState(null, "", location.pathname + location.search);
+      setLink("");
+    }
     await machines.refetch();
   }
   /** One press: the hub prepares what each machine will receive, this page checks it, the passkey signs. */
@@ -296,24 +336,35 @@ export function Adoption({ credentialId }: { credentialId: string }) {
                   <strong>{machine.model || "A new machine"}</strong> wants to join
                 </h3>
                 <p className="muted">
-                  {machine.address === null
-                    ? "It started from your VegetableOS stick. Compare this fingerprint with the one on its screen."
-                    : "Found on your network, and not verified yet. Compare this fingerprint with the one on its screen."}
+                  {machine === linked
+                    ? "This is the machine your command just set up. Its fingerprint matches."
+                    : machine.address !== null
+                      ? "Found on your network, and not verified yet. Compare this fingerprint with the one on its screen."
+                      : keptIn(machine)
+                        ? "Open the link that the command printed, or compare this fingerprint with the one in it."
+                        : "It started from your VegetableOS stick. Compare this fingerprint with the one on its screen."}
                 </p>
                 {result?.status === "failed" && (
                   <p role="status" className="join-failed">
                     Could not add this machine: {result.reason}
                   </p>
                 )}
-                <Fingerprint value={fp} />
-                <label className="join-check">
-                  <input
-                    type="checkbox"
-                    checked={confirmed[fp] ?? false}
-                    onChange={(e) => change(() => setConfirmed({ ...confirmed, [fp]: e.target.checked }))}
-                  />
-                  The fingerprint on its screen is the same
-                </label>
+                {/* The command read the fingerprint and the hub matched all of it: nothing to compare by eye. */}
+                {machine !== linked && (
+                  <>
+                    <Fingerprint value={fp} />
+                    <label className="join-check">
+                      <input
+                        type="checkbox"
+                        checked={confirmed[fp] ?? false}
+                        onChange={(e) => change(() => setConfirmed({ ...confirmed, [fp]: e.target.checked }))}
+                      />
+                      The fingerprint{" "}
+                      {keptIn(machine) && machine.address === null ? "in the link" : "on its screen"} is the
+                      same
+                    </label>
+                  </>
+                )}
                 {machine.address !== null && confirmed[fp] && (
                   <PairingCode
                     value={codes[fp] ?? ""}
@@ -338,9 +389,10 @@ export function Adoption({ credentialId }: { credentialId: string }) {
                     {names[fp]} is already in your garden. Choose another name.
                   </p>
                 )}
-                {waiting.length === 1 && approveButton}
+                {(waiting.length === 1 || machine === linked) && approveButton}
                 <details>
                   <summary>Technical details</summary>
+                  {machine === linked && <Fingerprint value={fp} />}
                   <dl>
                     <dt>Model</dt>
                     <dd>{machine.model}</dd>
@@ -406,22 +458,54 @@ export function Adoption({ credentialId }: { credentialId: string }) {
         );
       })}
       {/* One button for several cards: say what wakes it. */}
-      {waiting.length > 1 && count === 0 && (
+      {waiting.length > 1 && !linked && count === 0 && (
         <p className="muted join-hint">Tick the fingerprint of each machine you want to add.</p>
       )}
-      {waiting.length > 1 && approveButton}
+      {waiting.length > 1 && !linked && approveButton}
       {prepared && !busy && <p role="status">Press once more to use your passkey.</p>}
       {error && <p role="alert">{error}</p>}
       <p role="status">{status}</p>
-      {!machines.isPending && !machines.error && waiting.length === 0 && (
-        <ol className="join-steps">
-          <li>
-            On the computer where you set up your hub, make a USB stick:
-            <CopyBlock text="veg iso add" label="Copy" onError={setError} />
-          </li>
-          <li>Start the spare PC from that stick. VegetableOS replaces everything on it.</li>
-          <li>It appears here. Approve it with your passkey.</li>
-        </ol>
+      {link && !rows.some((m) => m.fingerprint === link) && !machines.error && (
+        <p role="status" className="join-waiting">
+          Waiting for the machine from your link. This page continues by itself.{" "}
+          <span className="muted">
+            Nothing after a few minutes? <code>veg machine status</code> prints a fresh link.
+          </span>
+        </p>
+      )}
+      {!machines.isPending && !machines.error && waiting.length === 0 && !link && (
+        <div className="join-kinds">
+          <p>Which computer do you want to add?</p>
+          <details name="join-kind">
+            <summary>
+              <strong>A PC you keep using</strong>
+              <span className="muted">Its system, files and programs stay.</span>
+            </summary>
+            <ol className="join-steps">
+              <li>
+                On the computer where you set up your hub, run:
+                <CopyBlock text="veg machine add <its ssh name>" label="Copy" onError={setError} />
+                For that computer itself: <code>veg machine add</code>
+              </li>
+              <li>The command ends with a link. Open it, on this computer or your phone.</li>
+              <li>Approve the machine with your passkey.</li>
+            </ol>
+          </details>
+          <details name="join-kind">
+            <summary>
+              <strong>A spare PC</strong>
+              <span className="muted">VegetableOS replaces everything on it.</span>
+            </summary>
+            <ol className="join-steps">
+              <li>
+                On the computer where you set up your hub, make a USB stick:
+                <CopyBlock text="veg iso add" label="Copy" onError={setError} />
+              </li>
+              <li>Start the spare PC from that stick.</li>
+              <li>It appears here. Approve it with your passkey.</li>
+            </ol>
+          </details>
+        </div>
       )}
       {!setupMissing && (
         <details className="adoption-options">

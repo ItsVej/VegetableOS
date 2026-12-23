@@ -44,15 +44,19 @@ test.describe("real hub", () => {
         return route.abort();
       },
     );
-    const read = async (path: string) => {
-      const response = await page.request.get(path);
-      return response.ok() ? response.json() : undefined;
-    };
+    // Read through the page, so the browser's own address and certificate settings apply.
+    await page.goto("/workspaces");
+    const read = (path: string) =>
+      page.evaluate(async (path) => {
+        const response = await fetch(path);
+        return response.ok ? response.json() : undefined;
+      }, path);
     const session = (await read("/auth/status")) as { signed_in?: boolean } | undefined;
     expect(session?.signed_in, "no owner session: pass one in CANOPY_STORAGE_STATE").toBe(true);
 
     // The first machine, and the first workspace anywhere, give the detail screens something real.
-    const machines = ((await read("/owner/nodes")) as { node: string }[] | undefined) ?? [];
+    const machines = (await read("/owner/nodes")) as { node: string }[];
+    expect(machines, "the hub lists its machines").toBeInstanceOf(Array);
     let workspace: string | undefined;
     for (const machine of machines) {
       const listing = (await read(`/owner/nodes/${encodeURIComponent(machine.node)}/start-work`)) as

@@ -169,7 +169,7 @@ function UbuntuSetup({ node, name }: { node: string; name: string }) {
       <section className="panel" aria-labelledby="t3-code-title">
         <div className="panel-head">
           <h2 id="t3-code-title">Open this workspace in T3 Code</h2>
-          <p>Models run through the hub, using the accounts you connected in Models.</p>
+          <p>Models run through the hub, using the accounts you connect in Models.</p>
         </div>
         {!frozen && <NotRunning starting={starting} stopping={stopping} stopped={stopped} />}
         {frozen ? (

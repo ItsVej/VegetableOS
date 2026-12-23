@@ -2,7 +2,7 @@
 // and any audit all walk the same garden.
 import type { Page } from "@playwright/test";
 import type { Scenario } from "./garden.ts";
-import { HUB, SECOND, THIRD } from "./garden.ts";
+import { HUB, print, SECOND, THIRD } from "./garden.ts";
 
 const shop = `/workspaces/${HUB}/shop`;
 const stopped = `/workspaces/${HUB}/atlas-api`;
@@ -76,6 +76,17 @@ export const screens: [
   ["add-machine", "empty", "/machines"],
   ["add-machine", "joining", "/machines"],
   ["add-machine", "joining-several", "/machines"],
+  ["add-machine-link", "kept", `/machines#join=${print("3f9c")}`],
+  [
+    "add-machine-kind",
+    "normal",
+    "/machines",
+    async (page) => {
+      await press(/^Add a machine$/)(page);
+      await page.getByText("A PC you keep using").click();
+    },
+  ],
+  ["machine-sheet-kept-asleep", "kept", `/machines#machine-${THIRD}`],
   ["machine-sheet", "normal", `/machines#machine-${HUB}`],
   ["machine-sheet-frosted", "attention", `/machines#machine-${SECOND}`],
   ["machine-sheet-offline", "attention", `/machines#machine-${THIRD}`],

@@ -67,8 +67,8 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeout(method, path));
   let response: Response;
-  try {
-    response = await fetch(path, {
+  const send = () =>
+    fetch(path, {
       method,
       credentials: "same-origin",
       cache: "no-store",
@@ -78,6 +78,12 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
       signal: abort.signal,
       headers: body === undefined ? {} : { "Content-Type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  try {
+    response = await send().catch((error) => {
+      // A phone that moves from Wi-Fi to mobile data cuts off what it was reading. Ask once more.
+      if (method !== "GET" || abort.signal.aborted) throw error;
+      return send();
     });
   } catch {
     if (!(abort.signal.aborted && waitsOnMachine(path))) hubSilent();

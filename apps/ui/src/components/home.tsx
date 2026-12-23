@@ -6,7 +6,7 @@ import { adoptionQuery, useMachines } from "@/lib/machines";
 import { storedCredentialId } from "@/lib/passkey";
 import { scrollToHashOnce } from "@/lib/scroll-once";
 import { getUnknownOutcomeAdvisory } from "@/lib/unknown-advisory";
-import { Adoption } from "@/routes/adopt/-adopt";
+import { Adoption, joinLink } from "@/routes/adopt/-adopt";
 import { ApprovalScreen, affectedResourceLink } from "./approval";
 import { Instructions } from "./instructions";
 import { Nodes } from "./nodes";
@@ -67,7 +67,21 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
   const credentialId = storedCredentialId();
   const machines = useMachines();
   const adoption = useQuery({ ...adoptionQuery, enabled: area === "machines", refetchInterval: 15000 });
-  const [welcomeOpen, setWelcomeOpen] = useState(false);
+  // The link that `veg machine add` prints lands here, on the one approval.
+  // It comes first on the page then: the owner came for it, often on a phone.
+  const [byLink, setByLink] = useState(() => area === "machines" && !!joinLink(location.hash));
+  const [welcomeOpen, setWelcomeOpen] = useState(byLink);
+  // The same link pasted into a tab that already shows Machines.
+  useEffect(() => {
+    if (area !== "machines") return;
+    const arrived = () => {
+      if (!joinLink(location.hash)) return;
+      setByLink(true);
+      setWelcomeOpen(true);
+    };
+    window.addEventListener("hashchange", arrived);
+    return () => window.removeEventListener("hashchange", arrived);
+  }, [area]);
   const welcomeRef = useRef<HTMLElement>(null);
   const showWelcome =
     welcomeOpen ||
@@ -78,10 +92,15 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
       ));
   useEffect(() => {
     if (welcomeOpen) {
-      welcomeRef.current?.scrollIntoView({ behavior: "smooth" });
-      welcomeRef.current?.focus();
+      if (!byLink) welcomeRef.current?.scrollIntoView({ behavior: "smooth" });
+      welcomeRef.current?.focus({ preventScroll: byLink });
     }
-  }, [welcomeOpen]);
+  }, [welcomeOpen, byLink]);
+  const addMachine = showWelcome && (
+    <section id="add-machine" className="card welcome-machine" ref={welcomeRef} tabIndex={-1}>
+      <Adoption credentialId={credentialId} />
+    </section>
+  );
   const [approvalStatus, setApprovalStatus] = useState("");
   const [approvalDiagnostics, setApprovalDiagnostics] = useState<string | null>(null);
   const [approvalLink, setApprovalLink] = useState<{ href: string; label: string } | null>(null);
@@ -211,15 +230,8 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
       {area !== "machines" && <SettingsNavigation area={area} />}
       {area === "machines" && (
         <>
-          <Nodes
-            welcome={
-              showWelcome && (
-                <section id="add-machine" className="card welcome-machine" ref={welcomeRef} tabIndex={-1}>
-                  <Adoption credentialId={credentialId} />
-                </section>
-              )
-            }
-          />
+          {byLink && addMachine}
+          <Nodes welcome={!byLink && addMachine} />
           <Updates />
         </>
       )}

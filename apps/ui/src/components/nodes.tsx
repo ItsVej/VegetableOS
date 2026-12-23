@@ -6,6 +6,7 @@ import { spaced } from "@/lib/utils";
 import { hubStale, useHubLink } from "@/lib/hub-link";
 import {
   adoptionQuery,
+  keptIn,
   modelsQuery,
   setRefusedCreate,
   startWorkQuery,
@@ -73,10 +74,8 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
   const now = useNow();
   const nodes = useMachines();
   const hardware = useQuery(adoptionQuery);
-  const hardwareName = (n: Machine) =>
-    Array.isArray(hardware.data)
-      ? hardware.data.find((m) => `node-${m.fingerprint?.slice(0, 58)}` === n.node)?.model
-      : undefined;
+  const hardwareName = (n: Machine) => hardwareOf(hardware.data, n.node)?.model;
+  const pc = (n: Machine | undefined) => keptIn(hardwareOf(hardware.data, n?.node));
   return (
     <section id="nodes" aria-labelledby="nodes-title">
       <h2 id="nodes-title" className="sr-only">
@@ -106,7 +105,14 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
                 <MachineMeters
                   node={n.node}
                   // A machine that is not reporting has no current readings to show.
-                  quiet={n.state === "Offline" ? lastReport(n, now) : undefined}
+                  quiet={
+                    n.state === "Offline" ? (
+                      <>
+                        {lastReport(n, now)}
+                        <Wake pc={pc(n)} />
+                      </>
+                    ) : undefined
+                  }
                   onAlert={() => setSelected(n.node)}
                 />
                 <div className="machine-card-foot">
@@ -211,6 +217,7 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
             <MachineRemove
               key={selected + "-remove"}
               machine={nodes.data?.find((n) => n.node === selected)}
+              pc={pc(nodes.data?.find((n) => n.node === selected))}
             />
           </aside>
         )}
@@ -218,13 +225,27 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
     </section>
   );
 }
+type Hardware = { fingerprint: string; model: string; disk_serial: string };
+const hardwareOf = (rows: Hardware[] | undefined, node: string | undefined) =>
+  Array.isArray(rows) ? rows.find((m) => `node-${m.fingerprint?.slice(0, 58)}` === node) : undefined;
+/** A machine inside a PC its owner keeps using is offline whenever that PC sleeps: say which one to wake. */
+function Wake({ pc }: { pc: string | undefined }) {
+  if (!pc) return null;
+  return (
+    <>
+      . Runs inside {pc}. Wake that PC. Still offline? Run <code>veg machine status {pc}</code>.
+    </>
+  );
+}
 /** An offline machine, said the same way wherever its workspaces would have been. */
 export function OfflineNote({ machine, name }: { machine: Machine; name: string }) {
   const now = useNow();
+  const pc = keptIn(hardwareOf(useQuery(adoptionQuery).data, machine.node));
   return (
     <p role="alert" className="machine-note">
-      {name} is offline. {lastReport(machine, now)}. Check that it is switched on and connected. Its
-      workspaces are on its disk and come back with it.
+      {name} is offline. {lastReport(machine, now)}
+      {pc ? <Wake pc={pc} /> : ". Check that it is switched on and connected."} Its workspaces are on its disk
+      and come back with it.
     </p>
   );
 }
@@ -243,15 +264,7 @@ function alertReason(rule: string) {
   if (rule === "stuck_vm") return "A workspace is stuck";
   return "Needs attention";
 }
-function MachineMeters({
-  node,
-  quiet,
-  onAlert,
-}: {
-  node: string;
-  quiet: string | undefined;
-  onAlert: () => void;
-}) {
+function MachineMeters({ node, quiet, onAlert }: { node: string; quiet: ReactNode; onAlert: () => void }) {
   const metrics = useQuery({
     queryKey: ["metrics", node],
     queryFn: () =>

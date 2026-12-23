@@ -76,6 +76,14 @@ export function DeliveryStatus({ config, node }: { config: Configuration; node?:
   const rows = Object.entries(config.machines ?? {})
     .filter(([id]) => !node || id === node)
     .map(([id, result]) => [id, deliveryText(result, config.revision)] as const);
+  // The hub sends nothing until something is saved, so there is no delivery to wait for.
+  const saved =
+    config.agents ||
+    config.skills.length ||
+    Object.keys(config.workspace_agents ?? {}).length ||
+    Object.keys(config.workspace_mcp ?? {}).length;
+  if (!saved && !Object.values(config.machines ?? {}).some((result) => result.revision || result.error))
+    return null;
   // When every machine says the same, it is said once.
   const same = rows.length > 1 && rows.every(([, text]) => text === rows[0]?.[1]);
   return (
