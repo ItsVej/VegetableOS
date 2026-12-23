@@ -2,8 +2,10 @@
 import json
 import os
 import pathlib
+import pty
 import random
 import re
+import select
 import shlex
 import shutil
 import socket
@@ -16,9 +18,11 @@ from unittest import mock
 
 import owner
 from owner import Owner
-from vm import BenchError, install, log, push_service, wait
+from vm import VM, BenchError, install, log, push_service, wait
 
 ALL = {}
+INSTALLED = pathlib.Path("/work/installed")
+NEW = {}  # Drills that enrol their own fleet, and its number of members.
 
 
 def drill(function):
@@ -232,6 +236,231 @@ def hub_lost(fleet):
     _, waited = wait("a member to call the push service", 600, told)
     log(f"{service.calls[-1][1]} called the push service after {waited:.0f}s")
     return {"alerted_after_seconds": round(time.monotonic() - started)}
+
+
+def asks_a_model(fleet, vm):
+    """The machine reaches a model through its hub. The provider is a file server on the hub's loopback."""
+    fleet.hub.sh("""umask 077; mkdir -p /run/bench-model/v1; echo '{"data":[]}' >/run/bench-model/v1/models
+touch /var/lib/vegetableos/cliproxyapi/ready; printf %064d 0 >/var/lib/vegetableos/cliproxyapi/broker-key
+echo '{"route":"subscription","upstream":"http://127.0.0.1:8317"}' >/etc/vegetableos/broker/config.json
+systemd-run -q --unit=bench-model python3 -m http.server 8317 --bind 127.0.0.1 --directory /run/bench-model""")
+    request = "curl -sS -o /dev/null -w '%{http_code}' -m 20 http://127.0.0.1:8318/v1/models"
+    wait("the hub to answer a model request", 120, lambda: vm.sh(request, 30) == "200", 5)
+    # With an account but no broker, the hub would count as frozen.
+    fleet.hub.sh("systemctl stop bench-model; cd /var/lib/vegetableos/cliproxyapi; "
+                 "rm ready broker-key /etc/vegetableos/broker/config.json")
+    log(f"{vm.name} got an answer to a model request")
+
+
+@drill
+def behind_nat(fleet):
+    """A machine inside a PC hears no announcements, and nothing can reach it. It must do all that others do."""
+    vm = fleet.members[0]
+    vm.hint = fleet.hub.ip
+    fleet.create(INSTALLED, fleet.target)
+    moment = time.monotonic()
+    fleet.reboot(vm)
+    wait("the machine to report after a restart", 240, lambda: reporting_since(fleet, moment), 3)
+    asks_a_model(fleet, vm)
+    work = Workspace(fleet)
+    measured = arrives(fleet, {"usr/share/bench-next": "next"})
+    work.intact(restarted=True)
+    return measured
+
+
+NEW["behind-nat"] = 1
+
+
+@drill
+def pc(fleet):
+    """A PC joins with one command, keeps its own Linux to itself, and is as it was after another one."""
+    from pc import KUBERNETES, Pc, owner_computer, publish, surroundings
+    measured, computer = {}, Pc(1, fleet.dir)
+    fleet.create(INSTALLED, fleet.target)
+    fleet.installer()  # The one that the PC downloads.
+    fleet.allow_owner_api()
+    phone = push_service()
+    fleet.request("POST", "/owner/push", fleet.owner.phone())
+    for name in ("owner-ssh", "owner-ssh.pub"):  # The installed machines know this key.
+        shutil.copy(INSTALLED.parent / "base" / name, fleet.dir)
+    computer.make((fleet.dir / "owner-ssh.pub").read_text())
+    publish(fleet, computer, fleet.target)
+    surroundings()
+    computer.start()
+    veg = owner_computer(fleet, computer)
+    before = computer.outside(SNAPSHOT)
+
+    # Whatever stops the owner or the PC halfway, the same command finishes it.
+    if "Nothing was changed" not in veg("add", "pc", "--memory", "6", answer="n\n", code=1) or computer.outside(SNAPSHOT) != before:
+        raise BenchError("looking at the PC changed it")
+    started = time.monotonic()
+    veg("add", "pc", "--memory", "6", answer="\n", until="Downloading")
+    wait("the installation", 900, lambda: "installing" in computer.service())
+    computer.fill()
+    wait("the installation to pause at a full disk", 120, lambda: "paused" in computer.service())
+    computer.outside("rm /var/lib/full")
+    wait("the installation to continue", 60, lambda: "installing" in computer.service())
+    time.sleep(20)
+    computer.cut_power()
+    computer.start()
+    link = re.search(r"https://vegos.example.com/machines#join=([0-9a-f]{64})\n", veg("add", "pc", until="#join="))
+    measured["ready_for_approval_seconds"] = round(time.monotonic() - started)
+    fleet.sign_in()  # The invitation restarted the hub.
+    row, = fleet.waiting()
+    if row["fingerprint"] != link[1] or row["address"]:
+        raise BenchError(f"the link does not lead to {row}")
+    fleet.adopt({link[1]: "radish"})
+    if not re.search("Radish (joined|is running)", veg("add", "pc")):  # It may see it happen, or come later.
+        raise BenchError("the command does not say that the machine joined")
+    computer.login = fleet.hub.sh("cat /etc/vegetableos/owner-user 2>/dev/null || echo root").strip()
+    fleet.vms.append(computer)
+    fleet.members.append(computer)
+    wait("the machine in the PC to report", 300, fleet.all_fresh, 3)
+    asks_a_model(fleet, computer)
+    work = Workspace(fleet)
+
+    def fenced():
+        for name, shell in (("the machine", computer.sh), ("a workspace", work.sh)):
+            if (reached := computer.reaches(shell)) != {"LAN", "internet"}:
+                raise BenchError(f"{name} reaches {reached}")
+    fenced()
+    seen = computer.outside("nsenter -t $(pgrep -f 'machine run$') -m -- setpriv --reuid=vegetableos-machine --regid=vegetableos-machine --clear-groups cat /home/owner/private 2>&1", check=False)
+    if seen[0] == 0:
+        raise BenchError("the service can read the owner's files")
+    log("only the LAN and the internet answer the machine and its workspace")
+
+    # What a workspace deletes, the PC gets back when Ubuntu trims its disk, which it does weekly.
+    def used():
+        return round(int(computer.outside("du -B1 /var/lib/vegetableos-machine/disk.raw").split()[0]) / 2**30, 1)
+    sizes = [used()]
+    for step in ("head -c 5G /dev/urandom >/workspace/big; sync", "rm /workspace/big; sync; fstrim /"):
+        work.sh(step, 1200)
+        time.sleep(30)
+        sizes.append(used())
+    measured["disk_gib_before_full_deleted"] = sizes
+    if not sizes[2] < sizes[0] + 1 < sizes[1]:
+        raise BenchError(f"deleted work still takes space on the PC: {sizes}")
+
+    # Something on the PC throws away every firewall rule.
+    boot, moment = computer.boot_id(), time.monotonic()
+    computer.outside("nft flush ruleset")
+    _, waited = wait("the machine to notice", 60, lambda: not computer.outside("ss -Hltn sport = :4722").strip()
+                     or "vegetableos_machine" in computer.outside("nft list tables"), 0.5)
+    measured["fence_noticed_seconds"] = round(waited)
+    wait("the machine to come back behind its fence", 600, lambda: computer.boot_id() != boot, 3)
+    computer.outside(KUBERNETES)
+    work.intact(restarted=True)
+    fenced()
+
+    for off in (lambda: computer.outside("systemctl poweroff", check=False), computer.cut_power):
+        boot = computer.boot_id()
+        off()
+        wait("the PC to turn off", 240, lambda: not computer.running())
+        moment = time.monotonic()
+        computer.start()
+        wait("the machine to come back with the PC", 600, lambda: computer.boot_id() != boot and reporting_since(fleet, moment), 3)
+        work.intact(restarted=True)
+        log("the PC restarted, and its workspace works on")
+
+    # The PC sleeps for a while.
+    # Nothing here corrects a workspace that starts some seconds late: Ubuntu wants an authenticated time.
+    offsets = lambda: [float(shell("date +%s.%N")) - time.time() for shell in (computer.sh, work.sh)]
+    at_first = offsets()
+    if max(map(abs, at_first)) > 30:
+        raise BenchError(f"the clocks were wrong before the PC slept: {at_first}")
+    on_time = lambda: all(abs(now - then) < 3 for now, then in zip(offsets(), at_first))
+    calls = len(phone.calls)
+    slept = computer.sleep(6 * 60)
+    moment = time.monotonic()
+    _, waited = wait("its workspace to work on at the right time", 60, on_time)
+    log(f"the PC slept {slept:.0f}s, and its workspace answered {waited:.0f}s later")
+    measured["after_sleep_seconds"] = round(waited)
+    wait("the machine to report", 300, lambda: reporting_since(fleet, moment), 3)
+    if len(phone.calls) != calls:
+        raise BenchError("a sleeping PC woke its owner")
+
+    space = "$(($(df --output=avail -B1 /var/lib | tail -1) - 4600000000))"
+    computer.outside(f"fallocate -l {space} /var/lib/full")
+    wait("the machine to pause", 60, lambda: "paused" in computer.service())
+    veg("status", "pc")
+    time.sleep(3 * 60)
+    computer.outside("rm /var/lib/full")
+    # Not after another three minutes: a clock that jumped would hold the workspace for that long.
+    _, waited = wait("its workspace to work on at the right time", 60, on_time)
+    measured["after_full_seconds"] = round(waited)
+    if "running" not in computer.service():
+        raise BenchError("the PC still calls its machine paused")
+    work.intact()
+
+    # The disk fills up at once, while a workspace writes: QEMU stops before the service can look.
+    work.sh("systemd-run -q --unit=writer sh -c 'head -c 6G /dev/urandom >/workspace/big; sync'")
+    time.sleep(5)
+    computer.fill()
+    time.sleep(20)
+    if "paused" not in computer.service():
+        raise BenchError("the machine wrote on without any space")
+    computer.outside("rm /var/lib/full")
+    wait("the machine to work on after a full disk", 120, lambda: "running" in computer.service() and
+         "the disk was full; the machine continues" in computer.outside("journalctl -b -u vegetableos-machine -o cat"))
+    wait("the workspace to finish its writing", 600, lambda: "inactive" in work.sh("systemctl is-active writer || :"), 5)
+    work.sh("rm /workspace/big; sync; fstrim /", 1200)
+    work.intact()
+
+    # Another size, and the program that belongs to it. Too much is refused, and work is not cut off unasked.
+    veg("add", "pc", "--memory", "11", code=1)
+    veg("add", "pc", "--memory", "7", answer="n\n", code=1)
+    work.intact()
+    computer.outside("echo '# old' >>/etc/systemd/system/vegetableos-machine.service")
+    boot = computer.boot_id()
+    veg("add", "pc", "--memory", "7", answer="\n")
+    wait("the machine to come back in its new size", 600, lambda: computer.boot_id() != boot, 3)
+    if "# old" in computer.outside("cat /etc/systemd/system/vegetableos-machine.service"):
+        raise BenchError("adding the PC again kept the old service")
+    work.intact(restarted=True)
+
+    measured.update(arrives(fleet, {"usr/share/bench-next": "next"}))
+    work.intact(restarted=True)
+    measured.update(returns(fleet, computer, {"usr/lib/systemd/systemd": "#!/bin/sh\nexit 1\n"}, 45))
+    work.intact(restarted=True)
+
+    # The hub got another address since the PC joined.
+    computer.outside("sed -i s/10.77.0.10/10.77.0.40/ /etc/vegetableos-machine.json; systemctl restart vegetableos-machine", 240)
+    veg("add", "pc", answer="\n")
+    if fleet.hub.ip not in computer.outside("cat /etc/vegetableos-machine.json"):
+        raise BenchError("the command did not pass on the hub's address")
+    moment = time.monotonic()
+    wait("the machine to report", 300, lambda: reporting_since(fleet, moment), 3)
+
+    veg("remove", "pc", answer="REMOVE\n")
+    if (after := computer.outside(SNAPSHOT)) != before:
+        raise BenchError(f"the PC is not as it was: {after}\nBefore: {before}")
+    fleet.vms.remove(computer)
+    fleet.members.remove(computer)
+
+    # Again, by an owner who was given a folder with `veg` and its release. The PC downloads nothing.
+    computer.outside("umount /srv/release")
+    started = time.monotonic()
+    link = re.search(r"#join=([0-9a-f]{64})\n", veg("add", "pc", "--memory", "6", answer="\n", until="#join=", folder=True))
+    measured["from_a_folder_seconds"] = round(time.monotonic() - started)
+    fleet.sign_in()
+    fleet.adopt({link[1]: "turnip"})
+    if not re.search("Turnip (joined|is running)", veg("add", "pc", folder=True)):
+        raise BenchError("the command does not say that the machine joined")
+    if computer.outside("ls -A /home/owner | grep veg-machine || :").strip():
+        raise BenchError("the copied installer is still in the owner's home folder")
+    veg("remove", "pc", answer="REMOVE\n", folder=True)
+    if (after := computer.outside(SNAPSHOT)) != before:
+        raise BenchError(f"the PC is not as it was: {after}\nBefore: {before}")
+    computer.cut_power()
+    computer.disk.unlink()
+    return measured
+
+
+NEW["pc"] = 0
+# What must be the same on the PC after the machine is gone.
+SNAPSHOT = """cd /; ls -d /etc/* /usr/local/* /usr/local/bin/* /var/lib/* /home/* /etc/systemd/system/* 2>/dev/null
+cat /etc/passwd /etc/group /etc/shadow /etc/subuid /etc/subgid; sha256sum /home/owner/private; ls -A /home/owner /home/owner/.cache 2>/dev/null
+nft list tables; ps -eo user,comm | grep -c '^vegetab'; systemctl list-units --all --plain --no-legend 'vegetable*'"""
 
 
 def answering(fleet, moment=None):
@@ -624,10 +853,16 @@ def cut_first_boot(vm):
     return cuts
 
 
+def runs(fleet, vm, digest):
+    if (booted := fleet.versions()[vm.name]) != digest:
+        raise BenchError(f"{vm.name} runs {booted}, but its installer holds {digest}")
+
+
 @drill
 def hub_rebuilt(fleet):
     """The hub's disk is gone. A member's copy and the owner's code make a blank machine the same hub,
     even when the power fails while it sets itself up."""
+    iso, installed = fleet.installer()
     answering(fleet)
     work = Workspace(fleet)
     owner = fleet.owner_computer()
@@ -636,16 +871,22 @@ def hub_rebuilt(fleet):
         """Every member keeps a copy that is newer than this."""
         wait("every member to keep a new recovery copy", 600, lambda: all(
             int(vm.sh("stat -c %Y /var/lib/vegetableos/recovery-copy", 10)) >= asked for vm in fleet.members), 5)
-    asked = time.time()
     code = re.search(r"recovery code: (\S+)", owner("recover", "code"))[1]
-    copied(asked)
+    given, members = time.time(), {node_id(vm) for vm in fleet.members}
+
+    def locked_again():
+        """The hub sees a new code within a minute. Until then members still fetch a copy for the old one."""
+        kept = fleet.request("GET", "/owner/recovery")
+        return (kept["saved_at"] or 0) > given and members <= set(kept["held_by"])
+    fleet.allow_owner_api()
+    wait("every member to keep a copy that the new code opens", 600, locked_again, 5)
+    fleet.forbid_owner_api()
     running = [vm.boot_id() for vm in fleet.members]
     fleet.hub.cut_power()
     started = time.monotonic()
     stick = fleet.dir / "recover.img"
     stick.unlink(missing_ok=True)
-    log(owner("recover", "stick", "--from", fleet.members[0].ip, "--iso", f"/work/isos/{fleet.running}.iso",
-              "--out", str(stick), code=code))
+    log(owner("recover", "stick", "--from", fleet.members[0].ip, "--iso", iso, "--out", str(stick), code=code))
     (fleet.dir / "hub.install.log").unlink(missing_ok=True)
     install(fleet.hub, stick)
     stick.unlink()
@@ -663,6 +904,7 @@ def hub_rebuilt(fleet):
         raise BenchError("a member restarted; workspaces must keep running without the hub")
     work.intact()
     copied(time.time() - seconds)  # The new hub can be lost as well.
+    runs(fleet, fleet.hub, installed)
     return {"hub_back_after_seconds": round(seconds), "power_cuts_during_setup": cuts}
 
 
@@ -1089,6 +1331,62 @@ def machine_returns(fleet):
         wait("it to report after a restart", 300, lambda: shown_as(fleet, nodes[fleet.members[0].name]) == "Ready", 3)
         work.intact(restarted=True)
     return {"back_after_seconds": round(slowest)}
+
+
+@drill
+def pc_added(fleet):
+    """Long after the first install, the owner makes a stick with `veg iso add` and one more PC joins."""
+    iso, installed = fleet.installer()
+    answering(fleet)
+    work = Workspace(fleet)
+    fleet.owner_computer()
+    stick = fleet.dir / "add.img"
+    stick.unlink(missing_ok=True)
+    # The owner accepts every suggestion: only an empty drive, the cable, and this file.
+    log(accept_suggestions([f"/work/files/veg-{fleet.running}", "iso", "add", "--plain",
+                            "--iso", iso, "--out", str(stick)]))
+    vm = VM("node3", 3, fleet.dir)
+    (fleet.dir / "node3.install.log").unlink(missing_ok=True)
+    install(vm, stick)
+    stick.unlink()
+    vm.start()
+    vm.wait_shell()
+    fleet.allow_owner_api()
+    started = time.monotonic()
+    fleet.enrol([vm])
+    fleet.members.append(vm)
+    fleet.vms.append(vm)
+    wait("the new machine to report", 300, fleet.all_fresh, 3)
+    seconds = time.monotonic() - started
+    runs(fleet, vm, installed)
+    freeze_and_thaw(fleet, node_id(vm))  # It knows the owner's passkey.
+    work.intact()
+    Workspace(fleet, vm)
+    return {"joined_after_seconds": round(seconds)}
+
+
+def accept_suggestions(command):
+    """Run a guided command in a terminal and press Enter whenever it waits."""
+    primary, secondary = pty.openpty()
+    process = subprocess.Popen(command, stdin=secondary, stdout=secondary, stderr=secondary,
+                               env={**os.environ, "HOME": "/root", "TERM": "xterm"}, start_new_session=True)
+    os.close(secondary)
+    said, deadline = b"", time.monotonic() + 900
+    while time.monotonic() < deadline:
+        if select.select([primary], [], [], 3)[0]:
+            try:
+                said += os.read(primary, 65536)
+            except OSError:  # It ended and closed the terminal.
+                break
+        elif process.poll() is None:
+            os.write(primary, b"\r")
+    else:
+        process.kill()
+    os.close(primary)
+    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", said.decode(errors="replace"))
+    if process.wait(30):
+        raise BenchError(f"{' '.join(command)}: {text[-2000:]}")
+    return text
 
 
 # What must not grow while nobody looks: memory, files and threads of the long-running services, and disks.

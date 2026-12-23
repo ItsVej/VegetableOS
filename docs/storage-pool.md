@@ -1,13 +1,19 @@
 # Node storage pool
 
-New installs on disks of at least **167 GiB** reserve a **100 GiB ext4 OS root**
-and the remaining space as a blank GPT Linux LVM partition named
-`vegetableos-pool`. Three GiB of sizing headroom cover bootc's BIOS partition,
-2 GiB ESP, GPT and alignment; the reserved partition is at least **64 GiB**. Smaller supported disks
-(minimum install size **64 GiB**) get a whole-disk OS root and **no workspace
-pool**. The live screen and serial log explicitly report this limitation. A
-small-disk install can run the host but cannot run workspaces without separate
-storage. See [storage overrides](personalised-install-reference.md#root-and-workspace-pool-sizing).
+A new install splits the disk between the OS and a blank GPT Linux LVM partition
+named `vegetableos-pool` that holds the workspaces:
+
+| Disk | OS | Workspaces |
+| --- | --- | --- |
+| 167 GiB or larger | 100 GiB | the rest, at least 64 GiB |
+| 111 to 167 GiB, such as a 120 or 128 GB drive | 44 GiB | the rest, at least 64 GiB |
+| 64 to 111 GiB | the whole disk | none: the machine can be a hub but cannot run workspaces |
+
+44 GiB holds the running version, the previous one and an update being staged,
+with their workspace templates. A Windows workspace also keeps its Windows image on
+the OS partition, so use a larger drive for those. If you
+[choose the OS size yourself](personalised-install-reference.md#root-and-workspace-pool-sizing),
+the pool may be as small as 20 GiB, enough for one modest workspace.
 Existing whole-disk installations are not repartitioned by an OS update.
 
 Fresh installs automatically start Incus, ensure the pool and admit workspaces
@@ -40,7 +46,7 @@ Only the exact installer reservation may share a mounted boot disk; every other
 partition still requires a disk with no mounted siblings (including swap, root
 and ESP). A kernel-enforced writable/exclusive open also rejects busy targets,
 including mounts in other namespaces. Separately prepared partitions must be at
-least 16 GiB; the installer reserves a more useful minimum of 64 GiB. These
+least 16 GiB; the installer by itself reserves a more useful minimum of 64 GiB. These
 commands never partition disks. Keep other root storage administration stopped
 while provisioning; a node-local file lock serializes pool commands.
 
@@ -132,5 +138,6 @@ on the bench host.
 The installer suite (`cargo xtask itest installer`) also boots a 200 GiB install,
 checks the 100 GiB root and remaining blank Linux LVM partition, creates the
 pool without a device argument, verifies a second ensure and admission, and
-boots a 64 GiB install with no pool and a clear refusal. All disks are sparse
+repeats that on a 120 GB disk with a 44 GiB root, and boots a 64 GiB install with
+no pool and a clear refusal. All disks are sparse
 image files inside Docker/QEMU.

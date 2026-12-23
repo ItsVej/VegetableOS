@@ -10,6 +10,7 @@ Type=oneshot
 ExecCondition=/usr/bin/grep -qx node /etc/vegetableos/role
 ExecStart=/usr/bin/veg-node adopt-fleet
 ExecStartPost=/usr/bin/systemctl --no-block restart vegetableos-activation.service vegetableos-fleet-agent.service
+StandardError=journal+console
 TimeoutStartSec=infinity
 Restart=on-failure
 RestartSec=30

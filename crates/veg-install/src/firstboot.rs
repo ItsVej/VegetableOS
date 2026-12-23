@@ -400,6 +400,7 @@ pub fn consume(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) ->
         empty_transport(&pending)?;
         return Err("result");
     }
+    let mut restores = false;
     let applied = (|| {
         let meta = fs::symlink_metadata(&pending).map_err(|_| "config")?;
         if !meta.is_file() || meta.permissions().mode() & 0o777 != 0o600 {
@@ -413,6 +414,7 @@ pub fn consume(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) ->
             .map_err(|_| "config")?;
         if text.starts_with('{') {
             let handoff = crate::fleet::Handoff::parse(&text)?;
+            restores = handoff.restore.is_some();
             handoff.persist(root)?;
             run("restorecon", &["-RF", "/var/lib/vegetableos"])?;
             if handoff.restore.is_some() {
@@ -427,6 +429,8 @@ pub fn consume(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) ->
     })();
     let status = match &applied {
         Ok(()) => "ok".into(),
+        // The console must not suggest a new hub: the other machines would not trust it.
+        Err(step) if restores && *step != "restore" => format!("failed:restore-{step}"),
         Err(step) => format!("failed:{step}"),
     };
     // The result comes first: losing power, or the write, must not lose the config as well.

@@ -216,6 +216,43 @@ grep -q 'VM pool' /run/vegetableos/console.issue
 before=$(stat -c %i /run/vegetableos/console.issue)
 /usr/libexec/vegetableos-console-issue
 test "$(stat -c %i /run/vegetableos/console.issue)" = "$before"
+# Every problem says what to do; a healthy machine shows none.
+issue=/run/vegetableos/console.issue
+clean='.firstboot = "ok" | .setup_resumes = false | .virtualisation = true | .pool_setup = "pool: ready" | .tunnel_setup = "" | .node_role = "node"'
+while IFS='|' read -r change text; do
+    jq "$clean | $change" "$facts" > "$work/facts"
+    cp "$work/facts" "$facts"
+    /usr/libexec/vegetableos-console-issue
+    if [ -n "$text" ]; then
+        grep -qF "$text" "$issue"
+        test "$(grep -c 'What to do: ' "$issue")" = 1
+    elif grep -q 'What to do: ' "$issue"; then
+        echo 'FAIL: a healthy machine reports a problem'; exit 1
+    fi
+done <<'PROBLEMS'
+.|
+.setup_resumes = true|Setup was cut short.
+.firstboot = "failed:hub-init"|Setup did not finish (failed:hub-init).
+. + {firstboot: "failed:hub-init", node_role: "hub"}|veg iso personalize
+. + {firstboot: "failed:restore-hub-init", node_role: "hub"}|veg recover stick
+.virtualisation = false|Virtualisation is off
+.pool_setup = "pool: Incus failed to start"|The workspace storage is not ready
+.tunnel_setup = "tunnel off: incomplete Access verification"|Remote access is off
+PROBLEMS
+jq "$clean" "$facts" > "$work/facts"
+cp "$work/facts" "$facts"
+fingerprint=$(printf x | sha256sum | cut -d' ' -f1)
+for state in "$fingerprint" expired; do
+    printf '%s\n' "$state" > /run/vegetableos/joining
+    /usr/libexec/vegetableos-console-issue
+    if [ "$state" = expired ]; then grep -q 'time to join the hub with this stick is over' "$issue"
+    else grep -q "Fingerprint: $fingerprint" "$issue"; fi
+done
+printf 'SECRET\n' > /run/vegetableos/joining
+/usr/libexec/vegetableos-console-issue
+if grep -q SECRET "$issue"; then echo 'FAIL: unchecked joining state shown'; exit 1; fi
+rm /run/vegetableos/joining
+echo 'OVERVIEW-PROBLEMS-PASS: each problem says what to do; a healthy machine shows none'
 printf 'a\\b\n' | sed 's/\\/\\\\/g' | grep -qx 'a\\\\b'
 echo 'OVERVIEW-CONSOLE-PASS: reduced console overview rendered, unchanged content not rewritten, backslashes doubled'
 echo 'OVERVIEW-CHECK-PASS: protocol gates, inherited guard, nested shells, hushlogin, 80 columns, coloured keys, facts allow-list, pool, failed and empty probes'

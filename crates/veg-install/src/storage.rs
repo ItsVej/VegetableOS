@@ -4,7 +4,7 @@ use std::{
     io::Write,
     process::{Command, Stdio},
 };
-use veg_common::install_config::{MIN_POOL_BYTES, POOL_LABEL, POOL_TYPE};
+use veg_common::install_config::{POOL_LABEL, POOL_TYPE, Storage};
 
 #[derive(Debug, Deserialize)]
 struct Report {
@@ -98,7 +98,7 @@ fn append_start(t: &Table, root_gib: u64, disk_bytes: u64) -> Result<u64, String
         || root.size != (root_gib << 30) / sector
         || t.lastlba >= disk_bytes / sector
         || start > t.lastlba
-        || t.lastlba - start + 1 < MIN_POOL_BYTES / sector
+        || t.lastlba - start + 1 < Storage::pool_bytes(root_gib, disk_bytes) / sector
     {
         return Err("bootc root size, GPT extents or remaining pool space differ from plan".into());
     }
@@ -116,7 +116,6 @@ fn verify_tail(before: &Table, after: &Table, start: u64) -> Result<(), String> 
     }
     let pool = &after.partitions[before.partitions.len()];
     if pool.start != start
-        || pool.size < MIN_POOL_BYTES / after.sectorsize
         || pool.start.checked_add(pool.size) != after.lastlba.checked_add(1)
         || pool.kind.to_lowercase() != POOL_TYPE
         || pool.name.as_deref() != Some(POOL_LABEL)

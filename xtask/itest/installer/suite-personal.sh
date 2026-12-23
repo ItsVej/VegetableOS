@@ -133,14 +133,15 @@ PY
   [[ -s $name-screen.ppm ]]
   grep -Fq 'installation aborted:' "$name.serial.log"
   grep -Fq 'Nothing was written.' "$name.serial.log"
+  grep -Fq 'What to do: ' "$name.serial.log"
   if grep -q 'Chosen disk\|installation complete' "$name.serial.log"; then false; fi
   qemu-img compare -q s10-a-before.qcow2 s10-a.qcow2
   qemu-img compare -q s10-b-before.qcow2 s10-b.qcow2
   echo "S10-$name: visible abort; both data disks byte-identical" | tee -a s10-proofs.txt
 }
 : > s10-proofs.txt
-abort_boot s10-ambiguous 'found 2 (ambiguous or absent)'
-grep -q 'bus/size/model rule match' s10-ambiguous.serial.log
+abort_boot s10-ambiguous 'found 2 disks where only one may match'
+grep -q 'bus/size/model rule' s10-ambiguous.serial.log
 grep -q 'invalid vegos.toml syntax or schema' s10-cli.log
 [[ ! -e s10-refused.iso ]]
 echo 'S10-CLI: missing wipe consent refused; no output ISO' | tee -a s10-proofs.txt

@@ -31,7 +31,7 @@ input in Canopy.
 
 ## Instructions and skills
 
-Open **Settings → Global instructions** for text applied across the fleet. Each
+Open **Settings → Instructions** for text applied across the fleet. Each
 workspace's **Instructions** tab links there and accepts an optional local addition.
 Repository-owned AGENTS.md and CLAUDE.md files, including their symlinks, are preserved.
 

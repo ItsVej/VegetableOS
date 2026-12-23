@@ -3,7 +3,7 @@ import { locate, type OutputFile, personalize } from "@vegetableos/install-confi
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import pinnedKeys from "../../../releases/keys.json";
 import { buildConfig } from "./config";
-import { type ReleaseKey, ReleaseVerificationError, verifyRelease } from "./release";
+import { joinIso, type ReleaseKey, ReleaseVerificationError, verifyRelease } from "./release";
 
 const Errors = createContext<Record<string, string>>({});
 function Field({
@@ -12,6 +12,7 @@ function Field({
   help,
   type = "text",
   required = false,
+  multiple = false,
   defaultValue,
   onChange,
 }: {
@@ -20,6 +21,7 @@ function Field({
   help: string;
   type?: string;
   required?: boolean;
+  multiple?: boolean;
   defaultValue?: string;
   onChange?: (e: React.ChangeEvent<HTMLInputElement>) => void;
 }) {
@@ -35,6 +37,7 @@ function Field({
           type={type}
           step={type === "number" ? 1 : undefined}
           required={required}
+          multiple={multiple}
           autoComplete="off"
           aria-invalid={!!errors[name]}
           aria-describedby={`${name}-help ${name}-error`}
@@ -117,12 +120,12 @@ export function App({
     setErrors({});
     setStatus("Verifying release ISO, manifest, and signature…");
     const data = new FormData(form.current);
-    const iso = data.get("iso");
+    const iso = joinIso(data.getAll("iso"));
     const manifest = data.get("manifest");
     const signature = data.get("signature");
     setBusy(true);
     try {
-      if (!(iso instanceof File) || !iso.size) throw new ValidationError("iso");
+      if (!iso) throw new ValidationError("iso");
       if (!(manifest instanceof File) || !manifest.size)
         throw new ReleaseVerificationError("manifest", "Invalid release manifest");
       if (!(signature instanceof File) || !signature.size)
@@ -254,8 +257,8 @@ export function App({
         throw error;
       }
       partition.fill(0);
-      const iso = data.get("iso");
-      if (!(iso instanceof File) || !iso.size) throw new ValidationError("iso");
+      const iso = joinIso(data.getAll("iso"));
+      if (!iso) throw new ValidationError("iso");
       const manifest = data.get("manifest"),
         signature = data.get("signature");
       if (!(manifest instanceof File) || !manifest.size)
@@ -385,19 +388,19 @@ export function App({
             <ul>
               <li>
                 <strong>Prerequisites:</strong> A computer with the <code>veg</code> CLI installed, an empty
-                USB drive (at least 4 GB) that will be completely overwritten, and target disk details for
+                USB drive (at least 8 GB) that will be completely overwritten, and target disk details for
                 your spare machine. For a hub, a Cloudflare domain and API token are also required.
               </li>
               <li>
-                <strong>For a fleet stick:</strong> <code>veg iso personalize --fleet</code>
+                <strong>For your first machine:</strong> <code>veg iso personalize</code>
               </li>
               <li>
-                <strong>For a single machine:</strong> <code>veg iso personalize</code>
+                <strong>To add a machine to your hub:</strong> <code>veg iso add</code>
               </li>
             </ul>
             <p>
-              <a href="https://github.com/ItsVej/VegetableOS/blob/master/docs/personalised-install.md">
-                Read the personalised install guide &rarr;
+              <a href="https://github.com/ItsVej/VegetableOS/blob/master/docs/install.md">
+                Read the install guide &rarr;
               </a>
             </p>
           </div>
@@ -407,16 +410,13 @@ export function App({
           <section aria-labelledby="release-verification-heading">
             <h2 id="release-verification-heading">Verify authentic release assets</h2>
             <p>
-              VegetableOS installers are created by personalising an authentic release ISO. To prepare an
-              installer, you need authentic release assets (<strong>generic ISO</strong>,{" "}
-              <strong>manifest.json</strong>, and detached Ed25519 signature{" "}
-              <strong>manifest.json.sig</strong>) obtained from the founder&apos;s private beta release
-              distribution.
+              Download every <strong>vegetableos-live.iso.part</strong> file, <strong>manifest.json</strong>{" "}
+              and <strong>manifest.json.sig</strong> from one{" "}
+              <a href="https://github.com/ItsVej/VegetableOS/releases">VegetableOS release</a>, then select
+              them below.
             </p>
             <p className="mt-2 text-sm text-muted-foreground">
-              A pinned key alone is not a supplied release; authentic signed assets must be provided. Select
-              your release files in Step 1 below to verify their cryptographic authenticity locally in your
-              browser before personalising.
+              Your browser checks their signature and checksum here, before it personalises anything.
             </p>
             <div className="release-key-info my-2">
               {releaseKeys.map((key) => (
@@ -487,7 +487,8 @@ export function App({
                   label="Local generic ISO"
                   type="file"
                   required
-                  help="Choose the downloaded generic ISO and its signed metadata below. Verification failures refuse all writes. The original file stays unchanged."
+                  multiple
+                  help="Select every vegetableos-live.iso.part file of one release together. The files stay unchanged."
                   onChange={handleReleaseFileChange}
                 />
                 <Field

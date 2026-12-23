@@ -15,11 +15,11 @@ use veg_common::{
 use zeroize::Zeroizing;
 
 const USAGE: &str = "usage: veg recover code [--config <ssh config>]
-       veg recover stick --from <copy | user@machine> --iso <generic> (--out <personal> | --device <disk> [--erase ERASE]) [--wipe-disk <serial>]
+       veg recover stick --from <copy | user@machine> [--iso <installer>] (--out <personal> | --device <disk> [--erase ERASE]) [--wipe-disk <serial>]
 
   code   Give your hub a new recovery code. Copies made from then on open with that code only.
-  stick  Make an install stick that turns any machine into your old hub again. It asks for the
-         recovery code. The copy comes from another machine in the fleet, or from Canopy.";
+  stick  Make an install stick that turns any machine into your old hub again. It downloads the
+         newest installer and asks for the recovery code. The copy comes from another machine in the fleet, or from Canopy.";
 /// Other machines that need a reinstall can join from the same stick for a week.
 const JOIN_SECONDS: u64 = 7 * 86400;
 

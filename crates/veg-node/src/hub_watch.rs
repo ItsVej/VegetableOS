@@ -235,8 +235,11 @@ pub(crate) fn serve() {
         {
             eprintln!("recovery copy: {error}");
         }
-        watch.heard(hub, Instant::now());
-        watch.send(post);
+        // A PC that sleeps, or is taken out of the house, cannot tell that from a hub that is gone.
+        if !veg_node::fleet::inside_a_pc() {
+            watch.heard(hub, Instant::now());
+            watch.send(post);
+        }
         // Signatures change every minute; save when something else does, and hourly.
         let state = watch.kept.state();
         if saved.as_ref().is_none_or(|(at, before)| {

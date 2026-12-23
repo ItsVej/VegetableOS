@@ -1,0 +1,18 @@
+# What the virtual machine may reach from this PC: the network, and nothing on the PC itself.
+# After routing, because an address of Docker or Kubernetes only then shows where it really leads.
+table inet vegetableos_machine {
+}
+delete table inet vegetableos_machine
+table inet vegetableos_machine {
+	chain out {
+		type filter hook postrouting priority 300; policy accept;
+		meta skuid "vegetableos-machine" jump vm
+	}
+	chain vm {
+		oifname "lo" ct direction reply accept
+		oifname "lo" ip daddr 127.0.0.0/8 udp dport 53 accept
+		oifname "lo" ip daddr 127.0.0.0/8 tcp dport 53 accept
+		oifname { "en*", "eth*", "wl*", "ww*", "usb*" } accept
+		drop
+	}
+}

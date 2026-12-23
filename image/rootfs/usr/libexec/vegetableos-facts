@@ -27,10 +27,18 @@ firstboot=not-configured
 [ ! -e /var/lib/vegetableos/firstboot.toml ] || firstboot=failed:interrupted
 if [ -r /var/lib/vegetableos/firstboot-result ]; then
     IFS= read -r firstboot < /var/lib/vegetableos/firstboot-result || :
-    case "$firstboot" in ok|failed:interrupted|failed:config|failed:config-permissions|failed:write|failed:owner-keys|failed:hostname|failed:hub-init|failed:adoption|failed:cleanup|failed:command|failed:restore|failed:fleet-handoff|failed:fleet-state|failed:fleet-public|failed:result) ;; *) firstboot=failed:result ;; esac
+    # Setup writes only fixed step names; anything else is not shown.
+    case "$firstboot" in ok) ;; failed:|failed:*[!a-z-]*) firstboot=failed:result ;; failed:*) ;; *) firstboot=failed:result ;; esac
+    [ "${#firstboot}" -le 40 ] || firstboot=failed:result
     # Remote access stays closed until the setup file is gone too.
     [ "$firstboot" != ok ] || [ ! -e /var/lib/vegetableos/firstboot.toml ] || firstboot=failed:cleanup
 fi
+# A setup cut short by power loss starts again on the next start; any other failure is final.
+setup_resumes=false
+[ "$firstboot" != failed:interrupted ] || [ ! -e /var/lib/vegetableos/firstboot.toml ] || setup_resumes=true
+# The kernel registers this device only when the processor and firmware allow virtual machines.
+virtualisation=false
+[ ! -e /sys/class/misc/kvm ] || virtualisation=true
 # This is local acknowledgement state, never a claim about remote Access policy.
 tunnel_access=not-configured
 if [ "$role" = hub ] && [ -f /etc/cloudflared/config.yml ]; then
@@ -59,6 +67,7 @@ trap 'rm -f "$tmp"' EXIT HUP INT TERM
 jq -n --argjson status "$status" --argjson pools "$pools" \
     --argjson bootc_ok "$bootc_ok" --argjson lvm_ok "$lvm_ok" \
     --arg pool_setup "$pool_setup" --arg tunnel_setup "$tunnel_setup" \
+    --argjson setup_resumes "$setup_resumes" --argjson virtualisation "$virtualisation" \
     --arg tunnel_access "$tunnel_access" --arg firstboot "$firstboot" --argjson installed "$installed" --arg role "$role" --arg editor "$editor" '
     def text: if type == "string" then gsub("[[:cntrl:]]"; "") else null end;
     def number: tonumber? // null;
@@ -78,6 +87,6 @@ jq -n --argjson status "$status" --argjson pools "$pools" \
           size_bytes: (.lv_size | number),
           data_percent: (.data_percent | number),
           metadata_percent: (.metadata_percent | number)} ],
-     pool_setup: $pool_setup, tunnel_setup: $tunnel_setup, tunnel_access: $tunnel_access, firstboot: $firstboot, node_role: $role, esp_editor: $editor}' > "$tmp"
+     pool_setup: $pool_setup, tunnel_setup: $tunnel_setup, tunnel_access: $tunnel_access, firstboot: $firstboot, setup_resumes: $setup_resumes, virtualisation: $virtualisation, node_role: $role, esp_editor: $editor}' > "$tmp"
 chmod 0644 "$tmp"
 mv -f "$tmp" /run/vegetableos/facts.json

@@ -27,6 +27,22 @@ stick_checksum() {
 # Positive control without exposing the credential values.
 python3 /suite/fleet-proof.py before s12-personal.iso | tee s12-before-proof.txt
 python3 /suite/reuse-loop.py prepare /work/veg-cli /work/s12-config.toml /iso/installer.iso /work/s12-stick.img | tee s12-reuse-proof.txt
+# Mount the settings as a desktop does, change them with a command, and pull the stick out without ejecting it.
+mounted() { # stick command...
+  local start loop
+  start=$(sfdisk --json "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["partitiontable"]["partitions"][2]["start"])')
+  loop=$(losetup --find --show --offset $((start * 512)) --sizelimit 16M "$1")
+  mount -t vfat "$loop" /mnt
+  (cd /mnt; "${@:2}")
+  sync --file-system /mnt
+  dd if="$loop" of=mounted.fat iflag=direct bs=1M status=none
+  umount /mnt
+  losetup --detach "$loop"
+  [[ $(od -An -tu1 -j37 -N1 mounted.fat) -eq 1 ]]  # Still marked as in use.
+  dd if=mounted.fat of="$1" bs=512 seek="$start" conv=notrunc status=none
+  rm mounted.fat
+}
+mounted s12-stick.img sh -c 'mkdir .fseventsd && echo mac >.fseventsd/fseventsd-uuid'
 for role in hub node; do
   qemu-img create -q -f qcow2 "s12-$role.qcow2" 80G
   cp "$ovmf/OVMF_VARS.fd" "s12-$role.vars"
@@ -103,10 +119,10 @@ for attempt in fail retry; do
   grep -q 'installation aborted:' "s12c-$attempt.serial.log"
 done
 grep -q 'Fleet hub claimed:' s12c-fail.serial.log
-grep -q "firmware UUID matches the hub's claim" s12c-retry.serial.log
-grep -q 'If the hub is already running: this is a different machine with a duplicate firmware UUID. Keep that hub and its tunnel credential.' s12c-retry.serial.log
-grep -q 'This stick will refuse this machine on every boot; compare /sys/class/dmi/id/product_uuid on the hub to confirm.' s12c-retry.serial.log
-grep -q 'If no hub is running because the hub install failed: rerun veg cloudflare setup and personalise again' s12c-retry.serial.log
+grep -q 'this PC has the same firmware UUID as the hub this stick set up' s12c-retry.serial.log
+grep -q 'If the hub already runs on another PC, keep that hub and its tunnel credential' s12c-retry.serial.log
+grep -q 'this stick refuses this PC on every start, because the two share a firmware UUID. Compare /sys/class/dmi/id/product_uuid on the hub to confirm.' s12c-retry.serial.log
+grep -q 'if the hub install failed on this PC, run `veg iso personalize`' s12c-retry.serial.log
 if grep -q 'installing node\|installation complete\|command:.*bootc' s12c-retry.serial.log; then false; fi
 [[ $(qemu-img map --output=json s12c-target.qcow2 | python3 -c 'import json,sys; print(sum(x["length"] for x in json.load(sys.stdin) if x.get("data")))') = 0 ]]
 python3 /suite/fleet-proof.py after s12c-stick.img | tee s12c-proof.txt
@@ -128,3 +144,20 @@ if grep -q 'Fleet hub claimed:\|command:.*bootc\|installation complete' s12e.ser
 sha256sum --check s12e-before.sha256
 [[ $(qemu-img map --output=json s12e-target.qcow2 | python3 -c 'import json,sys; print(sum(x["length"] for x in json.load(sys.stdin) if x.get("data")))') = 0 ]]
 res S12e-read-only-stick-refuses-hub PASS
+
+# A stick whose settings themselves changed is refused before anything is written.
+scenario=S12f-changed-settings-refused
+cp "$ovmf/OVMF_VARS.fd" s12f.vars
+qemu-img create -q -f qcow2 s12f-target.qcow2 80G
+cp --reflink=auto --sparse=always s12-personal.iso s12f-stick.img
+mounted s12f-stick.img sh -c 'echo "# changed" >>vegos.toml'
+timeout --foreground -k 30 600 qemu-system-x86_64 "${base[@]}" \
+  -serial file:s12f.serial.log -drive if=pflash,format=raw,file=s12f.vars \
+  -kernel /work/pxe/vmlinuz -initrd /work/pxe/initrd.img \
+  -append 'root=live:CDLABEL=VEGOS-LIVE rd.live.image veg.install systemd.wants=veg-install.service console=tty0 console=ttyS0,115200 veg.abort_wait=0' \
+  -device qemu-xhci -drive if=none,id=U,format=raw,file=s12f-stick.img -device usb-storage,drive=U \
+  -drive if=none,id=A,format=qcow2,file=s12f-target.qcow2 -device virtio-blk-pci,drive=A,serial=FAKE-T19-CHANGED
+grep -q 'incomplete or corrupt fleet VEGCONFIG' s12f.serial.log
+if grep -q 'Fleet hub claimed:\|command:.*bootc\|installation complete' s12f.serial.log; then false; fi
+[[ $(qemu-img map --output=json s12f-target.qcow2 | python3 -c 'import json,sys; print(sum(x["length"] for x in json.load(sys.stdin) if x.get("data")))') = 0 ]]
+res S12f-changed-settings-refused PASS

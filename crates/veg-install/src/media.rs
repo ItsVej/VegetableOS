@@ -23,7 +23,7 @@ pub struct Config {
 pub fn read(boot: &Device) -> Result<Option<Config>, String> {
     let mut file = File::open(&boot.name).map_err(|_| "cannot open whole boot device")?;
     let partition = media::locate_device(&mut file, boot.size)?;
-    let Some(text) = media::read_config(&mut file, &partition)? else {
+    let Some(text) = media::read_mounted_config(&mut file, &partition)? else {
         return Ok(None);
     };
     let parsed = MediaConfig::parse(&text)?;
@@ -242,7 +242,7 @@ pub fn claim_lock(boot: &Device, config: &Config) -> Result<File, String> {
         rustix::fs::OFlags::RDWR | rustix::fs::OFlags::EXCL | rustix::fs::OFlags::CLOEXEC,
         rustix::fs::Mode::empty(),
     )
-    .map_err(|_| "fleet hub requires writable exclusive media; refusing hub role")?;
+    .map_err(|_| "fleet hub requires writable exclusive media; refusing hub role\nWhat to do: use a USB stick without write protection. A CD or DVD cannot set up a hub.")?;
     let mut file = File::from(fd);
     file.try_lock()
         .map_err(|_| "boot medium is locked by another installer; refusing claim")?;
@@ -262,7 +262,7 @@ pub fn claim_lock(boot: &Device, config: &Config) -> Result<File, String> {
         boot.size,
         config,
     )?;
-    if media::read_config(
+    if media::read_mounted_config(
         &mut file,
         &Partition {
             offset: 0,
@@ -279,7 +279,7 @@ pub fn claim_lock(boot: &Device, config: &Config) -> Result<File, String> {
 }
 fn validate_claim_source(file: &mut File, size: u64, config: &Config) -> Result<(), String> {
     if media::locate_device(file, size)? != config.partition
-        || media::read_config(file, &config.partition)?
+        || media::read_mounted_config(file, &config.partition)?
             .as_deref()
             .map(String::as_str)
             != Some(config.text.as_str())

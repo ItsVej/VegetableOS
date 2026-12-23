@@ -11,12 +11,10 @@ use veg_common::{
 };
 use zeroize::Zeroizing;
 
-pub const RECOVERY: &str = "hub claim belongs to this machine; make a new stick and start again.
-If this stick was to bring back an earlier hub: run veg recover stick again, with --wipe-disk and this disk's serial because it may no longer be blank. Your other machines still keep the copy. Do not set up a new hub: they would not trust it.
-For a new fleet: rerun veg cloudflare setup (rotate the tunnel credential) and personalise again.";
-pub const DUPLICATE_UUID: &str = "firmware UUID matches the hub's claim.
-If the hub is already running: this is a different machine with a duplicate firmware UUID. Keep that hub and its tunnel credential. This stick will refuse this machine on every boot; compare /sys/class/dmi/id/product_uuid on the hub to confirm.
-If no hub is running because the hub install failed: rerun veg cloudflare setup and personalise again, or run veg recover stick --wipe-disk <serial> again if this stick was to bring back an earlier hub.";
+pub const RECOVERY: &str = "this stick was already used to set up the hub on this PC
+What to do: if the hub works, remove the stick and start this PC without it. To install it again, run `veg iso personalize` on your own computer and start this PC from the new stick. If this stick was to bring back an earlier hub, run `veg recover stick` again instead, with --wipe-disk and this disk's serial: your other PCs still keep the copy, and they would not trust a new hub.";
+pub const DUPLICATE_UUID: &str = "this PC has the same firmware UUID as the hub this stick set up
+What to do: if the hub install failed on this PC, run `veg iso personalize` on your own computer (or `veg recover stick` with --wipe-disk and this disk's serial if this stick was to bring back an earlier hub) and start this PC from the new stick. If the hub already runs on another PC, keep that hub and its tunnel credential: this stick refuses this PC on every start, because the two share a firmware UUID. Compare /sys/class/dmi/id/product_uuid on the hub to confirm.";
 /// A serial match is a hub retry; UUID alone may be duplicate firmware.
 #[must_use]
 pub fn claim_refusal(claim: &Claim, serial: &str, dmi: &str) -> Option<&'static str> {
@@ -124,7 +122,7 @@ impl Handoff {
             .machine_override(serial, dmi)?
             .and_then(|o| o.storage.as_ref())
         {
-            config.install.storage = storage.clone();
+            config.install.storage = Some(storage.clone());
         }
         config.machine.role = if hub { Role::Hub } else { Role::Node };
         let state = State {

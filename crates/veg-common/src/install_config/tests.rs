@@ -217,25 +217,36 @@ fn largest_target_is_versioned_explicit_and_works_on_both_media_versions() {
 
 #[test]
 fn storage_sizing_reserves_pool_only_with_full_minimum_and_boot_headroom() {
-    let storage = Storage::default();
-    assert_eq!(storage.root_gib, 100);
-    assert_eq!(storage.root_size(200 << 30), Some(100));
-    assert_eq!(storage.root_size(167 << 30), Some(100));
-    assert_eq!(storage.root_size((167 << 30) - 1), None);
-    assert_eq!(storage.root_size(64 << 30), None);
-    assert!(storage.summary().contains("167 GiB"));
+    let automatic = |disk| Storage::root_size(None, disk);
+    assert_eq!(automatic(200 << 30), Some(100));
+    assert_eq!(automatic(167 << 30), Some(100));
+    assert_eq!(automatic((167 << 30) - 1), Some(44));
+    // Drives sold as 128 GB and 120 GB.
+    assert_eq!(automatic(128_035_676_160), Some(44));
+    assert_eq!(automatic(120_034_123_776), Some(44));
+    assert_eq!(automatic((111 << 30) - 1), None);
+    assert_eq!(automatic(64 << 30), None);
+    let summary = Storage::summary(None);
+    assert!(summary.contains("below 167 GiB") && summary.contains("below 111 GiB"));
 }
 
 #[test]
 fn optional_storage_is_versioned_strict_and_preserves_old_single_configs() {
-    assert_eq!(
-        InstallConfig::parse(BASE).unwrap().install.storage.root_gib,
-        100
-    );
+    let c = InstallConfig::parse(BASE).unwrap();
+    assert!(c.install.storage.is_none());
+    assert!(!toml::to_string(&c).unwrap().contains("storage"));
     let text = format!("{BASE}\n[install.storage]\nversion = 1\nroot_gib = 48\n");
     let c = InstallConfig::parse(&text).unwrap();
-    assert_eq!(c.install.storage.root_size(115 << 30), Some(48));
-    assert_eq!(c.install.storage.root_size((115 << 30) - 1), None);
+    let chosen = c.install.storage.as_ref();
+    // Someone who chose the size may have a smaller pool than the installer makes by itself.
+    assert_eq!(Storage::root_size(chosen, 71 << 30), Some(48));
+    assert_eq!(Storage::root_size(chosen, (71 << 30) - 1), None);
+    // An owner who chose 100 GiB keeps it, also when it leaves no room for a pool.
+    let chosen = Storage {
+        version: 1,
+        root_gib: 100,
+    };
+    assert_eq!(Storage::root_size(Some(&chosen), 128_035_676_160), None);
     for bad in [
         text.replace("root_gib = 48", "root_gib = 0"),
         text.replace("root_gib = 48", "root_gib = 1025"),

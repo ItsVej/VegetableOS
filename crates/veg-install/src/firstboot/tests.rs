@@ -470,11 +470,13 @@ fn machine_identity_retry_and_tampered_handoff_fail_closed() {
         Handoff::prepare(&claimed, "FAKE-HUB", "", "XPS", 2).unwrap_err(),
         RECOVERY
     );
-    assert!(DUPLICATE_UUID.contains("If the hub is already running:"));
-    assert!(DUPLICATE_UUID.contains("Keep that hub and its tunnel credential"));
-    assert!(DUPLICATE_UUID.contains("This stick will refuse this machine on every boot; compare /sys/class/dmi/id/product_uuid on the hub to confirm."));
-    assert!(DUPLICATE_UUID.contains("If no hub is running because the hub install failed:"));
-    assert!(DUPLICATE_UUID.contains("rerun veg cloudflare setup and personalise again"));
+    assert!(DUPLICATE_UUID.contains("If the hub already runs on another PC"));
+    assert!(DUPLICATE_UUID.contains("keep that hub and its tunnel credential"));
+    assert!(DUPLICATE_UUID.contains("this stick refuses this PC on every start, because the two share a firmware UUID. Compare /sys/class/dmi/id/product_uuid on the hub to confirm."));
+    assert!(
+        DUPLICATE_UUID.contains("if the hub install failed on this PC, run `veg iso personalize`")
+    );
+    assert!(RECOVERY.contains("remove the stick"));
     assert_eq!(
         Handoff::prepare(&claimed, "FAKE-HUB", uuid, "XPS", 2).unwrap_err(),
         RECOVERY
@@ -808,4 +810,16 @@ fn a_restored_hub_gets_its_identity_owner_and_state_back() {
             .iter()
             .any(|c| c == "chown -R veg-hub:veg-hub /var/lib/vegetableos-hub")
     );
+    // Whatever fails, the console has to lead back to the recovery copy, and never to a new hub.
+    let again = prepare(&hub.encode().unwrap());
+    let step = consume(again.path(), |program, args| {
+        if program == "veg-node" && !args.contains(&"pin-owner") {
+            Err("no")
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(step, Err("hub-init"));
+    let result = fs::read_to_string(again.path().join(RESULT)).unwrap();
+    assert_eq!(result.trim(), "failed:restore-hub-init");
 }

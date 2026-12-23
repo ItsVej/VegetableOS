@@ -32,14 +32,14 @@ rejects!(
     serial_not_found_no_fallback,
     ONE,
     "veg.disk=MISS",
-    "found 0"
+    "found no "
 );
-rejects!(serial_substring, ONE, "veg.disk=TARG", "found 0");
+rejects!(serial_substring, ONE, "veg.disk=TARG", "found no ");
 rejects!(
     duplicate_serial,
     include_str!("../fixtures/duplicate.json"),
     "veg.disk=TARGET",
-    "found 2"
+    "found 2 "
 );
 accepts!(auto_single_excludes_installer_small_virtual, ONE, "");
 rejects!(auto_ambiguous, TWO, "", "/dev/nvme0n1");
@@ -110,7 +110,12 @@ rejects!(
     "invalid disk snapshot"
 );
 
-rejects!(serial_is_case_sensitive, ONE, "veg.disk=target", "found 0");
+rejects!(
+    serial_is_case_sensitive,
+    ONE,
+    "veg.disk=target",
+    "found no "
+);
 rejects!(bare_serial_parameter, ONE, "veg.disk", "nonempty");
 rejects!(
     identical_repeated_serial,
@@ -173,7 +178,7 @@ fn ineligible_duplicate_serial_is_still_ambiguous() {
         select(&snapshot, Some("TARGET"))
             .expect_err("duplicate")
             .0
-            .contains("found 2")
+            .contains("found 2 ")
     );
 }
 
@@ -310,7 +315,7 @@ fn rules_require_unique_match_and_wipe_and_exclude_boot() {
         select_target(&snapshot, &t, "/dev/sdb")
             .unwrap_err()
             .0
-            .contains("found 2")
+            .contains("found 2 ")
     );
     let mut t = rule();
     if let Target::Rule(t) = &mut t {
@@ -330,7 +335,7 @@ fn rules_require_unique_match_and_wipe_and_exclude_boot() {
         select_target(&snapshot, &t, "/dev/sdb")
             .unwrap_err()
             .0
-            .contains("found 0")
+            .contains("found no ")
     );
 }
 #[test]
@@ -541,7 +546,9 @@ fn largest_aborts_on_tie_and_no_candidates_without_fallback() {
         };
         let err = select_target(&snapshot, &largest(), "/dev/sdb").unwrap_err();
         assert!(err.0.contains("largest internal SSD"));
-        assert!(err.0.contains("ambiguous or absent"));
+        assert!(
+            err.0.contains("found no ") || err.0.contains("found 2 disks where only one may match")
+        );
     }
 }
 #[test]

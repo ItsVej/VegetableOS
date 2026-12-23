@@ -1,4 +1,5 @@
 """A disposable fleet: one hub and its members, installed and enrolled the way an owner would."""
+import hashlib
 import http.client
 import json
 import os
@@ -11,6 +12,15 @@ from owner import Owner
 from vm import VM, BenchError, Files, install, lan_up, log, run, wait
 
 FILES = ("passkey.pem", "access.pem", "release.pem", "owner-ssh", "owner-ssh.pub")
+
+
+def inside(installer):
+    """The digest of the image in an ISO or on a stick, and that of its configuration. The ISO packs the
+    same layers smaller, so only the second is the same for the image itself."""
+    def read(name):
+        return json.loads(run("bsdtar", "-xOf", str(installer), f"veg/image/{name}", stdout=subprocess.PIPE).stdout)
+    digest = read("index.json")["manifests"][0]["digest"]
+    return digest, read(f"blobs/{digest.replace(':', '/')}")["config"]["digest"]
 
 
 class OwnerConnection(http.client.HTTPConnection):
@@ -31,6 +41,7 @@ class Fleet:
         self.running = "base"  # The image the machines were given before the drill.
         self.unplugged = 0  # Members whose cable is out on purpose.
         self.target = None  # The image that update drills offer.
+        self.iso = None  # SHA-256 of the installer that a drill used.
 
     def move(self, directory, members=2):
         """Keep the LAN, but use machines whose disks live in another directory."""
@@ -71,7 +82,7 @@ class Fleet:
             else:
                 vm.wait_shell()
 
-    def update(self, image, vms=None, first="true"):
+    def update(self, image, vms=None, first="true", enrolled=True):
         """Install an image from the bench registry with bootc and reboot into it, once `first` has worked."""
         self.running = image
         vms = vms or self.vms
@@ -80,7 +91,7 @@ class Fleet:
             vm.sh(f"""printf '[[registry]]\\nlocation = "{self.files.address}"\\ninsecure = true\\n' >/etc/containers/registries.conf.d/bench.conf
 bootc switch --transport registry {self.files.address}/{image}:candidate""", 900)
         for vm in vms:
-            self.reboot(vm, first)
+            self.reboot(vm, first, settle=enrolled or vm is self.hub)
         if any(version != self.files.digest(image) for name, version in self.versions().items()
                if name in [vm.name for vm in vms]):
             raise BenchError(f"the fleet does not run {image}: {self.versions()}")
@@ -158,13 +169,13 @@ systemctl restart vegetableos-fleet-agent.service""", 120)
     def update_states(self):
         return {vm.name: json.loads(vm.sh("cat /var/lib/vegetableos/update.json", 20)).get("state") for vm in self.vms}
 
-    def reboot(self, vm, first="true"):
+    def reboot(self, vm, first="true", settle=True):
         before = vm.boot_id()
         if vm is self.hub:
             self.cookie = None  # It returns as the release hub; see allow_owner_api().
         vm.sh(f"systemd-run -q --on-active=1 sh -c {shlex.quote(first + ' && systemctl reboot')}", 10)
         wait(f"{vm.name} to reboot", 300, lambda: vm.boot_id() != before)
-        log(f"{vm.name}: {vm.wait_boot()}, running {vm.sh('. /etc/os-release; bootc status --json | jq -r .status.booted.image.version').strip()}")
+        log(f"{vm.name}: {vm.wait_boot() if settle else 'started'}, running {vm.sh('. /etc/os-release; bootc status --json | jq -r .status.booted.image.version').strip()}")
 
     def stop(self):
         for vm in self.vms:
@@ -184,6 +195,17 @@ systemctl restart vegetableos-fleet-agent.service""", 120)
         for link in ["br0", *(f"tap{vm.index}" for vm in self.vms)]:
             subprocess.run(["ip", "link", "del", link], stderr=subprocess.DEVNULL)
 
+    def installer(self):
+        """The ISO of the running image, and how a machine installed from it names that image."""
+        path = f"/work/isos/{self.running}.iso"
+        with open(path, "rb") as iso:
+            self.iso = hashlib.file_digest(iso, "sha256").hexdigest()
+
+        digest, packed = inside(path)
+        if packed != self.files.manifest(self.running)[1]["config"]["digest"]:
+            raise BenchError(f"{self.running}.iso holds another image; export it again with its --iso")
+        return path, digest
+
     # Enrolment
 
     def install(self, stick):
@@ -195,18 +217,20 @@ systemctl restart vegetableos-fleet-agent.service""", 120)
         for vm in self.vms:
             install(vm, stick)
 
-    def create(self, installed):
+    def create(self, installed, image=None):
         """Boot the installed machines for the first time and enrol them."""
         self.owner = Owner(self.dir)
         self.copy_disks(installed)
         self.start(enrolled=False)
+        if image:
+            self.update(image, enrolled=False)
         self.register_passkey()
-        self.allow_owner_api()
-        self.enrol()
-        self.forbid_owner_api()
+        if self.members:
+            self.allow_owner_api()
+            self.enrol()
+            self.forbid_owner_api()
         wait("every machine to report", 240, self.all_fresh, 3)
         log("fleet is enrolled and every machine reports")
-        self.stop()
 
     def register_passkey(self):
         hub = self.hub
@@ -254,11 +278,11 @@ systemctl restart vegetableos-hub.service""", 120)
         raise failure
 
     def forbid_owner_api(self):
-        # Not while it runs, and its socket would start it again.
-        self.hub.sh("systemctl stop vegetableos-adoption.socket vegetableos-hub.service bench-jwks; "
-                    "for _ in $(seq 30); do umount /usr/bin/veg-hub && break; sleep 1; done; "  # A timer runs it too.
-                    "! findmnt -n /usr/bin/veg-hub && rm /run/vegetableos/owner-test-jwks && "
-                    "systemctl start vegetableos-adoption.socket vegetableos-hub.service", 120)
+        # Not while it runs. Its socket would start it again, and so would the timer that checks its setup.
+        starts = "vegetableos-adoption-config.timer vegetableos-adoption.socket"
+        self.hub.sh(f"systemctl stop {starts} vegetableos-adoption-config.service vegetableos-hub.service bench-jwks; "
+                    "umount /usr/bin/veg-hub || { pgrep -af ^/usr/bin/veg-hub; exit 1; }; "
+                    f"rm /run/vegetableos/owner-test-jwks; systemctl start {starts} vegetableos-hub.service", 120)
         self.cookie = None
 
     def request(self, method, path, body=None, timeout=60):
@@ -285,20 +309,29 @@ systemctl restart vegetableos-hub.service""", 120)
                      {"id": options["id"], "assertion": self.owner.sign(options["publicKey"]["challenge"])})
         return self.request("GET", "/owner/status")
 
-    def enrol(self):
-        def waiting():
-            machines = self.request("GET", "/owner/adoption")
-            machines = machines.get("machines", machines) if isinstance(machines, dict) else machines
-            ready = [m for m in machines if m["state"] == "Awaiting approval"]
-            return ready if len(ready) == len(self.members) else None
-        machines, waited = wait("members to ask to join", 420, waiting, 3)
-        log(f"{len(machines)} members asked to join after {waited:.0f}s")
-        names = {m["fingerprint"]: f"node-{i}" for i, m in enumerate(machines, 1)}
+    def waiting(self):
+        """Machines that proved the join secret and wait for the owner."""
+        machines = self.request("GET", "/owner/adoption")
+        machines = machines.get("machines", machines) if isinstance(machines, dict) else machines
+        return [m for m in machines if m["state"] == "Awaiting approval"]
+
+    def adopt(self, names):
+        """The owner approves machines by fingerprint."""
         batch = self.request("POST", "/owner/adoption/prepare", {"machines": names})
         result = self.request("POST", "/owner/adoption/deliver", {
             "id": bytes(batch["operation"]["id"]).hex(), "codes": {},
             "assertion": self.owner.approve(batch["digest"])})
         log(f"approved with the passkey: {[r['status'] for r in result['results'].values()]}")
+
+    def enrol(self, vms=None):
+        vms = vms or self.members
+
+        def everyone():
+            ready = self.waiting()
+            return ready if len(ready) == len(vms) else None
+        machines, waited = wait("members to ask to join", 420, everyone, 3)
+        log(f"{len(machines)} members asked to join after {waited:.0f}s")
+        self.adopt({m["fingerprint"]: f"node-{i}" for i, m in enumerate(machines, vms[0].index)})
 
     # What the hub knows
 

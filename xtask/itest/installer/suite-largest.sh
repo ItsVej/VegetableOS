@@ -88,7 +88,7 @@ timeout --foreground -k 30 600 qemu-system-x86_64 "${base[@]}" \
   -drive if=none,id=A,format=qcow2,file=s14-small.qcow2 -device ide-hd,drive=A,bus=ide.0,serial=SMALL-SSD,rotation_rate=1 \
   -drive if=none,id=B,format=qcow2,file=s14-large.qcow2 -device ide-hd,drive=B,bus=ide.1,serial=LARGE-SSD,rotation_rate=1
 probe_proof s14.serial.log | tee s14-proofs.txt
-grep -q 'installation aborted:.*largest internal SSD.*found 2 (ambiguous or absent)' s14.serial.log
+grep -q 'installation aborted:.*found 2 disks where only one may match: largest internal SSD' s14.serial.log
 if grep -q 'Chosen disk\|command:.*bootc\|installation complete' s14.serial.log; then false; fi
 for name in small large; do qemu-img compare -q "s14-$name-before.qcow2" "s14-$name.qcow2"; done
 sha256sum --check s14-stick.sha256 | tee -a s14-proofs.txt

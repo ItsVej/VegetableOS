@@ -6,27 +6,33 @@ binds the ISO bytes and immutable GHCR digest to the release tag and commit;
 it does not prove the build is free of vulnerabilities. Restore covers local
 disks only, never pushes, messages or spend.
 
-## Hosted build and owner signing
+## What a release contains
 
-GitHub Actions builds the image and unsigned ISO on hosted Ubuntu 26.04 runners. The
-repository and GHCR package can remain private. Under **Manage Actions access**
-in the GHCR package settings, give `ItsVej/VegetableOS` the **Write** role.
-The image job uses its built-in `GITHUB_TOKEN` to publish. The ISO job uses its
-own read-only package grant to pull the digest. GitHub issues these job tokens
-automatically. The owner signs the release offline with the pinned key.
+One folder, uploaded file by file to a GitHub release:
 
-Set the repository Actions variable `VEG_RELEASE_TEMPLATE_IMAGE` to the full
-`ghcr.io/itsvej/vegetableos@sha256:…` reference of an owner-signed release
-carrying the intended workspace template. Update the pin when shipping a new
-template. To bootstrap a package without a usable template image, build and verify
-a release on the bench and push that image to GHCR with the owner's package
-credentials. Pin the resulting immutable digest after owner signing. The image
-job logs the template version and checksums, and checks the payload before
-publishing.
+| File | Purpose |
+| --- | --- |
+| `vegetableos-live.iso.part0`, `.part1`, … | The generic installer in parts of exactly 1 GiB; the last one is shorter |
+| `veg-x86_64-unknown-linux-musl`, `veg-aarch64-apple-darwin` | The `veg` command for Linux and for Apple silicon Macs |
+| `manifest.json` | Sizes and SHA-256 checksums of the joined ISO and of each `veg`, and the image digest |
+| `manifest.json.sig` | The owner's Ed25519 signature over the exact manifest bytes |
+| `evidence.json` | Which tests this exact image passed, or why the owner released it anyway |
 
-Both jobs reclaim runner disk space before starting. The free-space checks are
-minimums. Confirm peak usage on the first hosted run. The private repository needs
-an Actions storage budget large enough for its roughly 6–7 GiB ISO artifact.
+GitHub refuses files of 2 GiB and more, and the ISO is larger. The signed ISO size
+gives the number of parts and the signed checksum covers them joined, so the parts
+need no list of their own. To join them by hand, use `cat` in number order.
+
+`veg iso personalize` downloads the parts of the newest release, continues after an
+interruption, and refuses anything that does not match a [pinned key](../releases/keys.json).
+It keeps one checked installer in `~/.cache/vegetableos` (on a Mac in
+`~/Library/Caches/vegetableos`). `VEG_RELEASE_SOURCE` points it, and `veg update --self`,
+to another `https://` address or to a local folder with the same files. The signature is
+checked the same way for every source.
+
+**What is trusted when.** The first download of `veg` itself is trusted because it comes
+over HTTPS from this repository's releases: GitHub and whoever controls the repository
+vouch for it. From then on the keys inside `veg` decide, not the website. Someone who
+wants more can build `veg` from a source checkout they reviewed.
 
 ## Keys and format
 
@@ -38,7 +44,7 @@ no evidence of compromise. Older verifiers need this updated pin list through a
 trusted source/CLI update before they can verify newly signed media. No reinstall
 is required to update the verifier. Production verification fails closed with "no release key pinned" if the list is ever empty. The public TEST
 key lives only in `fixtures/releases/keys.json` and is passed explicitly by tests.
-`publish` refuses an empty pin list, any list containing that fixture key (by
+`sign` refuses an empty pin list, any list containing that fixture key (by
 public-key bytes, regardless of label), and an unpinned signing key.
 Before the first release, on the owner's trusted computer:
 
@@ -52,10 +58,9 @@ public hex in `releases/keys.json` as an entry with `public_key` and `label`; us
 rotation date. Rebuild the configurator and CLI verification code. Keep the
 private half offline on encrypted storage with a separately stored encrypted
 backup; test recovery. Never commit it, upload it, pass it to Actions or copy it
-to a guest. Sign/publish reject symlinks, repository paths and group/world-readable
+to a guest. `sign` rejects symlinks, repository paths and group/world-readable
 keys. Run owner tooling on the owner's computer; signing itself needs no network.
-Publishing needs the owner's existing `gh` login and Docker access to public GHCR.
-No signing key is passed to either subprocess. Only the private-key file read
+Publishing needs the owner's existing `gh` login and Docker access to GHCR, but not the key. Only the private-key file read
 buffer is explicitly zeroised. The ring keypair and generated PKCS#8 document
 are not explicitly zeroised by this tool.
 
@@ -84,60 +89,89 @@ lives in `veg_common::release`; browser code uses the same pinned key file and
 
 ## Build and publish
 
-Owner prerequisite: apply and verify the protected v-tag ruleset in the
-[GitHub runbook](runbooks/github-org.md) and confirm the repository's GHCR package
-access. Enable both release workflows in GitHub Actions before tagging an approved
-commit. The workflows produce unsigned build outputs. On **v* tag pushes only**:
+Before the first release, apply the protected v-tag ruleset in the
+[GitHub runbook](runbooks/github-org.md). In the GHCR package settings, give
+`ItsVej/VegetableOS` the **Write** role under **Manage Actions access**, and set the Actions
+variable `VEG_RELEASE_TEMPLATE_IMAGE` to the `ghcr.io/itsvej/vegetableos@sha256:…` image that
+carries the workspace template to ship.
 
-1. Existing `image.yml` publishes GHCR with its existing packages grant.
-2. `release.yml` (contents and packages read) waits for the image labelled with
-   the exact tag commit and builds the generic ISO from its immutable digest.
-3. It uploads `vegetableos-release`, containing the ISO, SHA-256 sidecar and image
-   digest. Retention is one day. The action versions are listed in the workflow
-   policy, and checkout disables credential persistence. The runner receives
-   only the per-job token needed for its package operation.
+**1. Tag an approved commit.** `image.yml` publishes the image. `release.yml` builds the ISO
+from that image's digest and uploads it, unsigned, as the artifact `vegetableos-release`. The
+artifact is 6 to 7 GiB and is kept for one day. No workflow holds a signing key.
 
-On the owner's computer with the corresponding local tag available:
+**2. Get the build**, on the owner's computer with the tag checked out:
 
 ```sh
-cargo xtask release publish --tag vX.Y.Z --key /secure/offline/vegetableos-release.pk8
+gh run download RUN_ID --repo ItsVej/VegetableOS --name vegetableos-release --dir target/release-build
+(cd target/release-build && sha256sum -c vegetableos-live.iso.sha256)
+IMAGE=$(cat target/release-build/image-digest.txt)
+docker pull "$IMAGE"
+cargo xtask release cli --image "$IMAGE" --out target/release-build
 ```
 
-This selects a successful release workflow tag-push run for that exact tag and
-commit, downloads its artifact with the owner's `gh`, recomputes the ISO checksum,
-resolves GHCR and checks it still matches the image used for the ISO. It validates
-size/schema, writes the canonical manifest, signs locally, verifies against the
-pinned production key, resolves the remote tag through GitHub (peeling annotated
-tags to their commit), requires it to equal the manifest commit, then creates a GitHub Release with the ISO, manifest.json
-and manifest.json.sig. It never overwrites an existing release. Review the tag,
-commit and trusted source before running; an owner signature endorses the build.
-The private key remains on the owner computer throughout. Temporary downloads
-are automatically removed on success or failure.
+`release cli` builds both `veg` files in a container from the commit the image names. An
+image from `cargo xtask image` and its ISO from `cargo xtask iso` work too when they were
+built without local changes; otherwise the image names no commit.
 
-Standalone offline operations (outputs must not already exist):
+**3. Test that exact image**, on a computer with KVM:
 
 ```sh
-cargo xtask release manifest --tag vX.Y.Z --commit COMMIT --iso vegetableos-live.iso --digest sha256:DIGEST --created 2026-11-02T00:00:00Z --out manifest.json
-cargo xtask release sign --manifest manifest.json --key /secure/offline/vegetableos-release.pk8 --out manifest.json.sig
-cargo xtask release verify --manifest manifest.json --signature manifest.json.sig --iso vegetableos-live.iso
+cargo xtask release gate --image "$IMAGE"
+cargo xtask itest installer --iso target/release-build/vegetableos-live.iso
+# The machines start from an older version, normally the last release. Check out its tag for this one command:
+cargo xtask itest fleet create --iso path/to/older/vegetableos-live.iso
+cargo xtask itest fleet image candidate "$IMAGE" --iso target/release-build/vegetableos-live.iso
+cargo xtask itest fleet drill --image=candidate hub-hang power-cuts certificates hub-lost \
+  hub-rebuilt lost-passkey machine-returns pc pc-added \
+  update-bad-network update-broken-hub update-broken-boot update-broken-member
+# From the older version to this one, the way the owner's machines will go.
+cargo xtask itest fleet drill --to=candidate update
 ```
 
-For an ISO over the GitHub Release asset limit, download the Actions artifact
-before its retention expires and sign it outside GitHub. In a fresh directory on
-the owner's computer:
+Do not start from the ISO under test: the `update` drill refuses machines that already run its
+image, and records as `from` what they ran.
+
+`gate` runs `mise run check` on the commit the image was built from. It, the installer suite and
+every drill leave a small `result.json` under `target/itest` with `drill`, `digest`, `commit`,
+`started` and `result`. `digest` is the image the machines ran, or were updated to in an `update`
+drill. `commit` is the source of the test itself; run them from the tag without local changes,
+or it stays empty and the run does not count.
+A drill that installs a machine checks that the installer holds that image and that the
+machine boots it, and adds the installer's SHA-256 as `iso`.
+
+**4. Make the release folder and sign it.**
 
 ```sh
-# Select a successful push run of release.yml for the exact release tag and commit.
-gh run download RUN_ID --repo ItsVej/VegetableOS --name vegetableos-release
-sha256sum -c vegetableos-live.iso.sha256
+cargo xtask release manifest --tag vX.Y.Z --image "$IMAGE" \
+  --iso target/release-build/vegetableos-live.iso --cli-dir target/release-build --out target/release-out
+cargo xtask release sign --dir target/release-out --key /secure/offline/vegetableos-release.pk8
 ```
 
-Peel the local and remote tag to the same commit and check that the run's
-`headSha` matches it. Compare `image-digest.txt` with the current digest of the
-GHCR release tag using `docker buildx imagetools inspect <release-image-tag>`
-after signing in to GHCR. Pass the commit and the `sha256:…` portion of that image
-reference to `release manifest`, then `sign` and `verify` as above. Distribute
-the ISO, manifest and signature through the owner-supplied release source.
+`manifest` takes the commit and digest from the image, collects the results for that digest
+into `evidence.json` and says what is missing. Add `--workspace-template JSON` to offer a
+[template update](updates.md), and `--evidence DIR` when `target/itest` is in another
+checkout. `sign` needs only `manifest.json` and `evidence.json`, so the key can stay on
+another computer. It refuses unless the newest run of everything above passed on this digest and
+commit, and those that install a machine used this exact ISO. To release anyway, add
+`--override "the reason"`; the reason and what was missing are kept in `evidence.json` and
+published with the release. That file is not signed: it keeps the owner from signing by mistake
+and says what was tested, but it proves nothing to somebody else.
+
+**5. Check and publish.**
+
+```sh
+cargo xtask release verify --dir target/release-out
+cargo xtask release publish --dir target/release-out
+```
+
+`verify` joins the parts and checks every file as `veg` does. `publish` does that again,
+requires the evidence and both `veg` files, checks that the GitHub tag still points to the
+signed commit and that GHCR serves the signed digest, then creates the GitHub release. No
+step overwrites a signed file or a release.
+
+Machines and `veg` only see a release without signing in once the repository and the GHCR
+package are public. Until then, serve the folder from any HTTPS address or copy it, and set
+`VEG_RELEASE_SOURCE` and `/etc/vegetableos/update-source`.
 
 ## Browser verification and CORS evidence
 
@@ -155,36 +189,14 @@ redirect chain has no allow-origin header. Browser fetch therefore cannot read
 this release route. Configurator CSP stays `connect-src 'self'` in both
 index.html and public/_headers; no wildcard or redirect origin is admitted.
 
-The configurator links to GitHub's release page. Download the three assets from
-one release using ordinary links, then select them in the local form. It verifies
+The configurator links to GitHub's release page. Download the ISO parts, the manifest and
+the signature of one release using ordinary links, then select them in the local form. It verifies
 the signature with WebCrypto Ed25519 and hashes the ISO with MIT-licensed
 `@noble/hashes` in 1 MiB slices before preparing any personalisation/output.
 A browser without Ed25519 support fails closed; use CLI verification instead.
 Local files receive the same mandatory authentication: no unsigned bypass.
 The ISO input remains unchanged. Bad signatures, wrong keys, swapped ISO bytes,
 unknown fields and wrong versions refuse before a destination can be opened.
-
-## Size and remaining live evidence
-
-The manifest format accepts ISOs below **8 GiB** (`MAX_ISO_SIZE`,
-8,589,934,591 bytes; decisions 63 and 80). The generic ISO measured 2,541,252,608 bytes
-on 2026-11-05 (hub36 build); the founder chose not to slim the host image for it.
-Since decision 80 the image also ships the roughly 3.8 GiB workspace template, so
-install media need a USB stick of at least 8 GB.
-[GitHub's documented per-asset limit](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
-is **under 2 GiB**. The ISO can be retrieved as a private Actions artifact, subject
-to the storage quota. `release publish` still refuses oversized GitHub Release
-assets. Use an owner-supplied source for today's ISO and signed manifest: sign
-with `release manifest`/`sign`/`verify` and point nodes at the local source. Hosting
-larger public media is decided at beta exit. Never truncate, split or publish
-unusable media.
-
-Offline vectors and gates do not establish a real signed release. Remaining:
-founder confirms hosted/public-repository deviation; owner provisions a production
-key and backup, ships the public pin, applies/verifies GitHub protections and
-fleet removal, runs a tag build, confirms current size, creates a real signed
-release and verifies the downloaded three files through CLI and browser. No
-release or external configuration was created by this implementation task.
 
 ## Format 2 CLI artifacts
 
@@ -194,9 +206,3 @@ a nonempty list sorted by platform. Each entry has `platform`, `size`, `sha256`,
 origin and tag. Sizes are at most 256 MiB. Supported platforms are x86_64/aarch64
 Linux gnu/musl and Apple Darwin. The detached manifest signature binds every
 artifact digest. Unknown fields and duplicate platforms are refused.
-
-`cargo xtask release manifest` and `publish` accept optional `--cli-dir PATH`.
-Place the corresponding trusted, locally built `veg-PLATFORM` binaries there.
-Manifest generation hashes them; publish copies them to its private staging
-directory before hashing, signing and uploading with the ISO. No CLI artifacts
-are implied when this option is absent; it emits the original format 1.

@@ -147,7 +147,7 @@ fn existing_owner_authority_is_pinned_without_normalising_origin() {
 fn fleet_storage_and_machine_override_are_strict_and_roundtrip() {
     let text = format!("{CONFIG}\n[fleet.install.storage]\nversion = 1\nroot_gib = 80\n");
     let mut c = FleetConfig::parse(&text).unwrap();
-    assert_eq!(c.fleet.install.storage.root_gib, 80);
+    assert_eq!(c.fleet.install.storage.as_ref().unwrap().root_gib, 80);
     c.fleet.overrides.push(Override {
         serial: Some("STORAGE-SSD".into()),
         dmi: None,

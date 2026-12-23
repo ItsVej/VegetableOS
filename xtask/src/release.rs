@@ -1,4 +1,4 @@
-//! Owner-side release signing. No key or release write permission enters Actions.
+//! Owner-side releases: one folder with every published file. No signing key enters Actions.
 use ring::{
     rand::SystemRandom,
     signature::{Ed25519KeyPair, KeyPair},
@@ -6,14 +6,24 @@ use ring::{
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{self, Read, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
 };
-use veg_common::release::{self, Image, Iso, Manifest};
+use veg_common::release::{self, Image, Iso, Manifest, ReleaseKey};
+mod evidence;
 const REPO: &str = "ItsVej/VegetableOS";
-const USAGE: &str = "release keygen --out PATH | manifest --tag TAG --commit SHA --iso PATH --digest sha256:HEX --created RFC3339 --out PATH | sign --manifest PATH --key PATH --out PATH | verify --manifest PATH --signature PATH --iso PATH | publish --tag TAG --key PATH";
+/// The downloads that the main guide names.
+const GUIDE_CLI: [&str; 2] = ["aarch64-apple-darwin", "x86_64-unknown-linux-musl"];
+const USAGE: &str = "usage: cargo xtask release <step>
+  keygen   --out KEY
+  cli      --image IMAGE --out DIR
+  gate     --image IMAGE
+  manifest --tag TAG --image IMAGE --iso ISO --out DIR [--cli-dir DIR] [--workspace-template JSON] [--evidence DIR]
+  sign     --dir DIR --key KEY [--override REASON]
+  verify   --dir DIR
+  publish  --dir DIR";
 fn outside(path: &Path) -> Result<PathBuf, String> {
     let parent = path
         .parent()
@@ -57,6 +67,9 @@ fn output(command: &mut Command) -> Result<String, String> {
         .map(|v| v.trim().to_string())
         .map_err(|e| e.to_string())
 }
+fn now() -> Result<String, String> {
+    output(Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]))
+}
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
     OpenOptions::new()
         .write(true)
@@ -66,13 +79,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .and_then(|mut f| f.write_all(bytes))
         .map_err(|e| e.to_string())
 }
-fn manifest(
-    tag: &str,
-    commit: &str,
-    iso: &Path,
-    digest: &str,
-    created: &str,
-) -> Result<Manifest, String> {
+fn manifest(tag: &str, commit: &str, iso: &Path, digest: &str) -> Result<Manifest, String> {
     let (size, sha256) = release::checksum(File::open(iso).map_err(|e| e.to_string())?)?;
     let m = Manifest {
         format: 1,
@@ -88,7 +95,7 @@ fn manifest(
             r#ref: format!("ghcr.io/itsvej/vegetableos:{tag}"),
             digest: digest.into(),
         },
-        created: created.into(),
+        created: now()?,
         cli: None,
         workspace_template: None,
     };
@@ -111,34 +118,27 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     let expected: &[&str] = match sub.as_str() {
         "keygen" => &["--out"],
-        "manifest" => &[
-            "--tag",
-            "--commit",
-            "--iso",
-            "--digest",
-            "--created",
-            "--out",
-        ],
-        "sign" => &["--manifest", "--key", "--out"],
-        "verify" => &["--manifest", "--signature", "--iso"],
-        "publish" => &["--tag", "--key"],
+        "cli" => &["--image", "--out"],
+        "gate" => &["--image"],
+        "manifest" => &["--tag", "--image", "--iso", "--out"],
+        "sign" => &["--dir", "--key"],
+        "verify" | "publish" => &["--dir"],
         _ => return Err(USAGE.into()),
     };
-    let workspace_template = options.remove("--workspace-template");
-    if workspace_template.is_some() && !matches!(sub.as_str(), "manifest" | "publish") {
-        return Err(USAGE.into());
-    }
-    let cli_dir = options.remove("--cli-dir");
-    if cli_dir.is_some() && !matches!(sub.as_str(), "manifest" | "publish") {
-        return Err(USAGE.into());
-    }
+    let mut optional = |step, name| (sub == step).then(|| options.remove(name)).flatten();
+    let cli = optional("manifest", "--cli-dir").map(Path::new);
+    let template = optional("manifest", "--workspace-template").map(Path::new);
+    let itest = optional("manifest", "--evidence").map(Path::new);
+    let reason = optional("sign", "--override");
     if options.len() != expected.len() || expected.iter().any(|k| !options.contains_key(k)) {
         return Err(USAGE.into());
     }
     let get = |key| options[key];
+    let path = |key| Path::new(options[key]);
+    let pinned: Vec<ReleaseKey> = serde_json::from_str(release::KEYS).map_err(|e| e.to_string())?;
     match sub.as_str() {
         "keygen" => {
-            let path = outside(Path::new(get("--out")))?;
+            let path = outside(path("--out"))?;
             let key =
                 Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).map_err(|e| e.to_string())?;
             write_new(&path, key.as_ref())?;
@@ -152,56 +152,148 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 )
             );
         }
+        "cli" => build_cli(&evidence::image(get("--image"))?.commit, path("--out"))?,
+        "gate" => evidence::gate(get("--image"))?,
         "manifest" => {
-            let mut m = manifest(
-                get("--tag"),
-                get("--commit"),
-                Path::new(get("--iso")),
-                get("--digest"),
-                get("--created"),
-            )?;
-            if let Some(dir) = cli_dir {
-                add_cli(&mut m, Path::new(dir))?;
+            let image = evidence::image(get("--image"))?;
+            let mut m = manifest(get("--tag"), &image.commit, path("--iso"), &image.digest)?;
+            if let Some(dir) = cli {
+                add_cli(&mut m, dir)?;
             }
-            add_template(&mut m, workspace_template.map(Path::new))?;
-            write_new(Path::new(get("--out")), &m.canonical()?)?;
+            add_template(&mut m, template)?;
+            let itest = itest.map_or_else(
+                || super::image::workspace_root().join("target/itest"),
+                Path::to_owned,
+            );
+            let evidence = evidence::collect(&itest, &m.image.digest)?;
+            assemble(&m, path("--iso"), cli, path("--out"), release::ISO_PART)?;
+            evidence::write(&path("--out").join(evidence::FILE), &evidence)?;
+            evidence::report(&evidence, &m);
         }
-        "sign" => {
-            let key = load_key(Path::new(get("--key")))?;
-            let bytes = fs::read(get("--manifest")).map_err(|e| e.to_string())?;
-            release::parse(&bytes)?;
-            write_new(
-                Path::new(get("--out")),
-                release::hex(key.sign(&bytes).as_ref()).as_bytes(),
-            )?;
-        }
+        "sign" => sign(path("--dir"), &load_key(path("--key"))?, &pinned, reason)?,
         "verify" => {
-            let bytes = fs::read(get("--manifest")).map_err(|e| e.to_string())?;
-            let sig = fs::read_to_string(get("--signature")).map_err(|e| e.to_string())?;
-            let m = release::verify(&bytes, &sig)?;
-            release::verify_iso(&m, File::open(get("--iso")).map_err(|e| e.to_string())?)?;
+            let m = verify(path("--dir"), &pinned, release::ISO_PART)?;
             println!("Verified {}", m.tag);
         }
-        "publish" => publish(
-            get("--tag"),
-            Path::new(get("--key")),
-            cli_dir.map(Path::new),
-            workspace_template.map(Path::new),
-        )?,
-        _ => return Err(USAGE.into()),
+        _ => publish(path("--dir"), &pinned)?,
     }
     Ok(())
 }
-/// GitHub Releases refuse assets of 2 GiB or more; the manifest format allows larger ISOs (decision 63).
-const GITHUB_ASSET_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
-fn github_asset_fits(size: u64) -> Result<(), String> {
-    if size >= GITHUB_ASSET_LIMIT {
-        return Err("ISO exceeds GitHub's per-asset limit; publish through the owner-supplied release source (decisions 62 and 63)".into());
+/// Build `veg` for the main guide from the commit the image was built from.
+fn build_cli(commit: &str, out: &Path) -> Result<(), String> {
+    if fs::read_dir(out)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("veg-"))
+    {
+        return Err(format!("{} already holds veg-* files", out.display()));
+    }
+    let root = super::image::workspace_root();
+    let committed = output(
+        Command::new("git")
+            .current_dir(&root)
+            .env("TZ", "UTC")
+            .args(["show", "--no-patch", "--format=%cd"])
+            .args(["--date=format-local:%Y-%m-%dT%H:%M:%SZ", commit]),
+    )?;
+    let mut source = Command::new("git")
+        .args(["archive", commit])
+        .current_dir(&root)
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let tar = source.stdout.take().ok_or("git archive has no output")?;
+    let built = Command::new("docker")
+        .args(["build", "--file", "xtask/cli.Dockerfile", "--build-arg"])
+        .arg(format!("VEG_COMMITTED={committed}"))
+        .arg("--output")
+        .arg(out)
+        .arg("-")
+        .stdin(tar)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !source.wait().map_err(|e| e.to_string())?.success() || !built.success() {
+        return Err("building veg failed".into());
     }
     Ok(())
+}
+/// Every published file except the manifest and its signature, with its size.
+fn files(m: &Manifest, part: u64) -> Vec<(String, u64)> {
+    let parts = m.iso.size.div_ceil(part);
+    let isos = (0..parts).map(|i| {
+        let size = part.min(m.iso.size - i * part);
+        (release::iso_part_name(i), size)
+    });
+    let cli = m.cli.iter().flatten();
+    isos.chain(cli.map(|a| (format!("veg-{}", a.platform), a.size)))
+        .collect()
+}
+fn assemble(
+    m: &Manifest,
+    iso: &Path,
+    cli: Option<&Path>,
+    out: &Path,
+    part: u64,
+) -> Result<(), String> {
+    fs::create_dir(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let mut iso = File::open(iso).map_err(|e| e.to_string())?;
+    for (name, size) in files(m, part) {
+        let mut file = File::create_new(out.join(&name)).map_err(|e| e.to_string())?;
+        let copied = if let (true, Some(cli)) = (name.starts_with("veg-"), cli) {
+            io::copy(
+                &mut File::open(cli.join(&name)).map_err(|e| e.to_string())?,
+                &mut file,
+            )
+        } else {
+            io::copy(&mut Read::take(&mut iso, size), &mut file)
+        }
+        .map_err(|e| e.to_string())?;
+        if copied != size {
+            return Err(format!("{name} changed while it was copied"));
+        }
+    }
+    write_new(&out.join("manifest.json"), &m.canonical()?)
+}
+/// Only `manifest.json` and `evidence.json` have to be here, so the key can stay on another computer.
+fn sign(
+    dir: &Path,
+    key: &Ed25519KeyPair,
+    pinned: &[ReleaseKey],
+    reason: Option<&str>,
+) -> Result<(), String> {
+    signing_key_allowed(pinned, key.public_key().as_ref())?;
+    let bytes = fs::read(dir.join("manifest.json")).map_err(|e| e.to_string())?;
+    evidence::require(dir, &release::parse(&bytes)?, reason)?;
+    let signature = release::hex(key.sign(&bytes).as_ref());
+    release::verify_with(pinned, &bytes, &signature)?;
+    write_new(&dir.join("manifest.json.sig"), signature.as_bytes())
+}
+/// Check the folder the way `veg` checks a download.
+fn verify(dir: &Path, pinned: &[ReleaseKey], part: u64) -> Result<Manifest, String> {
+    let read = |name: &str| fs::read(dir.join(name)).map_err(|e| format!("{name}: {e}"));
+    let signature = String::from_utf8(read("manifest.json.sig")?).map_err(|e| e.to_string())?;
+    let m = release::verify_with(pinned, &read("manifest.json")?, &signature)?;
+    let mut iso: Box<dyn Read> = Box::new(io::empty());
+    for (name, size) in files(&m, part) {
+        let file = File::open(dir.join(&name)).map_err(|e| format!("{name}: {e}"))?;
+        if file.metadata().map_err(|e| e.to_string())?.len() != size {
+            return Err(format!("{name} has the wrong size"));
+        }
+        if let Some(platform) = name.strip_prefix("veg-") {
+            let cli = m.cli.iter().flatten().find(|a| a.platform == platform);
+            if cli.is_none_or(|a| release::checksum(&file) != Ok((a.size, a.sha256.clone()))) {
+                return Err(format!("{name} checksum mismatch"));
+            }
+        } else {
+            iso = Box::new(iso.chain(file));
+        }
+    }
+    release::verify_iso(&m, iso)?;
+    Ok(m)
 }
 // Compare bytes, never labels: retaining the public fixture key invalidates the whole pin set.
-fn publish_key_allowed(keys: &[release::ReleaseKey], public: &[u8]) -> Result<(), String> {
+fn signing_key_allowed(keys: &[ReleaseKey], public: &[u8]) -> Result<(), String> {
     let fixture =
         release::unhex("8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c")?;
     if keys.is_empty() {
@@ -211,13 +303,13 @@ fn publish_key_allowed(keys: &[release::ReleaseKey], public: &[u8]) -> Result<()
         .iter()
         .any(|k| release::unhex(&k.public_key).is_ok_and(|k| k == fixture))
     {
-        return Err("publish refuses fixture public key in pinned set".into());
+        return Err("refusing the fixture public key in pinned set".into());
     }
     if !keys
         .iter()
         .any(|k| release::unhex(&k.public_key).is_ok_and(|k| k == public))
     {
-        return Err("publish requires a pinned production public key".into());
+        return Err("sign with a pinned production key".into());
     }
     Ok(())
 }
@@ -280,177 +372,175 @@ fn add_cli(m: &mut Manifest, dir: &Path) -> Result<(), String> {
     m.cli = Some(artifacts);
     m.validate()
 }
-#[allow(clippy::too_many_lines)] // Keep signing and publication ordering visible together.
-fn publish(
-    tag: &str,
-    path: &Path,
-    cli_dir: Option<&Path>,
-    workspace_template: Option<&Path>,
-) -> Result<(), String> {
-    if !release::valid_tag(tag) {
-        return Err("invalid release tag".into());
-    }
-    let key = load_key(path)?;
-    let keys: Vec<release::ReleaseKey> =
-        serde_json::from_str(release::KEYS).map_err(|e| e.to_string())?;
-    publish_key_allowed(&keys, key.public_key().as_ref())?;
-    let sha =
-        output(Command::new("git").args(["rev-parse", &format!("refs/tags/{tag}^{{commit}}")]))?;
-    // Select completed successful tag-push runs for precisely this commit, never a PR artifact.
-    let runs=output(Command::new("gh").args(["api",&format!("repos/{REPO}/actions/workflows/release.yml/runs?event=push&status=success&head_sha={sha}&per_page=100")]))?;
-    let runs: serde_json::Value = serde_json::from_str(&runs).map_err(|e| e.to_string())?;
-    let run = runs["workflow_runs"]
-        .as_array()
-        .and_then(|runs| {
-            runs.iter().find(|r| {
-                r["head_branch"] == tag
-                    && r["head_sha"] == sha
-                    && r["event"] == "push"
-                    && r["conclusion"] == "success"
-            })
-        })
-        .ok_or("no successful release artifact for this tag/commit")?;
-    let id = run["id"].as_u64().ok_or("missing run ID")?.to_string();
-    let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    output(
-        Command::new("gh")
-            .args([
-                "run",
-                "download",
-                &id,
-                "--repo",
-                REPO,
-                "--name",
-                "vegetableos-release",
-                "--dir",
-            ])
-            .arg(tmp.path()),
-    )?;
-    let iso = tmp.path().join("vegetableos-live.iso");
-    let (size, hash) = release::checksum(File::open(&iso).map_err(|e| e.to_string())?)?;
-    github_asset_fits(size)?;
-    let sum = fs::read_to_string(tmp.path().join("vegetableos-live.iso.sha256"))
-        .map_err(|e| e.to_string())?;
-    if sum != format!("{hash}  vegetableos-live.iso\n") {
-        return Err("artifact checksum mismatch".into());
-    }
-    let image = format!("ghcr.io/itsvej/vegetableos:{tag}");
-    output(Command::new("docker").args(["pull", &image]))?;
-    let repo_digest = output(Command::new("docker").args([
-        "image",
-        "inspect",
-        &image,
-        "--format",
-        "{{index .RepoDigests 0}}",
-    ]))?;
-    let built_ref =
-        fs::read_to_string(tmp.path().join("image-digest.txt")).map_err(|e| e.to_string())?;
-    if built_ref.trim() != repo_digest {
-        return Err("published image tag changed since ISO build".into());
-    }
-    let digest = repo_digest
-        .strip_prefix("ghcr.io/itsvej/vegetableos@")
-        .ok_or("unexpected image digest origin")?;
-    let created = output(Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]))?;
-    let mut m = manifest(tag, &sha, &iso, digest, &created)?;
-    let mut assets = Vec::new();
-    if let Some(dir) = cli_dir {
-        for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let name = entry.file_name();
-            if name.to_str().is_some_and(|s| s.starts_with("veg-")) {
-                let dest = tmp.path().join(name);
-                fs::copy(entry.path(), &dest).map_err(|e| e.to_string())?;
-                assets.push(dest);
-            }
+fn publish(dir: &Path, pinned: &[ReleaseKey]) -> Result<(), String> {
+    let m = verify(dir, pinned, release::ISO_PART)?;
+    evidence::require(dir, &m, None)?;
+    for platform in GUIDE_CLI {
+        if !m.cli.iter().flatten().any(|a| a.platform == platform) {
+            return Err(format!(
+                "the guide needs veg-{platform}: run release cli, then release manifest with --cli-dir"
+            ));
         }
-        add_cli(&mut m, tmp.path())?;
     }
-    add_template(&mut m, workspace_template)?;
-    let bytes = m.canonical()?;
-    let sig = release::hex(key.sign(&bytes).as_ref());
-    release::verify(&bytes, &sig)?;
-    let mp = tmp.path().join("manifest.json");
-    let sp = tmp.path().join("manifest.json.sig");
-    write_new(&mp, &bytes)?;
-    write_new(&sp, sig.as_bytes())?;
-    check_remote_tag(tag, &m.commit, |endpoint| {
+    check_remote_tag(&m.tag, &m.commit, |endpoint| {
         let response = output(Command::new("gh").args(["api", endpoint]))?;
         serde_json::from_str(&response).map_err(|e| e.to_string())
     })?;
+    let image = format!("ghcr.io/itsvej/vegetableos@{}", m.image.digest);
+    output(Command::new("docker").args(["buildx", "imagetools", "inspect", "--raw", &image]))
+        .map_err(|e| format!("machines cannot get the signed image: {e}"))?;
+    let names = files(&m, release::ISO_PART)
+        .into_iter()
+        .map(|(name, _)| name);
     output(
         Command::new("gh")
-            .args([
-                "release",
-                "create",
-                tag,
-                "--repo",
-                REPO,
-                "--verify-tag",
-                "--title",
-                tag,
-                "--notes",
-                "Generic secret-free installer. Verify manifest.json.sig and the ISO before use.",
-            ])
-            .arg(iso)
-            .arg(mp)
-            .arg(sp)
-            .args(assets),
+            .args(["release", "create", &m.tag, "--repo", REPO, "--verify-tag"])
+            .args(["--title", &m.tag, "--notes"])
+            .arg("Install with the guide in docs/install.md. `veg` downloads and checks the installer.")
+            .args(names.chain(["manifest.json", "manifest.json.sig", evidence::FILE].map(Into::into)))
+            .current_dir(dir),
     )?;
+    println!("Published {}", m.tag);
     Ok(())
 }
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    #[test]
-    fn publish_refuses_isos_over_the_github_asset_limit() {
-        github_asset_fits(GITHUB_ASSET_LIMIT - 1).unwrap();
-        assert!(
-            github_asset_fits(GITHUB_ASSET_LIMIT)
-                .unwrap_err()
-                .contains("per-asset limit")
-        );
-        assert!(github_asset_fits(2_541_252_608).is_err());
+    /// The TEST key. Its seed is public on purpose, see fixtures/releases/README.md.
+    fn test_key() -> (Ed25519KeyPair, Vec<ReleaseKey>) {
+        let key = Ed25519KeyPair::from_seed_unchecked(&[1; 32]).unwrap();
+        let pinned = vec![ReleaseKey {
+            label: "TEST".into(),
+            public_key: release::hex(key.public_key().as_ref()),
+        }];
+        (key, pinned)
+    }
+    fn signed(dir: &Path, key: &Ed25519KeyPair) {
+        let bytes = fs::read(dir.join("manifest.json")).unwrap();
+        fs::write(
+            dir.join("manifest.json.sig"),
+            release::hex(key.sign(&bytes).as_ref()),
+        )
+        .unwrap();
     }
     #[test]
-    fn publish_pin_guards() {
+    fn a_release_folder_holds_exactly_what_the_manifest_signs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (iso, cli) = (tmp.path().join("in.iso"), tmp.path().join("cli"));
+        fs::write(&iso, [7; 2500]).unwrap();
+        fs::create_dir(&cli).unwrap();
+        fs::write(cli.join("veg-aarch64-apple-darwin"), "mac").unwrap();
+        let mut m = manifest(
+            "v0.0.1",
+            &"a".repeat(40),
+            &iso,
+            &format!("sha256:{}", "b".repeat(64)),
+        )
+        .unwrap();
+        add_cli(&mut m, &cli).unwrap();
+        let out = tmp.path().join("release");
+        assemble(&m, &iso, Some(&cli), &out, 1000).unwrap();
+        assert!(assemble(&m, &iso, Some(&cli), &out, 1000).is_err());
+        assert_eq!(
+            files(&m, 1000),
+            [
+                ("vegetableos-live.iso.part0".into(), 1000),
+                ("vegetableos-live.iso.part1".into(), 1000),
+                ("vegetableos-live.iso.part2".into(), 500),
+                ("veg-aarch64-apple-darwin".into(), 3),
+            ]
+        );
+        assert_eq!(files(&m, 2500).len(), 2);
+        let (key, pinned) = test_key();
+        assert!(verify(&out, &pinned, 1000).is_err(), "unsigned");
+        // The TEST key can check a folder in a test, but `sign` refuses it.
+        assert!(sign(&out, &key, &pinned, None).is_err());
+        signed(&out, &key);
+        assert_eq!(verify(&out, &pinned, 1000).unwrap().tag, "v0.0.1");
+        for name in ["vegetableos-live.iso.part1", "veg-aarch64-apple-darwin"] {
+            let path = out.join(name);
+            let good = fs::read(&path).unwrap();
+            let mut changed = good.clone();
+            changed[1] ^= 1;
+            for bad in [&changed[..], &good[1..]] {
+                fs::write(&path, bad).unwrap();
+                assert!(verify(&out, &pinned, 1000).is_err(), "{name}");
+            }
+            fs::remove_file(&path).unwrap();
+            assert!(verify(&out, &pinned, 1000).is_err(), "{name} missing");
+            fs::write(&path, good).unwrap();
+        }
+        verify(&out, &pinned, 1000).unwrap();
+    }
+    #[test]
+    fn signing_pin_guards() {
         let public = [3; 32];
-        let key = |public_key| release::ReleaseKey {
+        let key = |public_key| ReleaseKey {
             label: "production".into(),
             public_key,
         };
-        let fixture: Vec<release::ReleaseKey> =
+        let fixture: Vec<ReleaseKey> =
             serde_json::from_str(include_str!("../../fixtures/releases/keys.json")).unwrap();
         assert_eq!(
-            publish_key_allowed(&[], &public).unwrap_err(),
+            signing_key_allowed(&[], &public).unwrap_err(),
             "no release key pinned"
         );
         assert_eq!(
-            publish_key_allowed(&fixture, &public).unwrap_err(),
-            "publish refuses fixture public key in pinned set"
+            signing_key_allowed(&fixture, &public).unwrap_err(),
+            "refusing the fixture public key in pinned set"
         );
         let mut mixed = fixture;
         mixed.push(key(release::hex(&public)));
         assert_eq!(
-            publish_key_allowed(&mixed, &public).unwrap_err(),
-            "publish refuses fixture public key in pinned set"
+            signing_key_allowed(&mixed, &public).unwrap_err(),
+            "refusing the fixture public key in pinned set"
         );
         assert_eq!(
-            publish_key_allowed(&[key(release::hex(&[4; 32]))], &public).unwrap_err(),
-            "publish requires a pinned production public key"
+            signing_key_allowed(&[key(release::hex(&[4; 32]))], &public).unwrap_err(),
+            "sign with a pinned production key"
         );
-        publish_key_allowed(&[key(release::hex(&public))], &public).unwrap();
+        signing_key_allowed(&[key(release::hex(&public))], &public).unwrap();
         // The real production pin list allows only the owner's key.
-        let pinned: Vec<release::ReleaseKey> = serde_json::from_str(release::KEYS).unwrap();
+        let pinned: Vec<ReleaseKey> = serde_json::from_str(release::KEYS).unwrap();
         let owner = release::unhex(&pinned[0].public_key).unwrap();
-        publish_key_allowed(&pinned, &owner).unwrap();
+        signing_key_allowed(&pinned, &owner).unwrap();
         let fixture_public =
             release::unhex("8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c")
                 .unwrap();
         assert_eq!(
-            publish_key_allowed(&pinned, &fixture_public).unwrap_err(),
-            "publish requires a pinned production public key"
+            signing_key_allowed(&pinned, &fixture_public).unwrap_err(),
+            "sign with a pinned production key"
+        );
+    }
+    #[test]
+    fn signing_needs_evidence_or_a_recorded_reason() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key = tmp.path().join("key");
+        run(&[
+            "keygen".into(),
+            "--out".into(),
+            key.to_str().unwrap().into(),
+        ])
+        .unwrap();
+        let key = load_key(&key).unwrap();
+        let pinned = [ReleaseKey {
+            label: "temporary".into(),
+            public_key: release::hex(key.public_key().as_ref()),
+        }];
+        let manifest = include_bytes!("../../fixtures/releases/good.json");
+        fs::write(tmp.path().join("manifest.json"), manifest).unwrap();
+        fs::write(tmp.path().join(evidence::FILE), r#"{"runs":[]}"#).unwrap();
+        let error = sign(tmp.path(), &key, &pinned, None).unwrap_err();
+        assert!(error.contains("gate did not run"), "{error}");
+        assert!(!tmp.path().join("manifest.json.sig").exists());
+        sign(tmp.path(), &key, &pinned, Some("a test")).unwrap();
+        let signature = fs::read_to_string(tmp.path().join("manifest.json.sig")).unwrap();
+        release::verify_with(&pinned, manifest, &signature).unwrap();
+        assert!(
+            fs::read_to_string(tmp.path().join(evidence::FILE))
+                .unwrap()
+                .contains("a test")
         );
     }
     #[test]

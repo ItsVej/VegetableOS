@@ -267,6 +267,7 @@ fn read_only_claim_refuses_and_readback_failure_is_fatal() {
     let mut torn = expected.to_vec();
     torn[50000..].fill(0);
     assert!(media::fat::config(&torn).is_err());
+    assert!(media::fat::mounted_config(&torn).is_err());
     let mut failed_read = std::io::Cursor::new(vec![0; 32]);
     assert!(media::verify_replacement(&mut failed_read, &partition, &expected).is_err());
 }

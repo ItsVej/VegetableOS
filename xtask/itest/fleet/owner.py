@@ -53,15 +53,22 @@ class Owner:
         self.release_public = self.release.public_key().public_bytes(
             serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
 
-    def sign_release(self, tag, digest):
+    def sign_release(self, tag, digest, iso=None, veg=None):
         """A signed release of an image in the bench registry, as `cargo xtask release` writes it."""
-        size = 1
+        size, checksum = 1, "0" * 64
+        if iso:
+            size = iso.stat().st_size
+            with iso.open("rb") as file:
+                checksum = hashlib.file_digest(file, "sha256").hexdigest()
+        url, platform = f"https://github.com/ItsVej/VegetableOS/releases/download/{tag}", "x86_64-unknown-linux-musl"
+        cli = {"cli": [{"platform": platform, "size": len(veg), "sha256": hashlib.sha256(veg).hexdigest(),
+                        "url": f"{url}/veg-{platform}"}]} if veg else {}
         manifest = json.dumps({
-            "format": 1, "tag": tag, "commit": "0" * 40,
-            "iso": {"name": "vegetableos-live.iso", "size": size, "sha256": "0" * 64,
-                    "url": f"https://github.com/ItsVej/VegetableOS/releases/download/{tag}/vegetableos-live.iso"},
+            "format": 2 if cli else 1, "tag": tag, "commit": "0" * 40,
+            "iso": {"name": "vegetableos-live.iso", "size": size, "sha256": checksum,
+                    "url": f"{url}/vegetableos-live.iso"},
             "image": {"ref": f"ghcr.io/itsvej/vegetableos:{tag}", "digest": digest},
-            "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, separators=(",", ":"))
+            "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **cli}, separators=(",", ":"))
         return manifest, self.release.sign(manifest.encode()).hex()
 
     def phone(self):

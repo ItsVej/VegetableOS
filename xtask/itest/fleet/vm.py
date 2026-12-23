@@ -40,7 +40,8 @@ def lan_up():
     run("ip", "link", "set", "br0", "up")
     return subprocess.Popen(
         ["dnsmasq", "--keep-in-foreground", "--user=root", "--interface=br0", "--bind-interfaces",
-         "--no-resolv", "--no-hosts", f"--address=/{PUSH_SERVICE}/{LAN}.1", f"--dhcp-range={LAN}.50,{LAN}.99,12h",
+         "--no-resolv", "--no-hosts", f"--address=/{PUSH_SERVICE}/{LAN}.1", f"--address=/pool.ntp.org/{LAN}.1",
+         f"--dhcp-range={LAN}.50,{LAN}.99,12h",
          "--dhcp-leasefile=/run/bench/leases", "--log-facility=/run/bench/dnsmasq.log",
          *[f"--dhcp-host=52:54:00:77:00:{n:02x},{LAN}.{n}" for n in range(10, 20)]])
 
@@ -159,6 +160,7 @@ class VM:
     def __init__(self, name, index, directory, memory=6144, cpus=4):
         self.name, self.index, self.dir = name, index, pathlib.Path(directory)
         self.memory, self.cpus = memory, cpus
+        self.hint = None  # The hub's address, for a machine inside a PC that hears no announcements.
         self.ip = f"{LAN}.{10 + index}"
         # vsock addresses are shared by the whole host, so derive them from this container's identity.
         seed = int.from_bytes(os.urandom(3), "big")
@@ -183,7 +185,11 @@ class VM:
             "-drive", f"if=none,id=root,format=qcow2,cache=none,discard=unmap,file={self.disk}",
             "-device", f"virtio-blk-pci,drive=root,serial=BENCH-{self.name.upper()}",
         ]
-        if network:
+        if network and self.hint:
+            args += ["-netdev", "user,id=lan,net=198.18.0.0/24,ipv6=off", "-device", "virtio-net-pci,netdev=lan",
+                     *credential("tmpfiles.extra", "d /run/vegetableos 0755 root root -\n"
+                                 f"f /run/vegetableos/hub-hint 0644 root root - {self.hint}\n")]
+        elif network:
             args += ["-netdev", f"tap,id=lan,ifname={tap},script=no,downscript=no",
                      "-device", f"virtio-net-pci,netdev=lan,mac=52:54:00:77:00:{10 + self.index:02x}"]
         else:
@@ -196,7 +202,7 @@ class VM:
         if self.running():
             raise BenchError(f"{self.name} is already running")
         tap = f"tap{self.index}"
-        if kwargs.get("network", True) and not pathlib.Path(f"/sys/class/net/{tap}").exists():
+        if kwargs.get("network", True) and not self.hint and not pathlib.Path(f"/sys/class/net/{tap}").exists():
             run("ip", "tuntap", "add", tap, "mode", "tap")
             run("ip", "link", "set", tap, "master", "br0", "up")
         self.channel.forget()
@@ -401,7 +407,7 @@ class Files:
         self.server.shutdown()
         self.server.server_close()
 
-    def _manifest(self, image):
+    def manifest(self, image):
         """The digest and content of an image's single manifest."""
         blob = self.images / image / "blobs"
         reference = json.loads((self.images / image / "index.json").read_text())["manifests"][0]["digest"]
@@ -412,7 +418,7 @@ class Files:
         return reference, manifest
 
     def digest(self, image):
-        return self._manifest(image)[0]
+        return self.manifest(image)[0]
 
     def derive(self, image, name, files):
         """The same image with some files replaced, as one more layer."""
@@ -428,9 +434,10 @@ class Files:
         with tarfile.open(fileobj=layer, mode="w") as tar:
             for path, text in files.items():
                 entry = tarfile.TarInfo(path)
-                entry.size, entry.mode, entry.mtime = len(text), 0o755, int(time.time())
-                tar.addfile(entry, io.BytesIO(text.encode()))
-        _, manifest = self._manifest(image)
+                data = text if isinstance(text, bytes) else text.encode()
+                entry.size, entry.mode, entry.mtime = len(data), 0o755, int(time.time())
+                tar.addfile(entry, io.BytesIO(data))
+        _, manifest = self.manifest(image)
         config = json.loads((layout / "blobs" / manifest["config"]["digest"].replace(":", "/")).read_text())
         blob = add(layer.getvalue())
         config["rootfs"]["diff_ids"].append(blob["digest"])

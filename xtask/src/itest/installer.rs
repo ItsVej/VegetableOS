@@ -1,5 +1,6 @@
 //! Containerized S1–S20c installer regression suite.
 use super::{SUITE_IMAGE, execute};
+use serde_json::json;
 use std::{fs, path::Path, process::Command};
 
 fn command(root: &Path, out: &Path, iso: &Path, owner: &str) -> Command {
@@ -122,7 +123,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if args == ["--dry-run"] {
         println!(
-            "Installer suite S1–S20c: S20-reinstall-existing-pool, S20b-reinstall-largest-wipe and S20c-reinstall-rule-wipe reinstall S18 with serial, largest+wipe and rule+wipe targets; assert live boot and zram swap with fstab-generator masked; prove old pool signatures are gone and installed lvm.conf has no live override; then reboot again to prove thin pool auto-activation. Bench Docker/KVM required; no VM started."
+            "Installer suite S1–S20c: S18b installs on a 120 GB disk with a 44 GiB root and a pool; S20-reinstall-existing-pool, S20b-reinstall-largest-wipe and S20c-reinstall-rule-wipe reinstall S18 with serial, largest+wipe and rule+wipe targets; assert live boot and zram swap with fstab-generator masked; prove old pool signatures are gone and installed lvm.conf has no live override; then reboot again to prove thin pool auto-activation. Bench Docker/KVM required; no VM started."
         );
         return Ok(());
     }
@@ -136,11 +137,23 @@ pub fn run(args: &[String]) -> Result<(), String> {
     };
     let out = super::directory(&root.join("target/itest/installer"), &root)?;
     let _lock = super::lock(&out)?;
+    // An interrupted run must not leave the previous one's result.
+    let record = out.join("result.json");
+    if record.exists() {
+        fs::remove_file(&record).map_err(|e| e.to_string())?;
+    }
     super::directory(&root.join("target/image"), &root)?;
     let iso = match iso {
         Some(iso) => iso,
         None => super::iso_path(&root, args)?,
     };
+    let input = fs::File::open(&iso).map_err(|e| e.to_string())?;
+    let mut run = json!({
+        "drill": "installer",
+        "iso": veg_common::release::checksum(input)?.1,
+        "commit": super::commit(&root)?,
+        "started": super::output(Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]))?,
+    });
     // S12b/d are Phase 1 primitives, independent of the Phase 8 join protocol.
     let primitives = Command::new("cargo")
         .current_dir(&root)
@@ -195,6 +208,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     );
     let result = execute(&mut command(&root, &out, &iso, &owner));
     println!("Installer results and logs: {}", out.display());
+    run["result"] = if result.is_ok() { "pass" } else { "fail" }.into();
+    fs::write(record, format!("{run:#}\n")).map_err(|e| e.to_string())?;
     result
 }
 

@@ -11,6 +11,13 @@ export class ReleaseVerificationError extends Error {
   }
 }
 
+/** A release holds the ISO in parts, `vegetableos-live.iso.part0` and up. The checksum covers them joined. */
+export function joinIso(files: FormDataEntryValue[]): File | undefined {
+  const parts = files.filter((f): f is File => f instanceof File && f.size > 0);
+  parts.sort((a, b) => a.name.localeCompare(b.name));
+  return parts.length > 1 ? new File(parts, "vegetableos-live.iso") : parts[0];
+}
+
 const hex = (v: Uint8Array) => Array.from(v, (b) => b.toString(16).padStart(2, "0")).join("");
 function unhex(value: string): Uint8Array<ArrayBuffer> {
   if (!/^(?:[0-9a-f]{2})+$/.test(value))

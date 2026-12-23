@@ -116,9 +116,12 @@ impl SshTransport for SystemSshTransport {
         }
         cmd.arg(hub);
         cmd.args(remote_args);
-        if stdin.is_some() {
-            cmd.stdin(std::process::Stdio::piped());
-        }
+        // Without input, ssh would take what the owner types for the next question.
+        cmd.stdin(if stdin.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        });
         cmd.stdout(std::process::Stdio::piped());
 
         let mut child = cmd.spawn().map_err(|e| format!("cannot spawn ssh: {e}"))?;

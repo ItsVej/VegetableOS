@@ -586,12 +586,22 @@ pub fn run() -> Result<()> {
     .map_err(|_| ERROR)?;
     // An adopted node never reopens adoption; it only re-applies its committed hostname.
     if settle_committed(&store, super::apply_hostname)? {
+        say_joined();
         return Ok(());
     }
     let pending = super::Pending::new()?;
+    say(&format!(
+        "waiting {}",
+        identity::digest_hex(&pending.public)
+    ));
     let mut backoff = 1;
+    if now()? < media.join.expires_at {
+        show_on_console(&identity::digest_hex(&pending.public));
+    }
     while now()? < media.join.expires_at {
         if connect_once(&media, &pending, &mut store).is_ok() {
+            say_joined();
+            let _ = std::fs::remove_file(JOINING);
             return Ok(());
         }
         let remaining = media.join.expires_at.saturating_sub(now()?);
@@ -601,9 +611,33 @@ pub fn run() -> Result<()> {
     // Commit is durable even when no ack ever flushed; the hub reconciles via telemetry.
     if settle_committed(&store, super::apply_hostname)? {
         eprintln!("adoption committed; hub ack unconfirmed");
+        say_joined();
+        let _ = std::fs::remove_file(JOINING);
         return Ok(());
     }
+    say("expired");
+    show_on_console("expired");
     Err(ERROR)
+}
+/// One line on the serial console, for the PC that this machine may run inside. Nothing here is
+/// secret, and `veg machine` waits for exactly these words.
+fn say(state: &str) {
+    eprintln!("vegetableos-join: {state}");
+}
+fn say_joined() {
+    let name = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
+    say(&format!("joined {}", name.trim()));
+}
+
+/// What the console tells an owner who is about to approve this machine: the fingerprint to compare
+/// in Canopy, or that the time to join is over.
+const JOINING: &str = "/run/vegetableos/joining";
+fn show_on_console(state: &str) {
+    let written = std::fs::create_dir_all("/run/vegetableos")
+        .and_then(|()| std::fs::write(JOINING, format!("{state}\n")));
+    if written.is_err() {
+        eprintln!("the console cannot show the state of joining the hub");
+    }
 }
 
 /// For an adopted node, re-apply the receipt's hostname (idempotent) and report success.
@@ -618,14 +652,20 @@ fn settle_committed(store: &Store, apply: impl FnOnce(&[u8]) -> Result<()>) -> R
     }
     Ok(true)
 }
-fn connect_once(media: &Media, pending: &super::Pending, store: &mut Store) -> Result<()> {
+fn joining_addresses(media: &Media) -> Result<Vec<std::net::SocketAddr>> {
+    if let Some(hub) = crate::fleet::hinted_hub() {
+        return Ok(vec![(hub, 443).into()]);
+    }
     let iface = crate::fleet::lan_interface()
         .map_err(|_| ERROR)?
         .ok_or(ERROR)?;
     let daemon = crate::fleet::lan_daemon(&iface).map_err(|_| ERROR)?;
     let addresses = discover(&daemon, &media.fleet_id, Duration::from_secs(4));
     daemon.shutdown().map_err(|_| ERROR)?;
-    let addresses = addresses?;
+    addresses
+}
+fn connect_once(media: &Media, pending: &super::Pending, store: &mut Store) -> Result<()> {
+    let addresses = joining_addresses(media)?;
     // Each retry reuses the boot service identity; the hub deduplicates uses.
     let socket = addresses
         .iter()

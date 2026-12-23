@@ -23,6 +23,36 @@ and container ownership labels prevent takeover of another checkout's VM, but
 do not serialize image builds across checkouts.
 The installer suite is trusted privileged tooling; review its scripts first.
 
+## Build the installer yourself
+
+Build on an x86-64 Linux computer with Git, Rustup, a C compiler and linker, Python
+3.11 or later, curl, Docker, mise and pnpm. The checkout has to be below
+`~/Projects/_agent-work/`:
+
+```sh
+mkdir -p ~/Projects/_agent-work
+git clone https://github.com/ItsVej/VegetableOS.git ~/Projects/_agent-work/VegetableOS
+cd ~/Projects/_agent-work/VegetableOS
+
+mise install
+mise run install
+mise exec -- cargo xtask template
+mise exec -- cargo xtask iso
+cargo build --locked --release -p veg-cli
+```
+
+This gives the generic installer `target/iso/vegetableos-live.iso`, without settings or
+secrets, and the command `target/release/veg`. Follow the [install guide](install.md)
+with both, naming your own file so that nothing is downloaded:
+
+```sh
+target/release/veg iso personalize --iso target/iso/vegetableos-live.iso
+```
+
+`veg iso add` and `veg recover stick` take `--iso` too. To use the CLI on a Mac, build it
+there with the same `cargo build` and copy the ISO over. See the
+[image guide](../image/README.md) for what is in the image.
+
 ## Commands
 
 ```sh
@@ -68,7 +98,7 @@ cargo xtask itest fleet drill --image=candidate update-bad-network
 cargo xtask itest fleet drill --image=candidate update-broken-hub update-broken-boot update-broken-member update-retried
 # The hub's disk dies; rebuild it from a member's copy and the recovery code, with power cuts during setup:
 cargo xtask itest fleet image candidate veg:dev --iso target/iso/vegetableos-live.iso
-cargo xtask itest fleet drill --image=candidate hub-rebuilt
+cargo xtask itest fleet drill --image=candidate hub-rebuilt pc-added
 # The owner's passkey is lost while a member is off; their SSH key makes a new one:
 cargo xtask itest fleet drill --image=candidate lost-passkey
 # A passkey that counts its uses must not restart the hub; a busy member must still answer:
@@ -88,6 +118,8 @@ cargo xtask itest fleet drill --image=candidate clean-restart
 cargo xtask itest fleet drill --to=candidate update-windows
 # The owner removes machines, and lets one back in; every certificate expired:
 cargo xtask itest fleet drill --image=candidate machine-removed machine-returns
+# These enrol their own fleet: a machine behind NAT, and one inside a Debian PC that `veg machine add` set up.
+cargo xtask itest fleet drill --image=candidate behind-nat pc
 # Three days of random faults, watching for leaks; the same seed repeats the same faults:
 SOAK_HOURS=72 SOAK_SEED=72 cargo xtask itest fleet drill --image=candidate soak
 ```

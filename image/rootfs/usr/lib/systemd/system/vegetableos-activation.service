@@ -14,7 +14,7 @@ Type=oneshot
 ExecStart=/bin/sh -c 'grep -qx node /etc/vegetableos/role || exit 0; exec /usr/bin/veg-node activate'
 Restart=on-failure
 RestartSec=30
-ExecStartPost=/usr/bin/systemctl --no-block start vegetableos-fleet-agent.service vegetableos-model-relay.service
+ExecStartPost=/usr/bin/systemctl --no-block start vegetableos-fleet-agent.service vegetableos-model-relay.service vegetableos-workspace-template.service
 UMask=0077
 RemainAfterExit=yes
 

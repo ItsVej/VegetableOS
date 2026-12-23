@@ -315,22 +315,6 @@ instead of 25% plus 32 MiB. The ESP is read-only and sized for its fixed payload
 CD-ROM/USB firmware boots verify the smaller ESP. The build logs report squashfs
 and OCI compression times, component sizes and ESP payload/allocation bytes.
 
-### Measured size
-
-| Measurement | T11 before | T12 after |
-| --- | ---: | ---: |
-| Docker-reported image bytes | 4,242,134,330 | 3,297,168,075 |
-| OCI layers | 71 | 64 |
-| ISO bytes | 2,892,953,600 | 2,031,865,856 |
-| ISO GiB | 2.694 | 1.892 |
-| Installed generic initramfs bytes | 109,007,715 | 105,943,937 |
-| Enabled unit files | 52 | 44 |
-
-The measured ISO is 110.3 MiB under 2 GiB. Whether that meets the
-plan's “well under” target is a founder decision. Repeat the image and ISO builds and the
-full installer suite when changing packaging, compression or the boot path;
-use the same QEMU profile and fresh installations for timing comparisons.
-
 ## Generic live installer ISO (Docker only)
 
 Founder decision, 2026-10-27: a tiny Rust installer, **no Anaconda and no Python
@@ -433,7 +417,7 @@ lsblk --json --bytes --paths --tree --output NAME,TYPE,SIZE,SERIAL,FSTYPE,PTTYPE
   used after the same re-check. If poweroff itself
   fails, the installer stays stopped forever. Dry runs never write or power off.
 
-After selection, the invocation on disks >= 167 GiB (default sizing) is:
+After selection, the invocation on a disk of 167 GiB or more is (44G from 111 GiB):
 
 ```sh
 bootc install to-disk --wipe --bootloader systemd --filesystem ext4 \
@@ -592,7 +576,9 @@ probes under these restrictions; see the task evidence for before/after exposure
 | `install_time` | Unix seconds from the installed root filesystem’s birth time; null if unsupported |
 | `pools` | Thin pools only: `name` (VG/LV), `size_bytes`, `data_percent`, `metadata_percent`; empty array means not configured only when `lvm_ok` is true |
 | `pool_setup`, `tunnel_setup` | Allowlisted, secret-free automatic setup results, including refusal reasons |
-| `firstboot` | `not-configured`, `ok`, or `failed:<step>`; steps are `interrupted`, `config`, `config-permissions`, `write`, `owner-keys`, `hostname`, `hub-init`, `adoption`, `cleanup`, `command`, `result`. An unrecognised result becomes `failed:result`; a pending config without a result is `failed:interrupted` |
+| `firstboot` | `not-configured`, `ok`, or `failed:<step>`, where the step is a fixed name of lowercase letters and dashes. Anything else becomes `failed:result`; a pending config without a result is `failed:interrupted` |
+| `setup_resumes` | Whether an interrupted setup starts again on the next start |
+| `virtualisation` | Whether the kernel can run virtual machines (`/sys/class/misc/kvm`) |
 | `tunnel_access` | Local state: `not-configured`, `awaiting-owner-access-check`, or `acknowledged`; never proof of remote policy or connectivity |
 | `node_role` | First line of `/etc/vegetableos/role`, a maximum 48-character ASCII identifier (`A-Z a-z 0-9 _ -`), otherwise `unassigned` |
 
@@ -736,7 +722,7 @@ trailing padding as an additional `Gap1` GPT entry; it is preserved too. Partiti
 ESP used for both El Torito and USB firmware boot. The ISO volume boundary
 includes both appended partitions. `veg iso personalize` discovers partition 3
 through the checksummed GPT and changes only that range; all boot metadata stays
-byte-identical. See [personalised install media](../docs/personalised-install.md)
+byte-identical. See the [installer reference](../docs/personalised-install-reference.md)
 for the wizard, schema, security precautions and deterministic FAT byte contract.
 
 ## Personal install and first boot
@@ -764,23 +750,23 @@ hub init and compares the generated config. A match writes the byte-identical
 `ACCESS-POLICY-VERIFIED` and enables the tunnel; absent or mismatched verification
 leaves it off with a secret-free console reason. Later byte changes invalidate
 the acknowledgement. No setup API token enters the hub. See
-[personalised installation](../docs/personalised-install.md) for lifecycle,
+the [installer reference](../docs/personalised-install-reference.md) for lifecycle,
 recovery and read-only media limitations. Node adoption remains Phase 8 work.
 
 ## Installed root and workspace pool (#VOBP3T10)
 
-The live installer uses bootc 1.17.1's supported `install to-disk --root-size
-100G` on disks >= 167 GiB. After bootc finalizes and unmounts the target, it
+The live installer uses bootc 1.17.1's supported `install to-disk --root-size`,
+with 100G on disks of at least 167 GiB and 44G from 111 GiB. After bootc finalizes and unmounts the target, it
 verifies the BIOS/ESP/root GPT layout and ext4 root, then appends a Linux LVM partition
 named `vegetableos-pool` using sfdisk. Read-back requires unchanged BIOS/ESP/root
-entries, the exact root size, a pool of at least 64 GiB filling the free tail,
+entries, the exact root size, a pool that fills the free tail,
 and no filesystem/PV signatures. Identity is checked against the selected disk;
 an unexpected layout aborts rather than shrinking, formatting or repairing it.
 The 3 GiB boot/alignment allowance makes the threshold conservative. The boot
 path remains UEFI with systemd-boot; bootc also allocates its 1 MiB BIOS-type
 GPT entry.
 
-Supported disks from 64 GiB to below the threshold install with a whole-disk OS
+Disks from 64 to 111 GiB install with a whole-disk OS
 root and **no workspace pool**, reported on screen and serial. Personal configs
 can set a strict versioned root size; the threshold follows that size. Details:
 [personalised installation](../docs/personalised-install-reference.md#root-and-workspace-pool-sizing).
@@ -792,7 +778,8 @@ whole-disk installs require a deliberate reinstall or separate storage, not an
 update-time repartition.
 
 Installer S18 boots a 200 GiB target (100 GiB root, roughly 98 GiB blank pool),
-provisions twice without a device path and checks admission. S19 boots a 64 GiB
+provisions twice without a device path and checks admission. S18b does the same on
+a 120 GB disk with a 44 GiB root. S19 boots a 64 GiB
 target and checks the no-pool report and refusal. S1–S17 remain in the suite.
 
 ### Owner account and operator shell (decision 55)

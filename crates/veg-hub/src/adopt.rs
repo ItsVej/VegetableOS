@@ -493,6 +493,17 @@ impl Hub {
             })
             .collect()
     }
+    /// Whether a machine runs inside a PC that its owner keeps using.
+    pub(crate) fn inside_a_pc(&self, node: &str) -> bool {
+        self.db
+            .query_row(
+                "SELECT json_extract(record,'$.disk_serial') FROM machines
+                 WHERE 'node-' || substr(fingerprint,1,58)=?1",
+                [node],
+                |r| r.get::<_, String>(0),
+            )
+            .is_ok_and(|serial| serial.starts_with(veg_common::PC_DISK))
+    }
     pub(crate) fn enrolled(&self) -> Result<Vec<String>> {
         let mut stmt = self
             .db

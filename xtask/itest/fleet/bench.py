@@ -12,10 +12,11 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
 import drills
-from fleet import Fleet
+from fleet import Fleet, inside
 from vm import BenchError, log, wait
 
 WORK = pathlib.Path("/work")
+INSTALLED_FROM = WORK / "installed" / "stick.img"  # Every release leaves its stick there.
 
 
 def prepare():
@@ -37,11 +38,14 @@ def prepare():
 
 
 def create():
+    if INSTALLED_FROM.exists() and inside(INSTALLED_FROM) != inside(WORK / "stick.img"):
+        raise BenchError("installed/ holds machines from another installer; remove installed/ and base/ first")
     fleet = Fleet(WORK / "installed")
     try:
         fleet.install(WORK / "stick.img")
         fleet.move(WORK / "base")
         fleet.create(WORK / "installed")
+        fleet.stop()
         (WORK / "base" / "ready").write_text(time.strftime("%F %T"))
     finally:
         fleet.close()
@@ -64,15 +68,25 @@ def settled(vm):
 def drill(name, image=None, target=None):
     work = WORK / "drills" / f"{name}-{image or 'base'}"
     work.mkdir(parents=True, exist_ok=True)
-    fleet = Fleet.from_base(WORK / "base", work)
-    started, record = time.time(), {"drill": name, "image": image or "base", "started": time.strftime("%FT%TZ", time.gmtime())}
+    members = drills.NEW.get(name)  # Machines that have never started, instead of an enrolled fleet.
+    new = members is not None
+    fleet = Fleet(work, members) if new else Fleet.from_base(WORK / "base", work)
+    (work / "result.json").unlink(missing_ok=True)  # An interrupted run must not leave the previous one's result.
+    started, record = time.time(), {"drill": name, "image": image or "base", "commit": os.environ.get("COMMIT"),
+                                    "started": time.strftime("%FT%TZ", time.gmtime())}
     try:
-        fleet.target = target or image
+        # Every other drill tests the image that the machines run.
+        fleet.target = target or image if name.startswith("update") else image
         if fleet.target:
             record["digest"] = fleet.files.digest(fleet.target)
-        fleet.start()
-        if image:
-            fleet.update(image)
+        if name.startswith("update") and not image:
+            record["from"] = inside(INSTALLED_FROM)[1]
+            if fleet.target and record["from"] == fleet.files.manifest(fleet.target)[1]["config"]["digest"]:
+                raise BenchError("the machines already run this image; make them from an older installer")
+        if not new:
+            fleet.start()
+            if image:
+                fleet.update(image)
         record["measured"] = drills.ALL[name](fleet)
         for vm in fleet.vms:  # A fleet that reports can still have a service that does not work.
             if fleet.target and vm.running() and fleet.hub.running():  # Without the hub, reports fail.
@@ -83,6 +97,8 @@ def drill(name, image=None, target=None):
         record.update(result="fail", reason=str(error))
     finally:
         fleet.close()
+    if fleet.iso:
+        record["iso"] = fleet.iso
     record["seconds"] = round(time.time() - started)
     (work / "result.json").write_text(json.dumps(record, indent=2) + "\n")
     if record["result"] == "pass":

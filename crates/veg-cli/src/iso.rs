@@ -4,19 +4,28 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::Path,
 };
-use veg_common::install_config::{InstallConfig, fleet::MediaConfig};
+use veg_common::install_config::{InstallConfig, Storage, fleet::MediaConfig};
+pub(crate) mod add;
 mod device;
 use zeroize::Zeroizing;
 
 use crate::fat;
 mod github;
 pub(crate) mod wizard;
-use std::sync::atomic::{AtomicBool, Ordering};
-static INTERRUPTED: AtomicBool = AtomicBool::new(false);
-fn install_interrupt_handler() -> Result<(), String> {
-    ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed)).map_err(|e| e.to_string())
+use std::sync::{
+    Arc, LazyLock,
+    atomic::{AtomicBool, Ordering},
+};
+static INTERRUPTED: LazyLock<Arc<AtomicBool>> = LazyLock::new(Arc::default);
+/// Ctrl-C asks the running step to stop cleanly. Calling this twice is harmless.
+pub(crate) fn install_interrupt_handler() -> Result<(), String> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    for signal in [SIGHUP, SIGINT, SIGTERM] {
+        signal_hook::flag::register(signal, Arc::clone(&INTERRUPTED)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
-fn check_interrupted() -> Result<(), String> {
+pub(crate) fn check_interrupted() -> Result<(), String> {
     if INTERRUPTED.load(Ordering::Relaxed) {
         Err("Setup cancelled. No partial ISO was kept.".into())
     } else {
@@ -24,11 +33,18 @@ fn check_interrupted() -> Result<(), String> {
     }
 }
 /// Which settings an installer understands, as image/build-live-iso.sh writes it.
-const INSTALLER: u32 = 3;
+const INSTALLER: u32 = 4;
 /// Where an ISO names its application: the primary volume descriptor.
 const APPLICATION: u64 = 16 * 2048 + 574;
-fn validate_input(path: &Path) -> Result<(), String> {
+pub(crate) fn validate_input(path: &Path) -> Result<(), String> {
     let mut source = File::open(path).map_err(|e| e.to_string())?;
+    check_installer(&mut source)?;
+    let partition = locate(&mut source)?;
+    read_config(&mut source, &partition)?;
+    Ok(())
+}
+/// This installer understands the settings that this command writes.
+pub(crate) fn check_installer(source: &mut File) -> Result<(), String> {
     let mut application = [0; 128];
     source
         .seek(SeekFrom::Start(APPLICATION))
@@ -43,8 +59,6 @@ fn validate_input(path: &Path) -> Result<(), String> {
             "This installer is older than your veg command. Use both from the same release.".into(),
         );
     }
-    let partition = locate(&mut source)?;
-    read_config(&mut source, &partition)?;
     Ok(())
 }
 fn parent(path: &Path) -> &Path {
@@ -52,19 +66,10 @@ fn parent(path: &Path) -> &Path {
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."))
 }
-fn save_config(path: &Path, text: &str) -> Result<(), String> {
-    let mut temp = tempfile::NamedTempFile::new_in(parent(path)).map_err(|e| e.to_string())?;
-    temp.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    temp.as_file().sync_all().map_err(|e| e.to_string())?;
-    check_interrupted()?;
-    temp.persist_noclobber(path)
-        .map_err(|e| e.error.to_string())?;
-    Ok(())
-}
-pub const USAGE: &str = "usage: veg iso personalize [--iso <generic>] [--config <vegos.toml>] [--hub-block <hub.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--fleet] [--plain] [--force-wipe] | veg iso inspect <iso> | veg iso scrub [--full] <device|iso>";
+pub const USAGE: &str = "usage: veg iso personalize [--iso <installer>] [--config <vegos.toml>] [--hub-block <hub.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--plain] [--force-wipe] | veg iso add [--iso <installer>] [--out <file>] | veg iso inspect <iso> | veg iso scrub [--full] <device|iso>";
 #[cfg(test)]
 use veg_common::media::{BASIC_DATA, number};
-use veg_common::media::{Partition, locate, read_config};
+use veg_common::media::{Partition, locate, read_config, read_mounted_config};
 
 #[derive(serde::Deserialize)]
 struct Version {
@@ -106,7 +111,7 @@ fn load_config(path: &Path, hub: Option<&Path>) -> Result<Zeroizing<String>, Str
 pub(crate) fn preflight_config(text: &str, fleet: bool) -> Result<(), String> {
     let version: Version = toml::from_str(text).map_err(|_| "invalid config schema")?;
     if fleet && version.version != 2 {
-        return Err("--fleet needs a version 2 config. Drop --fleet for a single-machine stick, or create a fleet profile with veg iso personalize --fleet without --config.".into());
+        return Err("--fleet needs a version 2 config".into());
     }
     if version.version == 2 {
         let config: veg_common::install_config::fleet::FleetConfig =
@@ -268,7 +273,7 @@ fn personalize(
     }
     Ok(())
 }
-/// Where an installer comes from and goes to.
+/// Where an installer comes from and goes to. Without an ISO, `veg` downloads the newest.
 #[derive(Default)]
 pub(crate) struct Media<'a> {
     iso: Option<&'a Path>,
@@ -292,8 +297,8 @@ impl<'a> Media<'a> {
                 return Err(USAGE.into());
             }
         }
-        if media.iso.is_none() || media.out.is_none() && media.device.is_none() {
-            return Err("say which --iso to use, and --out or --device to write to".into());
+        if media.out.is_none() && media.device.is_none() {
+            return Err("say where to write to: --out or --device".into());
         }
         media.check_arguments()?;
         Ok(media)
@@ -327,8 +332,14 @@ impl<'a> Media<'a> {
         Ok(())
     }
     pub(crate) fn write(&self, text: &str) -> Result<(), String> {
-        let iso = self.iso.ok_or(USAGE)?;
         install_interrupt_handler()?;
+        let downloaded;
+        let iso = if let Some(iso) = self.iso {
+            iso
+        } else {
+            downloaded = crate::download::installer()?;
+            &downloaded
+        };
         if let Some(device) = self.device {
             return device::personalize(iso, text, device, self.erase.is_some());
         }
@@ -474,7 +485,7 @@ fn personalize_text_with_progress(
 
 fn next_steps(hostname: &str, code: &str) -> String {
     format!(
-        "Next: boot this stick on your machine. When it's done, open https://{hostname} and enter your setup code: {code}\nThis code is shown once. Keep it until you have signed in (expires in 14 days)."
+        "When the PC runs, open https://{hostname} and enter your setup code: {code}\nIt is shown once. Keep it until you have signed in (expires in 14 days)."
     )
 }
 fn verify_copy(
@@ -516,10 +527,10 @@ fn inspect(path: &Path) -> Result<(), String> {
     let size = file.metadata().map_err(|e| e.to_string())?.len();
     let p = veg_common::media::locate_device(&mut file, size)?;
     println!("VEGCONFIG: offset={} size={}", p.offset, p.size);
-    match read_config(&mut file, &p)? {
+    match read_mounted_config(&mut file, &p)? {
         None => println!(
             "Generic installer; no vegos.toml.\n{}",
-            veg_common::install_config::Storage::default().summary()
+            Storage::summary(None)
         ),
         Some(text) => match MediaConfig::parse(&text)? {
             MediaConfig::Single(c) => println!("{}", summary(&c)),
@@ -529,7 +540,10 @@ fn inspect(path: &Path) -> Result<(), String> {
                     "Install target: {}",
                     wizard::target_summary(&c.fleet.install.target)
                 );
-                println!("Storage: {}", c.fleet.install.storage.summary());
+                println!(
+                    "Storage: {}",
+                    Storage::summary(c.fleet.install.storage.as_ref())
+                );
                 for o in &c.fleet.overrides {
                     if let Some(storage) = &o.storage {
                         println!(
@@ -538,7 +552,7 @@ fn inspect(path: &Path) -> Result<(), String> {
                                 .as_deref()
                                 .or(o.dmi.as_deref())
                                 .unwrap_or("unknown"),
-                            storage.summary()
+                            Storage::summary(Some(storage))
                         );
                     }
                     if let Some(target) = &o.target {
@@ -614,7 +628,7 @@ fn summary(c: &InstallConfig) -> String {
         c.network.wifi.is_some(),
         c.cloudflare.is_some(),
         c.adoption.is_some(),
-        c.install.storage.summary()
+        Storage::summary(c.install.storage.as_ref())
     )
 }
 fn split_setup_args(args: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
@@ -666,10 +680,14 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     {
         return device::scrub(Path::new(if a == "--full" { b } else { a }), true);
     }
+    if args.first().is_some_and(|op| op == "add") {
+        return add::run(&args[1..]);
+    }
     if args.first().map(String::as_str) != Some("personalize") {
         return Err(USAGE.into());
     }
     let plain = args[1..].iter().any(|arg| arg == "--plain");
+    // Guided setup always makes a fleet stick; with --config this insists on one.
     let fleet = args[1..].iter().any(|arg| arg == "--fleet");
     let force_wipe = args[1..].iter().any(|arg| arg == "--force-wipe");
     if args[1..]
@@ -724,10 +742,16 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         }
     }
     if hub.is_some() && config.is_none() {
-        return Err("--hub-block requires --config; the wizard imports at Step 5".into());
+        return Err("--hub-block needs --config. Without --config, setup finds hub.toml in this folder by itself.".into());
     }
-    if config.is_some() && (iso.is_none() || (out.is_none() && device.is_none())) {
-        return Err(USAGE.into());
+    if config.is_some() && out.is_none() && device.is_none() {
+        return Err("say where to write to: --out or --device".into());
+    }
+    if config.is_none() {
+        if force_wipe {
+            return Err("--force-wipe requires --config".into());
+        }
+        wizard::check_terminal()?;
     }
     let media = Media {
         iso,
@@ -740,7 +764,17 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         preflight_config(&load_config(path, hub)?, fleet)?;
     }
     media.preflight()?;
-    crate::cloudflare::INLINE_ARGS.with(|a| a.borrow_mut().clone_from(&setup_args));
+    // Before any question or Cloudflare change, so a failed download costs no answers.
+    let downloaded;
+    let iso = if let Some(iso) = iso {
+        iso
+    } else {
+        downloaded = crate::download::installer()?;
+        &downloaded
+    };
+    if let Some(path) = device {
+        device::preflight(path, Some(iso))?;
+    }
     install_interrupt_handler()?;
     let generated;
     if let Some(config_path) = config
@@ -762,32 +796,29 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             if fleet && !is_fleet {
                 return Err("--fleet needs a version 2 config".into());
             }
-            device::personalize(iso.ok_or(USAGE)?, &text, device, erase.is_some())
+            device::personalize(iso, &text, device, erase.is_some())
         } else {
-            personalize(
-                iso.ok_or(USAGE)?,
-                config,
-                out.ok_or(USAGE)?,
-                fleet,
-                hub,
-                force_wipe,
-            )
+            personalize(iso, config, out.ok_or(USAGE)?, fleet, hub, force_wipe)
         }
     } else {
-        if force_wipe {
-            return Err("--force-wipe requires --config".into());
-        }
-        wizard::run(iso, out, plain, fleet, device, erase.is_some(), &setup_args)
+        wizard::run(iso, out, plain, device, erase.is_some(), &setup_args)
             .map_err(|e| e.to_string())
     }
 }
 #[cfg(test)]
 mod tests;
 
-// The CLI targets Linux; use the native UTC formatter without another library.
+// The system's own formatter, without another library. GNU and macOS spell it differently.
 pub(crate) fn utc_date(seconds: u64) -> String {
+    let time = if cfg!(target_os = "macos") {
+        ["-r".into(), seconds.to_string()]
+    } else {
+        ["-d".into(), format!("@{seconds}")]
+    };
     std::process::Command::new("date")
-        .args(["-u", "-d", &format!("@{seconds}"), "+%Y-%m-%d %H:%M UTC"])
+        .arg("-u")
+        .args(time)
+        .arg("+%Y-%m-%d %H:%M UTC")
         .output()
         .ok()
         .filter(|o| o.status.success())

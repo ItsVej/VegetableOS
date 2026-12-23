@@ -6,11 +6,15 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc::RecvTimeoutError,
+    },
     time::Duration,
 };
 
-use veg_common::install_config::fleet::MediaConfig;
+use veg_common::install_config::{Storage, fleet::MediaConfig};
 use veg_install::{
     Device, Snapshot, boot_device, firstboot, parse_cmdline, select, select_fleet, select_target,
 };
@@ -29,15 +33,16 @@ const DEFAULT_ABORT_WAIT: u64 = 600;
 
 /// Set immediately before bootc runs: from then on the disk may have been modified.
 static WRITE_STARTED: AtomicBool = AtomicBool::new(false);
-/// Set once a disk was selected; the `veg.disk` hint only helps for selection failures.
+/// Set once a disk was selected.
 static SELECTED: AtomicBool = AtomicBool::new(false);
-/// Set just before selection runs; together with `SELECTED` it scopes the `veg.disk` hint.
+/// Set just before selection runs; together with `SELECTED` it scopes the advice on choosing a disk.
 static SELECTING: AtomicBool = AtomicBool::new(false);
 /// Only a confirmed live installer (booted with `veg.install`) writes to the screen, waits
 /// and powers off. A bare invocation on a dev host never does.
-static HUB_CLAIMED: AtomicBool = AtomicBool::new(false);
-static PERSONALISED: AtomicBool = AtomicBool::new(false);
 static LIVE: AtomicBool = AtomicBool::new(false);
+static HUB_CLAIMED: AtomicBool = AtomicBool::new(false);
+/// How the owner makes a new stick of the kind that this PC started from; unset for a generic one.
+static NEW_STICK: Mutex<Option<&str>> = Mutex::new(None);
 
 /// A run is live only without `--dry-run` *and* when the kernel cmdline carries `veg.install`.
 fn is_live(args: &[String], cmdline: &str) -> bool {
@@ -64,6 +69,31 @@ fn execute(command: &mut Command) -> Result<(), String> {
     } else {
         Err(format!("{command:?} failed: {status}"))
     }
+}
+
+/// bootc reports to the serial port only, so the screen says that the work goes on.
+fn install(command: &mut Command) -> Result<(), String> {
+    log(
+        "installing now. This takes a while. Do not turn this PC off: it turns itself off when it is done.",
+    );
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let clock = std::thread::spawn(move || {
+        let show = |text: &str| {
+            if let Ok(mut screen) = OpenOptions::new().write(true).open("/dev/tty0") {
+                let _ = screen.write_all(text.as_bytes());
+            }
+        };
+        let mut minutes = 0;
+        while finished.recv_timeout(Duration::from_mins(1)) == Err(RecvTimeoutError::Timeout) {
+            minutes += 1;
+            show(&format!("\rStill installing after {minutes} min. "));
+        }
+        show("\n");
+    });
+    let result = execute(command);
+    drop(done);
+    let _ = clock.join();
+    result
 }
 
 /// `veg.abort_wait=<seconds>` (tests use 0); malformed values fall back to the default.
@@ -158,8 +188,76 @@ fn thunderbolt_attached(devices: &Path) -> std::io::Result<bool> {
     Ok(false)
 }
 
-const RAID_HINT: &str = "A storage controller is in RAID mode. Older Intel RST \"RAID On\" modes hide \
-     NVMe disks from Linux; set SATA/NVMe Operation to AHCI in the firmware setup and boot this medium again.";
+const RAID_HINT: &str = " If a drive is missing from the list: a storage controller is in RAID mode, which can hide \
+     drives. Set SATA/NVMe Operation to AHCI in the firmware setup and start from this stick again.";
+const VIRTUALISATION_OFF: &str = "WARNING: virtualisation is off, so this PC cannot run workspaces yet. After the install, \
+     open the firmware setup (often F2 or Del while the PC starts) and turn on Intel VT-x or AMD SVM.";
+
+const PERSONALIZE: &str = "run `veg iso personalize` on your own computer, choose the disk to erase by its serial number \
+     from the list below";
+/// A stick that brings back a hub or adds a PC must be replaced by one that does the same.
+const fn new_stick(config: &MediaConfig) -> &'static str {
+    match config {
+        MediaConfig::Fleet(c) if c.restore.is_some() => {
+            "run `veg recover stick` on your own computer again, with --wipe-disk and the serial number of \
+             the disk to erase from the list below"
+        }
+        MediaConfig::Fleet(c) if c.claim.is_some() => {
+            "run `veg iso add` on your own computer, choose the disk to erase by its serial number from the \
+             list below"
+        }
+        _ => PERSONALIZE,
+    }
+}
+
+/// What the owner can do about an error that does not say so itself.
+fn advice(drives: &str, new_stick: Option<&str>) -> String {
+    let set = |flag: &AtomicBool| flag.load(Ordering::SeqCst);
+    if let (true, Some(again)) = (set(&HUB_CLAIMED), new_stick) {
+        format!(
+            "a stick can set up a hub only once, so {again}, and start this PC from the new stick."
+        )
+    } else if set(&SELECTING) && !set(&SELECTED) {
+        let usable = |line: &str| line.ends_with(": empty") || line.ends_with(": holds data");
+        let mut text = if !drives.lines().any(usable) {
+            "check that a drive of 64 GiB or more is connected and shows in the firmware setup (often F2 or \
+             Del while the PC starts), then start this PC from the stick again."
+                .into()
+        } else if let Some(again) = new_stick {
+            format!("{again}, and start this PC from the new stick.")
+        } else {
+            "to choose the disk yourself, start this PC from the stick again, press `e` in the boot \
+             menu, add veg.disk=<serial> to the end of the line and press Enter. That erases the disk."
+                .into()
+        };
+        if raid_mode_storage(Path::new("/sys/bus/pci/devices")) {
+            text.push_str(RAID_HINT);
+        }
+        text
+    } else {
+        "start this PC from the stick again. If it stops at the same point, write the stick again. If that \
+         does not help, report the problem with a photo of this screen."
+            .into()
+    }
+}
+
+/// The last thing on the screen: what happened, what to do, and whether a disk was touched.
+fn stopped(error: &str, advice: &str, drives: &str, written: bool) -> String {
+    let error = error.split("\nCandidate disks:").next().unwrap_or(error);
+    let error = if error.contains("What to do: ") {
+        error.to_owned()
+    } else {
+        format!("{error}\nWhat to do: {advice}")
+    };
+    let state = if written {
+        "The selected disk MAY HAVE BEEN MODIFIED."
+    } else {
+        "Nothing was written."
+    };
+    format!(
+        "INSTALLATION STOPPED\n\nWhat happened: {error}\n\nDisks in this PC:{drives}\n\n{state}"
+    )
+}
 
 /// A PCI mass-storage controller of class RAID (0x0104xx) not driven by Intel
 /// VMD, as older firmware "RAID On" (RST `NVMe` remapping) presents it. VMD shares
@@ -269,7 +367,7 @@ fn install_command(name: &str, root_gib: Option<u64>) -> Command {
 }
 
 #[allow(clippy::too_many_lines)] // Keep validation and destructive write ordering together.
-fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
+fn run(args: &[String], candidates: &mut String, drives: &mut String) -> Result<(), String> {
     let dry_run = args.first().is_some_and(|a| a == "--dry-run");
     let (json, cmdline) = if dry_run {
         let [_, snapshot_flag, path, cmdline_flag, cmdline] = args else {
@@ -300,18 +398,16 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
     "(see the full disk snapshot in the journal and serial console)".clone_into(candidates);
     let snapshot = Snapshot::parse(&json).map_err(|e| e.to_string())?;
     *candidates = snapshot.candidates();
-    SELECTING.store(true, Ordering::SeqCst);
+    *drives = snapshot.drives();
     let serial = parse_cmdline(&cmdline).map_err(|e| e.to_string())?;
     let boot = if dry_run {
         None
     } else {
         Some(boot_device(&snapshot).map_err(|e| e.to_string())?.clone())
     };
-    // Config read errors are personalised failures as well; never suggest
-    // overriding config policy with a generic kernel argument.
-    PERSONALISED.store(!dry_run, Ordering::SeqCst);
     let config = boot.as_ref().map(media::read).transpose()?.flatten();
-    PERSONALISED.store(config.is_some(), Ordering::SeqCst);
+    *NEW_STICK.lock().unwrap_or_else(PoisonError::into_inner) =
+        config.as_ref().map(|c| new_stick(&c.parsed));
     let dmi = fs::read_to_string("/sys/class/dmi/id/product_uuid").unwrap_or_default();
     let dmi = dmi.trim();
     let choose = |snapshot: &Snapshot| match (&config, &boot) {
@@ -321,6 +417,7 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
         },
         _ => select(snapshot, serial),
     };
+    SELECTING.store(true, Ordering::SeqCst);
     let disk = choose(&snapshot).map_err(|e| e.to_string())?;
     let storage = match (&config, &boot) {
         (Some(c), Some(boot)) => match &c.parsed {
@@ -328,12 +425,13 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
             MediaConfig::Fleet(c) => veg_install::fleet_override(&snapshot, c, dmi, &boot.name)
                 .map_err(|e| e.to_string())?
                 .and_then(|o| o.storage.clone())
-                .unwrap_or_else(|| c.fleet.install.storage.clone()),
+                .or_else(|| c.fleet.install.storage.clone()),
         },
-        _ => veg_common::install_config::Storage::default(),
+        _ => None,
     };
-    storage.validate()?;
-    let root_gib = storage.root_size(disk.size);
+    let storage = storage.as_ref();
+    storage.map_or(Ok(()), Storage::validate)?;
+    let root_gib = Storage::root_size(storage, disk.size);
     let config_target = match (&config, &boot) {
         (Some(c), Some(boot)) => Some(match &c.parsed {
             MediaConfig::Single(c) => &c.install.target,
@@ -372,22 +470,27 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
             }
         ))
     ));
-    log(&format!("Storage plan: {}", storage.summary()));
     if let Some(root) = root_gib {
         log(&format!(
-            "Reserving {root} GiB OS root; remaining space for blank vegetableos-pool. Pool setup runs automatically after boot"
+            "Storage plan: {root} GiB for the OS, about {} GiB for workspaces.",
+            (disk.size >> 30).saturating_sub(root + 2)
         ));
     } else {
-        log(
-            "NO workspace pool: disk too small for configured root + 64 GiB pool + 3 GiB boot headroom. Installing whole-disk OS root; workspaces unavailable until separate storage is provisioned.",
-        );
+        log(&format!(
+            "NO workspace pool: disk too small. The OS gets the whole disk, and this machine cannot run workspaces. Sizes: {}.",
+            Storage::summary(storage)
+        ));
     }
     SELECTED.store(true, Ordering::SeqCst);
-    log(&format!("Candidate disks: {candidates}"));
+    eprintln!("VegetableOS: Candidate disks: {candidates}");
     if dry_run {
         log(&format!("Selected {}", disk.name));
         println!("{}", disk.name);
         return Ok(());
+    }
+    // The kernel registers this device only when the processor and firmware allow virtual machines.
+    if !Path::new("/sys/class/misc/kvm").exists() {
+        log(VIRTUALISATION_OFF);
     }
     if !fs::metadata(format!("{LAYOUT}/index.json")).is_ok_and(|m| m.is_file() && m.len() > 0) {
         return Err(format!("missing or empty installation payload {LAYOUT}"));
@@ -471,8 +574,7 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
             }
             Ok(String::from_utf8_lossy(&output.stdout).into_owned())
         },
-    )
-    .map_err(|e| format!("{e}; target selection: {reason}"))?;
+    )?;
     // Brief kernel-enforced writable/exclusive probe, closed before bootc.
     drop(
         rustix::fs::open(
@@ -515,7 +617,9 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
             )?;
             log("Fleet hub claimed: hub block erased; claim marker and identity readback verified");
         } else {
-            log("Fleet stick already claimed: installing node; waiting for hub and owner approval");
+            log(
+                "Fleet stick already claimed: installing node. This PC joins the hub this stick set up; it does not become a hub.",
+            );
         }
         handoff = Some(prepared.encode()?);
     }
@@ -527,7 +631,7 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
         disk.name, target
     ));
     WRITE_STARTED.store(true, Ordering::SeqCst);
-    execute(&mut command)?;
+    install(&mut command)?;
     let mut created_pool = None;
     if let Some(root) = root_gib {
         let installed = Snapshot::parse(&probe()?).map_err(|e| e.to_string())?;
@@ -584,7 +688,9 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
         )?;
     }
     drop(claim_guard);
-    log("installation complete. Remove the installer medium, then power the machine on.");
+    log(
+        "installation complete. Remove the installer medium, then power the machine on. This PC now turns itself off.",
+    );
     execute(Command::new("systemctl").arg("poweroff"))
 }
 
@@ -655,49 +761,35 @@ fn main() -> ExitCode {
         }
     }
     let mut candidates = "(probe unavailable)".into();
-    match run(&args, &mut candidates) {
+    let mut drives = "\n  not read yet".into();
+    match run(&args, &mut candidates, &mut drives) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
+            // Every detail goes to the journal and serial console; the screen gets the summary.
             // Selection errors carry the list; after selection it was already printed.
             if error.contains("Candidate disks:") || SELECTED.load(Ordering::SeqCst) {
-                log(&format!("installation aborted: {error}"));
+                eprintln!("VegetableOS: installation aborted: {error}");
             } else {
-                log(&format!(
-                    "installation aborted: {error}\nCandidate disks: {candidates}"
-                ));
-            }
-            if HUB_CLAIMED.load(Ordering::SeqCst) {
-                log(veg_install::fleet::RECOVERY);
-            }
-            if SELECTING.load(Ordering::SeqCst)
-                && !SELECTED.load(Ordering::SeqCst)
-                && raid_mode_storage(Path::new("/sys/bus/pci/devices"))
-            {
-                log(RAID_HINT);
+                eprintln!(
+                    "VegetableOS: installation aborted: {error}\nCandidate disks: {candidates}"
+                );
             }
             // Dry runs are always safe on a development host, including bad args.
             let live = LIVE.load(Ordering::SeqCst);
             if live {
+                let written = WRITE_STARTED.load(Ordering::SeqCst);
+                let new_stick = *NEW_STICK.lock().unwrap_or_else(PoisonError::into_inner);
+                log(&stopped(
+                    &error,
+                    &advice(&drives, new_stick),
+                    &drives,
+                    written,
+                ));
                 let wait = abort_wait(&fs::read_to_string("/proc/cmdline").unwrap_or_default());
                 if wait > 0 {
-                    let state = if WRITE_STARTED.load(Ordering::SeqCst) {
-                        "The selected disk MAY HAVE BEEN MODIFIED (bootc had started)."
-                    } else {
-                        "Nothing was written."
-                    };
-                    let hint = if SELECTED.load(Ordering::SeqCst)
-                        || !SELECTING.load(Ordering::SeqCst)
-                    {
-                        ""
-                    } else if PERSONALISED.load(Ordering::SeqCst) {
-                        " Update the install target in vegos.toml and personalise the medium again."
-                    } else {
-                        " To install to a disk that holds data, reboot this medium, press `e` in the boot \
-                         menu and append veg.disk=<serial> to the options, then press Enter."
-                    };
                     let minutes = wait.div_ceil(60);
                     let unit = if minutes == 1 { "minute" } else { "minutes" };
-                    log(&format!("{state}{hint} Powering off in {minutes} {unit}."));
+                    log(&format!("Powering off in {minutes} {unit}."));
                     std::thread::sleep(Duration::from_secs(wait));
                 }
             }
@@ -879,6 +971,80 @@ mod tests {
         assert!(!is_live(&none, "quiet console=ttyS0"));
         assert!(!is_live(&["--dry-run".into()], "veg.install"));
         assert!(!is_live(&none, "veg.installer"));
+    }
+
+    #[test]
+    fn a_stopped_install_ends_with_what_to_do() {
+        let text = stopped(
+            "found no disk\nCandidate disks: \n  many facts",
+            "plug one in.",
+            "\n  none found",
+            false,
+        );
+        assert_eq!(
+            text,
+            "INSTALLATION STOPPED\n\nWhat happened: found no disk\nWhat to do: plug one in.\n\nDisks in this PC:\n  none found\n\nNothing was written."
+        );
+        // An error that knows better keeps its own advice.
+        let text = stopped(veg_install::fleet::RECOVERY, "GENERIC ADVICE", "", true);
+        assert_eq!(text.matches("What to do: ").count(), 1);
+        assert!(!text.contains("GENERIC ADVICE") && text.contains("MAY HAVE BEEN MODIFIED"));
+    }
+
+    #[test]
+    fn a_pc_without_a_usable_drive_is_not_told_to_choose_one() {
+        SELECTING.store(true, Ordering::SeqCst);
+        let stick = "\n  8 GB, Stick, serial 1: in use, or the installer stick";
+        for drives in [
+            "\n  none found",
+            stick,
+            "\n  32 GB, SSD, serial 2: too small",
+        ] {
+            assert!(
+                advice(drives, None)
+                    .starts_with("check that a drive of 64 GiB or more is connected")
+            );
+        }
+        for state in ["empty", "holds data"] {
+            let advice = advice(&format!("{stick}\n  512 GB, SSD, serial 3: {state}"), None);
+            assert!(advice.contains("veg.disk=<serial>"));
+        }
+        // The new stick must do what this one did: a new hub would strand the other PCs.
+        let text = include_str!("../../veg-common/tests/fixtures/fleet-v2.toml");
+        let Ok(MediaConfig::Fleet(mut stick)) = MediaConfig::parse(text) else {
+            panic!("fleet expected")
+        };
+        let again = |stick: &veg_common::install_config::fleet::FleetConfig| {
+            let command = new_stick(&MediaConfig::Fleet(stick.clone()));
+            advice("\n  512 GB, SSD, serial 3: holds data", Some(command))
+        };
+        assert!(again(&stick).starts_with("run `veg iso personalize`"));
+        stick.restore = Some(Box::new(veg_common::recovery::Restore {
+            created: 1,
+            hostname: "veg-hub-01".into(),
+            identity: String::new().into(),
+            credential: String::new().into(),
+            owner: String::new(),
+            state: std::collections::BTreeMap::new(),
+        }));
+        assert!(again(&stick).starts_with("run `veg recover stick`"));
+        HUB_CLAIMED.store(true, Ordering::SeqCst);
+        let claimed = again(&stick);
+        assert!(
+            claimed.starts_with("a stick can set up a hub only once, so run `veg recover stick`")
+        );
+        assert!(claimed.contains("--wipe-disk"));
+        HUB_CLAIMED.store(false, Ordering::SeqCst);
+        stick.restore = None;
+        stick.hub = None;
+        stick.claim = Some(veg_common::install_config::fleet::Claim {
+            dmi_uuid: None,
+            serial: "HUB-DISK".into(),
+            claimed_at: 1,
+            hub_public_key: "ab".repeat(32),
+        });
+        assert!(again(&stick).starts_with("run `veg iso add`"));
+        SELECTING.store(false, Ordering::SeqCst);
     }
 
     #[test]
