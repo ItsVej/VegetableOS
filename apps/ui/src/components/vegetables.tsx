@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
-import { type Pending, request } from "@/lib/api";
+import type { Pending } from "@/lib/api";
 import { visibleText } from "@/lib/approval";
+import { useMachines } from "@/lib/machines";
 
 export type Machine = {
   node: string;
@@ -9,15 +9,12 @@ export type Machine = {
   model?: string;
   role?: string;
   member?: boolean;
+  /** Epoch seconds of this machine's last report to the hub. The hub's own row has none. */
+  last_seen?: number;
 };
 export function useMachineNames() {
-  const { data } = useQuery({
-    queryKey: ["machine-names"],
-    queryFn: () => request("GET", "/owner/nodes") as Promise<Machine[]>,
-    retry: false,
-  });
-  return (node: string) =>
-    visibleText((Array.isArray(data) ? data.find((n) => n?.node === node)?.name : undefined) || node, true);
+  const { data } = useMachines();
+  return (node: string) => visibleText(data?.find((n) => n.node === node)?.name || node, true);
 }
 export function requestedRecipe(op: Pending["operation"]): string | undefined {
   if (op.kind !== "change-set") return undefined;

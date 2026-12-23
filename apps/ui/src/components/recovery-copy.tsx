@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
+import { ago } from "@/lib/age";
 import { api } from "@/lib/api";
 import type { paths } from "@/lib/api.gen";
-import { relativeTime } from "./records";
 
 type Recovery = paths["/owner/recovery"]["get"]["responses"]["200"]["content"]["application/json"];
 /** Whether this hub could come back if its disk died today. */
@@ -38,7 +38,7 @@ export function RecoveryCopy() {
         <>
           <p>
             {heldBy.length > 0
-              ? `If this hub’s disk dies, your recovery code brings it back. ${keepers} an encrypted copy, last saved ${relativeTime(saved)}.`
+              ? `If this hub’s disk dies, your recovery code brings it back. ${keepers} an encrypted copy, last saved ${ago(saved * 1000, Date.now())}.`
               : "No other machine keeps this hub’s recovery copy yet. Download one and store it away from this hub. Only your recovery code opens it."}
           </p>
           {problem && <p role="alert">The hub couldn’t save a newer copy: {problem}. It keeps trying.</p>}

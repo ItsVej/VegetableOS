@@ -1240,6 +1240,10 @@ fn fleet_rotation_candidate_provenance_membership_expiry_and_history() {
     );
     let recovered = old.store.rotation_recovery().unwrap();
     assert_eq!(
+        old.store.rotation_saved().unwrap().as_ref(),
+        Some(&recovered)
+    );
+    assert_eq!(
         recovered["candidate"],
         serde_json::to_value(&candidate).unwrap()
     );
@@ -1284,6 +1288,8 @@ fn replacement_requires_both_keys_and_abandonment_preserves_resumable_pins() {
         .cancel_rotation(&cancel, &old.good(&cancel, 1))
         .unwrap();
     assert!(old.store.rotation_recovery().is_err());
+    // Nothing in progress is a state to report, not a failure.
+    assert_eq!(old.store.rotation_saved().unwrap(), None);
     assert!(
         old.store
             .cancel_rotation(&cancel, &old.good(&cancel, 2))

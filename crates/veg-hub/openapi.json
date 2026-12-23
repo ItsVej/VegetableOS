@@ -2339,6 +2339,30 @@
                     "frozen": {
                       "description": "Read-only node containment state. Null or missing means unknown; keep Thaw reachable.",
                       "type": ["boolean", "null"]
+                    },
+                    "operations": {
+                      "description": "Workspace starts and stops the hub is still waiting on for this machine, including ones whose owner request has gone. Empty after a hub restart.",
+                      "items": {
+                        "properties": {
+                          "action": {
+                            "enum": ["start", "stop"]
+                          },
+                          "started_at": {
+                            "description": "Epoch seconds.",
+                            "type": "integer"
+                          },
+                          "waited": {
+                            "description": "Seconds the hub has waited, by its own clock.",
+                            "type": "integer"
+                          },
+                          "workspace": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["workspace", "action", "started_at", "waited"],
+                        "type": "object"
+                      },
+                      "type": "array"
                     }
                   },
                   "type": "object"

@@ -80,6 +80,9 @@ pub(super) async fn action(State(s): State<Shared>, Json(v): Json<Value>) -> Res
             let record = node(s.clone(), hub.into(), vec!["owner-recovery".into()])
                 .await?
                 .0;
+            if record.is_null() {
+                return Err(error("no replacement in progress"));
+            }
             let recorded: std::collections::BTreeSet<String> =
                 serde_json::from_value(record["nodes"].clone()).map_err(error)?;
             if recorded.is_empty() {
@@ -246,5 +249,34 @@ mod handler_tests {
         state.lock().await.adoption =
             Some(crate::adopt::tests::hub(std::path::Path::new(":memory:")));
         assert_eq!(complete(state).await.unwrap().0["state"], "complete");
+    }
+    /// Canopy asks on arrival whether a replacement was left unfinished. With none saved the
+    /// answer is null, and completing nothing still refuses.
+    #[tokio::test]
+    async fn nothing_in_progress_is_an_answer_and_cannot_be_completed() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let identity = dir.path().join("identity.json");
+        let socket = dir.path().join("control.sock");
+        std::fs::write(&identity, r#"{"node_id":"hub"}"#).unwrap();
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let server = async {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                stream.read_to_end(&mut bytes).await.unwrap();
+                let args: Vec<String> = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(args, ["owner-recovery"]);
+                stream.write_all(br#"{"result":null}"#).await.unwrap();
+            }
+        };
+        let client = super::super::LOCAL_PATHS.scope((identity, socket), async {
+            let state: Shared = std::sync::Arc::default();
+            let resume = action(State(state.clone()), Json(json!({"action":"resume"}))).await;
+            assert_eq!(resume.unwrap().0, Value::Null);
+            let complete = action(State(state), Json(json!({"action":"complete"}))).await;
+            assert_eq!(complete.unwrap_err().1, "no replacement in progress");
+        });
+        tokio::join!(server, client);
     }
 }

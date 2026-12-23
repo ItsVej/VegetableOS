@@ -33,12 +33,14 @@ export type Machine = {
   model: string;
   /** Seconds since this machine last reported to the hub. null: it has never reported. */
   seenAgo: number | null;
+  /** Seconds since the last metrics sample, when monitoring lags behind the machine itself. */
+  readingsAgo?: number;
   frozen: boolean;
   workspaces: Workspace[];
   gauges: {
     cpu_percent: number;
     memory_percent: number;
-    pool_data_percent: number;
+    pool_data_percent?: number;
     battery_percent?: number;
   };
   alerts: Rule[];
@@ -51,12 +53,18 @@ export type World = {
   auth: { owner: boolean; signed_in: boolean };
   /** How the owner API answers: normally, never (a hung hub), not at all, or with a proxy error page. */
   hub: "ok" | "hang" | "down" | "bad-gateway";
+  /** Limit `hub` trouble to paths containing this text; every other path answers normally. */
+  only?: string;
   machines: Machine[];
   approvals: Queue;
   accounts: { provider: string; name: string; health?: string; quota?: string }[];
   update: "none" | "available";
   /** Seconds a workspace start takes. The request is held that long, as the real hub holds it. */
   startSeconds: number;
+  /** Starts end with the workspace still stopped, as when the machine refuses or fails. */
+  failStarts?: boolean;
+  /** A proxy in front of the hub gives up on a held request after this many seconds. */
+  proxySeconds?: number;
   /** Starts in flight, by "node/name", with their start time in epoch seconds. */
   starting: Record<string, number>;
   t3: Record<string, "idle" | "waiting" | "connected">;
@@ -277,7 +285,7 @@ export function metricNodes(world: World): Ok<"/owner/metrics", "get"> {
 }
 
 export function nodeMetrics(m: Machine): NodeMetrics {
-  const last = seen(m) ?? now();
+  const last = m.readingsAgo === undefined ? (seen(m) ?? now()) : now() - m.readingsAgo;
   // The rollup store keeps a machine's last samples after it goes quiet.
   const points = Array.from({ length: 6 }, (_, i) => ({
     observed_at: last - (5 - i) * 60,
@@ -336,6 +344,14 @@ export function startWork(world: World, m: Machine): StartWork {
     windows_pilots: [],
     windows_template: null,
     workspace_listing: "available",
+    operations: Object.entries(world.starting)
+      .filter(([key]) => key.startsWith(`${m.node}/`))
+      .map(([key, started_at]) => ({
+        workspace: key.slice(m.node.length + 1),
+        action: "start",
+        started_at,
+        waited: Math.max(0, now() - started_at),
+      })),
     workspace_status: { state: m.workspaces.length ? "done" : "not started", reason: "" },
     chatgpt: {
       managed_by_hub: m.role !== "hub",

@@ -102,14 +102,15 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
   const method = req.method ?? "GET";
   const path = url.pathname;
   const json = (value: unknown) => send(res, 200, value);
-  if (world.hub === "hang") {
+  const troubled = !world.only || path.includes(world.only);
+  if (troubled && world.hub === "hang") {
     // Accept the request and say nothing, as the hung hub did.
     current.held.add(res);
     res.on("close", () => current.held.delete(res));
     return;
   }
-  if (world.hub === "down") return void res.destroy();
-  if (world.hub === "bad-gateway")
+  if (troubled && world.hub === "down") return void res.destroy();
+  if (troubled && world.hub === "bad-gateway")
     return send(res, 502, "<html><body>Bad gateway</body></html>", { "content-type": "text/html" });
 
   if (path === "/auth/status") return json(world.auth);
@@ -205,7 +206,7 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
       delete_blocked_reason: null,
       mcp_delivery: "unchecked",
     });
-    return json({ status: "ok", workspace: wanted.name });
+    return json({ status: "created", workspace: wanted.name, t3_connect: wanted.t3_connect !== false });
   }
   const scoped = /^\/workspaces\/([^/]+)\/(.+)$/.exec(rest);
   const workspace = scoped
@@ -219,16 +220,31 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
       if (Object.keys(world.starting).some((k) => k.startsWith(`${machine.node}/`)))
         return send(res, 409, "This machine is busy with another workspace operation. Try again shortly.");
       if (workspace.state === "Running") return send(res, 409, "This workspace is already running.");
-      world.starting[key] = Math.floor(Date.now() / 1000);
-      const finish = () => {
+      const began = Date.now();
+      world.starting[key] = Math.floor(began / 1000);
+      // The start goes on whether or not the browser is still listening. A test ends it early by
+      // clearing `starting`.
+      const done = (async () => {
+        while (key in world.starting && Date.now() - began < world.startSeconds * 1000) await sleep(50);
         delete world.starting[key];
+        if (world.failStarts) return;
         workspace.state = "Running";
         workspace.mcp_delivery = "ready";
-      };
-      // The start goes on whether or not the browser is still listening.
-      const done = sleep(world.startSeconds * 1000).then(finish);
-      await done;
-      return res.destroyed ? undefined : json({ status: "ok", workspace: workspace.name });
+      })();
+      const proxy =
+        world.proxySeconds === undefined ? new Promise<never>(() => {}) : sleep(world.proxySeconds * 1000);
+      if ((await Promise.race([done.then(() => "done"), proxy.then(() => "proxy")])) === "proxy")
+        return send(res, 524, "<html><body>A timeout occurred</body></html>", {
+          "content-type": "text/html",
+        });
+      if (res.destroyed) return;
+      return world.failStarts
+        ? send(
+            res,
+            409,
+            "Workspace operation refused. Check this machine and its approved workspace configuration.",
+          )
+        : json({ status: "ok", workspace: workspace.name });
     }
     if (method === "POST" && action === "stop") {
       workspace.state = "Stopped";

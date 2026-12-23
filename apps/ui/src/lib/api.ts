@@ -1,4 +1,5 @@
 import type { components, paths } from "./api.gen";
+import { hubAnswered, hubSilent } from "./hub-link";
 export type Operation = components["schemas"]["Operation"];
 export type ApprovalRequest = components["schemas"]["Approval"];
 export type Pending = components["schemas"]["Pending"];
@@ -15,14 +16,51 @@ export class ApiError extends Error {
     super(message || `Hub error ${status}`);
   }
 }
+/** The hub gave no answer: the request failed, timed out, or a proxy answered in its place. */
+export class HubUnreachable extends Error {
+  constructor(public reason: "timeout" | "network") {
+    super(reason === "timeout" ? "The hub did not answer in time" : "The hub could not be reached");
+  }
+}
+// Reads are quick or broken. A write may wait for a machine, which the hub allows 15 minutes.
+const TIMEOUT_MS = { GET: 20_000, POST: 930_000 };
+/**
+ * Whether a response shows the hub is serving. A 5xx to a read is not service, with one
+ * exception: on a machine's own path the hub may be reporting that it cannot reach that machine,
+ * which says nothing either way unless a proxy wrote the page. A 5xx to a write says nothing
+ * either: a proxy gives up on a slow start long before the hub does, and the next read will tell.
+ */
+function heard(method: string, path: string, response: Response): boolean | undefined {
+  if (response.status < 500) return true;
+  if (method !== "GET") return undefined;
+  const proxy =
+    response.status >= 520 || (response.headers?.get("content-type") ?? "").startsWith("text/html");
+  return !proxy && /^\/owner\/nodes\/[^/]+\//.test(path) ? undefined : false;
+}
 export async function request(method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> {
-  const response = await fetch(path, {
-    method,
-    credentials: "same-origin",
-    cache: "no-store",
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
+  // A timer rather than AbortSignal.timeout, so the request ends even when the hub accepts the
+  // connection and then says nothing.
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), TIMEOUT_MS[method]);
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: abort.signal,
+      headers: body === undefined ? {} : { "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+  } catch {
+    hubSilent();
+    throw new HubUnreachable(abort.signal.aborted ? "timeout" : "network");
+  } finally {
+    clearTimeout(timer);
+  }
+  const serving = heard(method, path, response);
+  if (serving) hubAnswered();
+  else if (serving === false) hubSilent();
   if (!response.ok) {
     // Approval and workspace conflicts expose closed owner-safe messages. 5xx/52x bodies may come
     // from Cloudflare (a slow start can exceed its ~100 s limit), so they are never shown.

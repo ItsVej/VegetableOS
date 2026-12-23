@@ -2,9 +2,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError, type Assertion, api, type Pending, request } from "@/lib/api";
 import { hex, validateOperation, verifiedChallenge, visibleText } from "@/lib/approval";
+import { useMachines } from "@/lib/machines";
 import { saveCredentialId, signOperation, storedCredentialId } from "@/lib/passkey";
 import { Button } from "./ui/button";
-import { type Machine, VegIcon } from "./vegetables";
+import { VegIcon } from "./vegetables";
 
 type LegacyRollout = { state: string; error?: string; undo_failures?: string[] };
 type Blocker = { code: string; workspace?: string };
@@ -367,11 +368,7 @@ export function UpdateBadge() {
 export function Updates() {
   const client = useQueryClient();
   const plan = useQuery(planQuery);
-  const machines = useQuery({
-    queryKey: ["machine-names"],
-    queryFn: () => request("GET", "/owner/nodes") as Promise<Machine[]>,
-    retry: false,
-  });
+  const machines = useMachines();
   const hardware = useQuery({
     queryKey: ["adoption"],
     queryFn: () => request("GET", "/owner/adoption") as Promise<{ fingerprint: string; model: string }[]>,
@@ -465,7 +462,7 @@ export function Updates() {
     // One fresh release check when a watched rollout ends (also after the hub returns).
     if ((view === "completed" || view === "stopped") && watched.current === key) {
       void client.invalidateQueries({ queryKey: ["updates"] });
-      void client.invalidateQueries({ queryKey: ["machine-names"] });
+      void client.invalidateQueries({ queryKey: ["nodes"] });
     }
   }, [view, key, client]);
   const previous = useRef(view);

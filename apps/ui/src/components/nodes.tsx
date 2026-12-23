@@ -3,14 +3,15 @@ import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api, request } from "@/lib/api";
 import { visibleText } from "@/lib/approval";
 import { spaced } from "@/lib/utils";
-import { useMachines } from "@/lib/machines";
-import { Gauge } from "./machine-metrics";
+import { hubStale, useHubLink } from "@/lib/hub-link";
+import { startWorkQuery, useMachines } from "@/lib/machines";
+import { ago, span, useNow } from "@/lib/age";
+import { Gauge, staleReadingsAt } from "./machine-metrics";
 import { MachineRecovery } from "./machine-recovery";
 import { MachineRemove } from "./machine-remove";
 import { MachineReturn } from "./machine-return";
-import { relativeTime } from "./records";
 import { Icon } from "./shell";
-import { StartWork, type Setup } from "./start-work";
+import { StartWork } from "./start-work";
 import { Button } from "./ui/button";
 import { type Machine, VegIcon } from "./vegetables";
 import { ActionMessages, useWorkspaceAction, WorkspaceAction } from "./workspace-action";
@@ -43,11 +44,7 @@ export function Nodes({ welcome, fleetView = false }: { welcome?: ReactNode; fle
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     drawer.current?.focus();
   }, [selected]);
-  const seen = useQuery({
-    queryKey: ["metric-nodes"],
-    queryFn: () => request("GET", "/owner/metrics") as Promise<{ node: string; last_seen: number }[]>,
-    retry: false,
-  });
+  const now = useNow();
   const nodes = useMachines();
   const hardware = useQuery({
     queryKey: ["adoption"],
@@ -76,7 +73,9 @@ export function Nodes({ welcome, fleetView = false }: { welcome?: ReactNode; fle
         </p>
       )}
       {nodes.isPending && <p role="status">Checking on your machines…</p>}
-      {nodes.error && <p role="alert">Machines unavailable. Try again when the hub returns.</p>}
+      {nodes.error && !nodes.data && (
+        <p role="alert">Machines unavailable. Try again when the hub returns.</p>
+      )}
       {nodes.data?.length === 0 && <p>No machines here yet. Adopt a machine below to begin.</p>}
       <div className={fleetView && selected ? "fleet-layout" : undefined}>
         <div className="fleet-overview">
@@ -100,7 +99,12 @@ export function Nodes({ welcome, fleetView = false }: { welcome?: ReactNode; fle
                   </p>
                 </div>
                 <div className="card-metrics-row">
-                  <MachineMeters node={n.node} onAlert={() => setSelected(n.node)} />
+                  {n.state === "Offline" ? (
+                    // A machine that is not reporting has no current readings to show.
+                    <p className="machine-quiet">{lastReport(n, now)}</p>
+                  ) : (
+                    <MachineMeters node={n.node} onAlert={() => setSelected(n.node)} />
+                  )}
                 </div>
                 <div className="card-bottom-row">
                   <button
@@ -148,10 +152,6 @@ export function Nodes({ welcome, fleetView = false }: { welcome?: ReactNode; fle
             <div className="sheet-handle" />
             {(() => {
               const sel = Array.isArray(nodes.data) ? nodes.data.find((n) => n.node === selected) : undefined;
-              const lastSeen = Array.isArray(seen.data)
-                ? seen.data.find((n) => n.node === selected)?.last_seen
-                : undefined;
-              const seenText = !lastSeen || lastSeen <= 0 ? "First boot" : `Seen ${relativeTime(lastSeen)}`;
               return (
                 <>
                   <div className="drawer-head">
@@ -168,7 +168,9 @@ export function Nodes({ welcome, fleetView = false }: { welcome?: ReactNode; fle
                           <span className="state-dot" aria-hidden="true" />
                           {machineState(sel?.state ?? "Unknown")}
                         </span>
-                        <span className="muted seen-stamp">{seenText}</span>
+                        {sel && sel.role !== "hub" && (
+                          <span className="muted seen-stamp">{lastReport(sel, now)}</span>
+                        )}
                       </div>
                     </div>
                     <button
@@ -215,6 +217,10 @@ export function Nodes({ welcome, fleetView = false }: { welcome?: ReactNode; fle
       </div>
     </section>
   );
+}
+/** When a machine last reported to the hub, in words. */
+function lastReport(machine: Machine, now: number) {
+  return machine.last_seen ? `Last report ${ago(machine.last_seen * 1000, now)}` : "Has not reported yet";
 }
 function useTasks() {
   return useQuery({
@@ -271,12 +277,11 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
   useEffect(() => {
     if (metrics.data?.alerts?.some((a) => location.hash === `#alert-${a.id}`)) onAlert();
   }, [metrics.data, onAlert]);
-  const workspaces = useQuery({
-    queryKey: ["start-work", node],
-    queryFn: () => request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`) as Promise<Setup>,
-    retry: false,
-    refetchInterval: 30000,
-  });
+  const workspaces = useQuery(startWorkQuery(node));
+  const now = useNow();
+  const points = metrics.data?.points ?? [];
+  const staleAt = staleReadingsAt(points, now);
+  const hasPool = points.some((p) => Number.isFinite(p.metrics.pool_data_percent));
   const whole =
     workspaces.data?.whole_machine ?? workspaces.data?.workspaces?.find((w) => w.whole_machine)?.name;
   const count = Array.isArray(workspaces.data?.workspaces) ? workspaces.data.workspaces.length : undefined;
@@ -285,18 +290,27 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
     : undefined;
   return (
     <div className="machine-meters">
-      <div className="metrics-bars">
-        <Gauge name="cpu_percent" points={metrics.data?.points ?? []} />
-        <Gauge name="memory_percent" points={metrics.data?.points ?? []} />
-        <Gauge name="pool_data_percent" points={metrics.data?.points ?? []} />
-      </div>
+      {staleAt !== undefined ? (
+        <p className="machine-quiet">No readings for {span(now - staleAt * 1000)}</p>
+      ) : (
+        <div className="metrics-bars">
+          <Gauge name="cpu_percent" points={points} />
+          <Gauge name="memory_percent" points={points} />
+          {hasPool || !points.length ? (
+            <Gauge name="pool_data_percent" points={points} />
+          ) : (
+            // A machine too small for a workspace pool reports no pool figure at all.
+            <p className="metric-unavailable">No room for workspaces on this machine</p>
+          )}
+        </div>
+      )}
       {Boolean(metrics.data?.active_alerts?.length) && (
         <button type="button" className="alert-badge-btn" onClick={onAlert}>
           Needs attention
         </button>
       )}
-      {metrics.data?.points?.some((p) => Number.isFinite(p.metrics.battery_percent)) && (
-        <Gauge name="battery_percent" points={metrics.data.points} />
+      {staleAt === undefined && points.some((p) => Number.isFinite(p.metrics.battery_percent)) && (
+        <Gauge name="battery_percent" points={points} />
       )}
       {whole && <p className="whole-machine-tag">Workspace {whole} takes the whole machine</p>}
       <div className="machine-counts">
@@ -323,14 +337,7 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
 function FleetCounts({ nodes }: { nodes: string[] }) {
   const tasks = useTasks();
   const listings = useQueries({
-    queries: nodes.map((node) => ({
-      queryKey: ["start-work", node],
-      queryFn: () =>
-        request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`) as Promise<{
-          workspaces: Setup["workspaces"];
-        }>,
-      retry: false,
-    })),
+    queries: nodes.map(startWorkQuery),
   });
   const workspaces = listings.every((m) => Array.isArray(m.data?.workspaces))
     ? listings.reduce((n, m) => n + (m.data?.workspaces?.length ?? 0), 0)
@@ -351,6 +358,7 @@ export function Workspaces({
   headingLevel = 3,
   newWorkspace = false,
   createOpen = false,
+  firstRun = false,
   onCreate,
   onCloseCreate,
 }: {
@@ -359,6 +367,8 @@ export function Workspaces({
   headingLevel?: 2 | 3;
   newWorkspace?: boolean;
   createOpen?: boolean;
+  /** Nothing has been created anywhere yet: the empty state leads through the first steps. */
+  firstRun?: boolean;
   onCreate?: () => void;
   onCloseCreate?: () => void;
 }) {
@@ -370,18 +380,22 @@ export function Workspaces({
   const machineName = machine ?? node;
   const Heading = headingLevel === 2 ? "h2" : "h3";
   const WorkspaceHeading = headingLevel === 2 ? "h3" : "h4";
-  const status = useQuery({
-    queryKey: ["start-work", node],
-    queryFn: () => request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`) as Promise<Setup>,
-    retry: false,
-    refetchInterval: 30000,
-  });
+  const status = useQuery(startWorkQuery(node));
   const data = status.data;
   const pilots = data?.windows_pilots ?? [];
+  const doing = (name: string) => data?.operations?.find((operation) => operation.workspace === name)?.action;
   const wholeMachine = data?.whole_machine || null;
   const machineInfo = machines.data?.find((m) => m.node === node);
   const offline = machineInfo?.state === "Offline";
-  const machineMeta = [machineInfo?.model, machineInfo?.state === "Offline" ? "offline" : undefined]
+  const now = useNow();
+  // The last listing is kept when a refresh fails; it is then history and must say so. When the
+  // hub itself is silent the banner already says it for every machine at once.
+  const hubSilent = hubStale(useHubLink());
+  const lastKnown = status.isError && Array.isArray(data?.workspaces);
+  const machineMeta = [
+    machineInfo?.model,
+    offline ? `offline · ${lastReport(machineInfo, now).toLowerCase()}` : undefined,
+  ]
     .filter(Boolean)
     .join(" · ");
   const header = newWorkspace ? (
@@ -447,12 +461,19 @@ export function Workspaces({
         />
       )}
       {status.isPending && <p role="status">Checking workspaces…</p>}
-      {(status.error || (data && !Array.isArray(data.workspaces))) && (
-        <p role="alert">Workspace listing unavailable. Try again when this machine returns.</p>
+      {hubSilent && lastKnown ? null : lastKnown ? (
+        <p role="status" className="stale-note">
+          {machineName} stopped answering {ago(status.dataUpdatedAt, now)}. These are its last known
+          workspaces.
+        </p>
+      ) : (
+        (status.error || (data && !Array.isArray(data.workspaces))) && (
+          <p role="alert">Workspace listing unavailable. Try again when this machine returns.</p>
+        )
       )}
       {Array.isArray(data?.workspaces) &&
         (data.workspaces.length || pilots.length ? (
-          <ul className="workspace-cards">
+          <ul className="workspace-cards" data-stale={lastKnown || undefined}>
             {data.workspaces.map((workspace) => (
               <li key={workspace.name} className="workspace-card" data-state={workspace.state}>
                 <div className="workspace-card-head">
@@ -463,7 +484,7 @@ export function Workspaces({
                       {visibleText(workspace.name, true)}
                     </a>
                   </WorkspaceHeading>
-                  <StatusPill state={workspace.state} />
+                  <WorkingPill state={workspace.state} doing={doing(workspace.name)} />
                 </div>
                 <p className="workspace-card-meta">
                   {workspace.cpus && <span>{workspace.cpus} vCPU</span>}
@@ -491,7 +512,7 @@ export function Workspaces({
                       {visibleText(pilot.name, true)}
                     </a>
                   </WorkspaceHeading>
-                  <StatusPill state={pilot.state} />
+                  <WorkingPill state={pilot.state} doing={doing(pilot.name)} />
                 </div>
                 <p className="workspace-card-meta">
                   <span className="tag">Windows pilot</span>
@@ -507,7 +528,9 @@ export function Workspaces({
               </li>
             ))}
           </ul>
-        ) : createOpen ? null : (
+        ) : createOpen ? null : firstRun ? (
+          <FirstSteps connected={data.chatgpt?.state === "done"} onCreate={() => onCreate?.()} />
+        ) : (
           <div className="workspace-empty">
             <p className="help">No workspaces on this machine yet.</p>
             {newWorkspace && (
@@ -526,6 +549,65 @@ export function Workspaces({
         ))}
     </section>
   );
+}
+
+/**
+ * The first run, from an empty garden to a working agent. It stands where the first workspace
+ * will be, and gives way to it: the workspace's own page carries on from there.
+ */
+function FirstSteps({ connected, onCreate }: { connected: boolean; onCreate: () => void }) {
+  const headingId = useId();
+  return (
+    <section className="first-steps" aria-labelledby={headingId}>
+      <h3 id={headingId}>Three steps to your first agent</h3>
+      <ol className="steps">
+        <li data-step={connected ? "done" : "active"}>
+          <span className="step-number" aria-hidden="true">
+            1
+          </span>
+          <div className="step-body">
+            <h4>Connect a model account</h4>
+            {!connected && (
+              <>
+                <p>Agents run on a subscription you already have. The sign-in stays on your hub.</p>
+                <a className="button-primary" href="/models">
+                  Connect an account
+                </a>
+              </>
+            )}
+          </div>
+        </li>
+        <li data-step={connected ? "active" : undefined}>
+          <span className="step-number" aria-hidden="true">
+            2
+          </span>
+          <div className="step-body">
+            <h4>Create a workspace</h4>
+            <p>A private computer for one project, on this machine.</p>
+            {connected && (
+              <Button type="button" onClick={onCreate}>
+                New workspace
+              </Button>
+            )}
+          </div>
+        </li>
+        <li>
+          <span className="step-number" aria-hidden="true">
+            3
+          </span>
+          <div className="step-body">
+            <h4>Open it in T3 Code</h4>
+            <p>The workspace’s page shows how, on your computer or your phone.</p>
+          </div>
+        </li>
+      </ol>
+    </section>
+  );
+}
+
+/** A workspace's state, or what its machine is doing to it right now. */
+function WorkingPill({ state, doing }: { state: string; doing?: "start" | "stop" | undefined }) {
+  return <StatusPill state={state} busy={!!doing} busyLabel={doing === "stop" ? "Stopping…" : "Starting…"} />;
 }
 
 function WorkspaceCardStart({ node, name }: { node: string; name: string }) {
@@ -566,6 +648,8 @@ function MachineHealthDetails({ node }: { node: string }) {
       <h3>Needs attention</h3>
       {query.isError ? (
         <p>Health details unavailable. Try again when the machine returns.</p>
+      ) : !query.data ? (
+        <p role="status">Checking this machine…</p>
       ) : active.length ? (
         <ul>
           {active.map((a) => (

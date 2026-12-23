@@ -1,17 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, request } from "@/lib/api";
+import { startWorkQuery } from "@/lib/machines";
 import { Button } from "./ui/button";
 import { Panic } from "./panic";
-import type { Setup } from "./start-work";
 export function MachineRecovery({ node, name }: { node: string; name?: string }) {
   const client = useQueryClient();
-  const machine = useQuery({
-    queryKey: ["start-work", node],
-    queryFn: () => request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`) as Promise<Setup>,
-    retry: false,
-    refetchInterval: 30000,
-  });
+  const machine = useQuery(startWorkQuery(node));
   const frozen = machine.isError ? undefined : machine.data?.frozen;
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");

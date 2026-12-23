@@ -31,7 +31,7 @@ export function WorkspaceSetupTab({
 }
 
 function WindowsSetup({ node, name }: { node: string; name: string }) {
-  const { windows } = useWorkspace(node, name);
+  const { windows, starting } = useWorkspace(node, name);
   const machine = useMachineNames()(node);
   if (!windows) return null;
   return (
@@ -43,7 +43,15 @@ function WindowsSetup({ node, name }: { node: string; name: string }) {
         </div>
         {windows.state === "Stopped" && (
           <p className="notice" role="status">
-            <strong>This workspace is stopped.</strong> Start it to follow the steps below.
+            {starting ? (
+              <>
+                <strong>This workspace is starting.</strong> The steps below work once it is running.
+              </>
+            ) : (
+              <>
+                <strong>This workspace is stopped.</strong> Start it to follow the steps below.
+              </>
+            )}
           </p>
         )}
         <WindowsConnectionGuide node={node} workspaceName={name} />
@@ -158,7 +166,7 @@ function WindowsInitialPassword({ node, name }: { node: string; name: string }) 
 }
 
 function UbuntuSetup({ node, name }: { node: string; name: string }) {
-  const { workspace } = useWorkspace(node, name);
+  const { workspace, starting } = useWorkspace(node, name);
   if (!workspace) return null;
   const stopped = workspace.state === "Stopped";
   const mcpProblem =
@@ -172,8 +180,16 @@ function UbuntuSetup({ node, name }: { node: string; name: string }) {
         </div>
         {stopped && (
           <p className="notice" role="status">
-            <strong>This workspace is stopped.</strong> Start it first; the steps below work once it is
-            running.
+            {starting ? (
+              <>
+                <strong>This workspace is starting.</strong> The steps below work once it is running.
+              </>
+            ) : (
+              <>
+                <strong>This workspace is stopped.</strong> Start it first; the steps below work once it is
+                running.
+              </>
+            )}
           </p>
         )}
         <DesktopConnectionGuide

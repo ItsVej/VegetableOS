@@ -1,7 +1,7 @@
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, request } from "@/lib/api";
-import { useMachines } from "@/lib/machines";
+import { startWorkQuery, useMachines } from "@/lib/machines";
 import { DesktopConnectionGuide } from "./desktop-connection-guide";
 import { Icon } from "./shell";
 import { Button } from "./ui/button";
@@ -65,6 +65,8 @@ export type Setup = {
     license_review?: boolean;
   } | null;
   workspace_listing?: "available" | "unavailable";
+  /** Starts and stops the hub is still waiting on, whoever asked for them. */
+  operations?: { workspace: string; action: "start" | "stop"; started_at: number; waited: number }[];
   workspace_status?: Step;
   chatgpt: Step & { managed_by_hub?: boolean };
   t3: Step;
@@ -275,14 +277,7 @@ export function StartWork({
   const nodes: { node: string; name?: string; role?: string; model?: string }[] =
     fixed && machine ? [machine] : Array.isArray(machines.data) ? machines.data : [];
   const status = useQueries({
-    queries: nodes.map((n) => ({
-      queryKey: ["start-work", n.node],
-      queryFn: () =>
-        request("GET", `/owner/nodes/${encodeURIComponent(n.node)}/start-work`) as Promise<Setup>,
-      retry: false,
-      refetchInterval: (query: { state: { data?: Setup | undefined } }) =>
-        query.state.data?.workspace_status?.state === "in progress" ? 5000 : 30000,
-    })),
+    queries: nodes.map((n) => startWorkQuery(n.node)),
   });
   const approvals = useQuery({
     queryKey: ["approvals"],

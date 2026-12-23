@@ -346,7 +346,8 @@ pub(crate) fn rotation(verb: &str, body: Option<&str>) -> Result<serde_json::Val
                 )?;
                 json!({"state":"archived"})
             }
-            "owner-recovery" => store.rotation_recovery()?,
+            // Null when no replacement is in progress, so asking is not an error.
+            "owner-recovery" => store.rotation_saved()?.unwrap_or(Value::Null),
             "owner-start" => json!(store.registration_start(
                 pin["rp"].as_str().ok_or("missing RP")?,
                 pin["origin"].as_str().ok_or("missing origin")?

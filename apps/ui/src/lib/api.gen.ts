@@ -1643,6 +1643,16 @@ export interface paths {
             "application/json": {
               /** @description Read-only node containment state. Null or missing means unknown; keep Thaw reachable. */
               frozen?: boolean | null;
+              /** @description Workspace starts and stops the hub is still waiting on for this machine, including ones whose owner request has gone. Empty after a hub restart. */
+              operations?: {
+                /** @enum {unknown} */
+                action: "start" | "stop";
+                /** @description Epoch seconds. */
+                started_at: number;
+                /** @description Seconds the hub has waited, by its own clock. */
+                waited: number;
+                workspace: string;
+              }[];
             } & {
               [key: string]: unknown;
             };
