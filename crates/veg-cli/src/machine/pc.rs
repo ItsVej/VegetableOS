@@ -256,11 +256,17 @@ impl Share {
             pool,
         })
     }
+    /// What is left of the pool for the owner's first workspace: LVM keeps 2 GB for its own records
+    /// and a reserve of 15%, and the workspace's Ubuntu starts at 10 GB.
+    const fn work(&self) -> u64 {
+        (self.pool - 2) * 85 / 100 - 10
+    }
 }
 /// What the OS uses of its own partition in practice, after updates.
 const OS_USE: u64 = 22;
-const SMALLEST_POOL: u64 = 20;
-const SMALLEST: u64 = 45;
+/// With less, a workspace has no useful amount of space.
+const SMALLEST_POOL: u64 = 32;
+const SMALLEST: u64 = 57;
 
 /// Everything that decides whether this PC can join. Looking changes nothing.
 struct Pc {
@@ -434,7 +440,7 @@ VegetableOS runs in a virtual machine on it. {system}, your files and your progr
 
   Memory      up to {} of {} GB
   Processor   {} of {} threads; your own programs go first
-  Disk        up to {} GB for workspaces and about {OS_USE} GB for VegetableOS, in {}. {} GB is free now.
+  Disk        up to {} GB in {}, about {} GB of it for your work. {} GB is free now.
               It pauses when less than 5 GB is left.
   Installs    {packages}
   Download    about 7 GB, deleted afterwards
@@ -446,8 +452,9 @@ Agents cannot see your files or reach programs on this PC. They can use your net
             self.memory,
             share.threads,
             self.threads,
-            share.pool,
+            share.pool + OS_USE,
             self.place.0,
+            share.work(),
             self.free
         )
     }

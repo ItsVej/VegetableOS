@@ -4,11 +4,11 @@ use super::*;
 fn a_pc_keeps_at_least_half_of_itself() {
     let share = |memory, threads, free| Share::of(memory, threads, free, None).unwrap();
     assert_eq!(
-        share(32, 16, 51),
+        share(32, 16, 63),
         Share {
             memory: 16,
             threads: 8,
-            pool: 23
+            pool: 35
         }
     );
     assert_eq!(
@@ -21,16 +21,17 @@ fn a_pc_keeps_at_least_half_of_itself() {
     );
     // The smallest PC that can join. The disk never gets the last 5 GB.
     assert_eq!(
-        share(16, 2, 47),
+        share(16, 2, 59),
         Share {
             memory: 8,
             threads: 2,
-            pool: 20
+            pool: 32
         }
     );
-    let small = Share::of(16, 4, 46, None).unwrap_err();
+    assert_eq!(share(16, 2, 59).work(), 15);
+    let small = Share::of(16, 4, 58, None).unwrap_err();
     assert!(
-        small.contains("needs 47 GB") && small.contains("Free 1 GB"),
+        small.contains("needs 59 GB") && small.contains("Free 1 GB"),
         "{small}"
     );
     assert!(
@@ -50,7 +51,7 @@ fn a_pc_keeps_at_least_half_of_itself() {
 
 #[test]
 fn the_installer_accepts_every_disk_that_a_pc_can_offer() {
-    for free in 47..300 {
+    for free in 59..300 {
         let pool = Share::of(16, 4, free, None).unwrap().pool;
         let chosen = Storage {
             version: 1,

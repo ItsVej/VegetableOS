@@ -53,7 +53,7 @@ class Pc(VM):
         keys.write_text(key)
         shutil.chown(keys, *(pathlib.Path("/pc/home/owner").stat()[4:6]))
         raw = self.dir / "pc.raw"
-        run("truncate", "-s", "50G", str(raw))  # About the smallest that veg accepts.
+        run("truncate", "-s", "62G", str(raw))  # About the smallest that veg accepts.
         run("mkfs.ext4", "-q", "-m", "0", "-d", "/pc", str(raw))
         run("qemu-img", "convert", "-O", "qcow2", str(raw), str(self.disk))
         raw.unlink()

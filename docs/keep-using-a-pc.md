@@ -9,7 +9,7 @@ To give a whole PC to VegetableOS instead, use a stick: [add more PCs](install.m
 
 - Linux with systemd: Arch, Debian, Ubuntu, Fedora, or a system based on one of them
 - An Intel or AMD processor with virtualisation turned on
-- 16 GB of memory or more, and 47 GB of free disk space
+- 16 GB of memory or more, and 59 GB of free disk space
 - Its own Wi-Fi or cable, on the same network as your hub
 - SSH from your computer, as someone who may use `sudo`
 
