@@ -105,6 +105,14 @@ fn drop_tables_present() -> Result<bool, String> {
         .iter()
         .any(|v| v["table"]["name"] == "veg_panic"))
 }
+/// The broker's settings. They exist only once the owner has turned models on.
+fn broker_config() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Some(root) = test_root() {
+        return root.join("broker-config.json");
+    }
+    Path::new("/etc/vegetableos/broker/config.json").into()
+}
 pub(crate) fn broker_request(value: &Value) -> Result<String, String> {
     #[cfg(test)]
     if let Some(result) = effect("broker-request", value.clone()) {
@@ -113,10 +121,9 @@ pub(crate) fn broker_request(value: &Value) -> Result<String, String> {
             .map(str::to_owned)
             .ok_or("invalid broker response".into());
     }
-    let config: Value = serde_json::from_slice(
-        &fs::read("/etc/vegetableos/broker/config.json").map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
+    let config: Value =
+        serde_json::from_slice(&fs::read(broker_config()).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
     let path =
         Path::new(config["state_dir"].as_str().ok_or("broker state_dir")?).join("control.sock");
     let mut socket = UnixStream::connect(path).map_err(|e| e.to_string())?;
@@ -848,6 +855,11 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         return crate::fleet_mcp::run(&args[1..]);
     }
     if matches!(args, [action] if action == "paused-tasks") {
+        // A machine that never had a broker has run no agent on a model, so nothing can be
+        // paused. One whose broker state outlived its configuration is asked, or refuses.
+        if broker_socket(&broker_config(), Path::new("/etc/vegetableos/broker.json"))?.is_none() {
+            return Ok(json!([]));
+        }
         let value: Value =
             serde_json::from_str(&broker_request(&json!({"command":"paused_tasks"}))?)
                 .map_err(|e| e.to_string())?;
@@ -2178,8 +2190,29 @@ mod tests {
         );
     }
     #[test]
+    fn nothing_is_paused_before_models_are_turned_on() {
+        // The broker runs only once the owner has approved a model route. Until then it has no
+        // configuration, and Canopy still asks every machine what is paused.
+        let _fixture = Fixture::new();
+        assert_eq!(dispatch(&["paused-tasks".into()]).unwrap(), json!([]));
+        // Broker state that outlived its configuration may hold a pause: that is not "nothing".
+        fs::create_dir(broker_state()).unwrap();
+        assert!(dispatch(&["paused-tasks".into()]).is_err());
+        // A configuration that cannot be read stays an error too.
+        fs::write(broker_config(), "not json").unwrap();
+        assert_eq!(
+            dispatch(&["paused-tasks".into()]).unwrap_err(),
+            BROKER_INVALID
+        );
+    }
+    #[test]
     fn paused_tasks_does_not_take_operation_lock() {
         let _fixture = Fixture::new();
+        fs::write(
+            broker_config(),
+            json!({"state_dir":broker_state()}).to_string(),
+        )
+        .unwrap();
         let lock = ws::operation_lock().unwrap();
         EFFECT.with(|f| {
             *f.borrow_mut() = Some(Box::new(|action, value| {
