@@ -97,6 +97,16 @@ pub fn execute(command: &mut Command) -> Result<(), String> {
     }
 }
 
+/// The commit that these tests come from, or nothing with local changes.
+fn commit(root: &Path) -> Result<Option<String>, String> {
+    let git = |args: &[&str]| output(Command::new("git").current_dir(root).args(args));
+    let changed = !git(&["status", "--porcelain"])?.is_empty();
+    Ok(if changed {
+        None
+    } else {
+        Some(git(&["rev-parse", "HEAD"])?)
+    })
+}
 pub fn output(command: &mut Command) -> Result<String, String> {
     let result = command.output().map_err(|e| format!("{command:?}: {e}"))?;
     if !result.status.success() {

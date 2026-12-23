@@ -1,5 +1,5 @@
 //! A disposable fleet in Docker/KVM: one hub and two members, broken on purpose.
-use super::{directory, execute, iso_path, lock, output, validate_iso_args, workspace};
+use super::{commit, directory, execute, iso_path, lock, output, validate_iso_args, workspace};
 use std::{fs, path::Path, process::Command};
 
 const IMAGE: &str = "vegetableos-itest:fleet";
@@ -56,6 +56,7 @@ fn bench(root: &Path, out: &Path, args: &[String]) -> Result<(), String> {
                 "PYTHONUNBUFFERED=1",
             ])
             .args(["--env", "SOAK_HOURS", "--env", "SOAK_SEED"])
+            .args(commit(root)?.map(|c| format!("--env=COMMIT={c}")))
             .args(["--mount", &mount(out, "/work")])
             .args([
                 "--mount",

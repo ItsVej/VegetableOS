@@ -8,14 +8,16 @@ use std::{
 };
 use veg_common::release::Manifest;
 
-/// `gate` is `mise run check`; the rest are drills from `cargo xtask itest fleet`.
+/// `gate` is `mise run check`, `installer` is `cargo xtask itest installer`; the rest are drills
+/// from `cargo xtask itest fleet`.
 /// A soak takes days, so it counts when it ran but is not required.
-const REQUIRED: [&str; 14] = [
+const REQUIRED: [&str; 15] = [
     "gate",
     "certificates",
     "hub-hang",
     "hub-lost",
     "hub-rebuilt",
+    "installer",
     "lost-passkey",
     "machine-returns",
     "pc-added",
@@ -27,7 +29,7 @@ const REQUIRED: [&str; 14] = [
     "update-broken-member",
 ];
 /// Drills that install a machine. They count only for the exact installer that is signed.
-const INSTALL: [&str; 2] = ["hub-rebuilt", "pc-added"];
+const INSTALL: [&str; 3] = ["hub-rebuilt", "installer", "pc-added"];
 pub(super) const FILE: &str = "evidence.json";
 
 /// The image as machines boot it, and the commit it was built from.
@@ -99,9 +101,12 @@ pub(super) fn gate(reference: &str) -> Result<(), String> {
         Err("mise run check failed".into())
     }
 }
-/// The records below a `target/itest` folder that are about this image.
+/// The records below a `target/itest` folder that are about this image. The installer's own suite
+/// knows only the ISO that it ran.
 pub(super) fn collect(itest: &Path, digest: &str) -> Result<Value, String> {
-    let mut files = vec![itest.join("gate/result.json")];
+    let mut files = ["gate", "installer"]
+        .map(|d| itest.join(d).join("result.json"))
+        .to_vec();
     if let Ok(drills) = fs::read_dir(itest.join("fleet/drills")) {
         files.extend(drills.flatten().map(|d| d.path().join("result.json")));
     }
@@ -112,7 +117,7 @@ pub(super) fn collect(itest: &Path, digest: &str) -> Result<Value, String> {
             .map_err(|e| e.to_string())
             .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
             .map_err(|e| format!("{}: {e}", file.display()))?;
-        if run["digest"] == digest {
+        if run["digest"] == digest || run["drill"] == "installer" {
             runs.push(run);
         }
     }
@@ -122,9 +127,12 @@ pub(super) fn collect(itest: &Path, digest: &str) -> Result<Value, String> {
 fn problems(evidence: &Value, m: &Manifest) -> Vec<String> {
     let runs = evidence["runs"].as_array().map_or(&[][..], Vec::as_slice);
     let about = |run: &&Value| {
-        run["digest"] == *m.image.digest
-            && (run["drill"] != "gate" || run["commit"] == *m.commit)
+        (run["digest"] == *m.image.digest || run["drill"] == "installer")
+            // A drill from other sources may ask less than this release's.
+            && run["commit"] == *m.commit
             && (run["iso"].is_null() || run["iso"] == *m.iso.sha256)
+            // The others start on the image itself. This one shows that the last release can get there.
+            && (run["drill"] != "update" || run["image"] == "base")
             && run["started"].is_string()
     };
     // Only the newest run of each drill counts, so a later failure is not hidden.
@@ -147,7 +155,7 @@ fn problems(evidence: &Value, m: &Manifest) -> Vec<String> {
             Some(_) => Some(format!("{drill} failed")),
             None => REQUIRED
                 .contains(&drill)
-                .then(|| format!("{drill} did not run")),
+                .then(|| format!("{drill} did not run on this build")),
         })
         .collect()
 }
@@ -213,9 +221,12 @@ mod tests {
     }
     fn run(drill: &str) -> Value {
         let mut run = json!({"drill": drill, "digest": DIGEST, "commit": "a".repeat(40),
-               "started": "2026-12-22T10:00:00Z", "result": "pass"});
+               "image": "base", "started": "2026-12-22T10:00:00Z", "result": "pass"});
         if INSTALL.contains(&drill) {
             run["iso"] = json!(manifest().iso.sha256);
+        }
+        if drill == "installer" {
+            run["digest"] = Value::Null;
         }
         run
     }
@@ -250,19 +261,21 @@ mod tests {
         };
         let (gate, hang) = ("gate", "fleet/drills/hub-hang-candidate");
         let rebuilt = "fleet/drills/hub-rebuilt-candidate";
+        let (update, suite) = (
+            "fleet/drills/update-candidate",
+            "fleet/drills/installer-candidate",
+        );
+        let missing = "did not run on this build";
         for (folder, drill, key, value, problem) in [
-            (
-                hang,
-                "hub-hang",
-                "digest",
-                json!("sha256:other"),
-                "did not run",
-            ),
-            (hang, "hub-hang", "digest", Value::Null, "did not run"),
+            (hang, "hub-hang", "digest", json!("sha256:other"), missing),
+            (hang, "hub-hang", "digest", Value::Null, missing),
             (hang, "hub-hang", "result", json!("fail"), "failed"),
-            (gate, "gate", "commit", json!("c".repeat(40)), "did not run"),
-            (gate, "gate", "started", Value::Null, "did not run"),
-            (rebuilt, "hub-rebuilt", "iso", json!("other"), "did not run"),
+            (gate, "gate", "commit", json!("c".repeat(40)), missing),
+            (gate, "gate", "started", Value::Null, missing),
+            (hang, "hub-hang", "commit", Value::Null, missing),
+            (update, "update", "image", json!("candidate"), missing),
+            (suite, "installer", "iso", json!("other"), missing),
+            (rebuilt, "hub-rebuilt", "iso", json!("other"), missing),
             (
                 rebuilt,
                 "hub-rebuilt",
@@ -303,14 +316,17 @@ mod tests {
         fs::remove_dir_all(itest.join("fleet/drills/hub-lost-candidate")).unwrap();
         write(&path(dir), &collect(itest, DIGEST).unwrap()).unwrap();
         let error = require(dir, &m, None).unwrap_err();
-        assert!(error.contains("hub-lost did not run"), "{error}");
+        assert!(
+            error.contains("hub-lost did not run on this build"),
+            "{error}"
+        );
         require(dir, &m, Some("no third machine")).unwrap();
         require(dir, &m, None).unwrap();
         let mut evidence = read(dir).unwrap();
         assert_eq!(evidence["override"]["reason"], "no third machine");
         assert_eq!(
             evidence["override"]["problems"],
-            json!(["hub-lost did not run"])
+            json!(["hub-lost did not run on this build"])
         );
         evidence["runs"].as_array_mut().unwrap().pop();
         write(&path(dir), &evidence).unwrap();

@@ -68,7 +68,9 @@ def drill(name, image=None, target=None):
     members = drills.NEW.get(name)  # Machines that have never started, instead of an enrolled fleet.
     new = members is not None
     fleet = Fleet(work, members) if new else Fleet.from_base(WORK / "base", work)
-    started, record = time.time(), {"drill": name, "image": image or "base", "started": time.strftime("%FT%TZ", time.gmtime())}
+    (work / "result.json").unlink(missing_ok=True)  # An interrupted run must not leave the previous one's result.
+    started, record = time.time(), {"drill": name, "image": image or "base", "commit": os.environ.get("COMMIT"),
+                                    "started": time.strftime("%FT%TZ", time.gmtime())}
     try:
         # Every other drill tests the image that the machines run.
         fleet.target = target or image if name.startswith("update") else image

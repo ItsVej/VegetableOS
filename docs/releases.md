@@ -117,20 +117,25 @@ built without local changes; otherwise the image names no commit.
 
 ```sh
 cargo xtask release gate --image "$IMAGE"
+cargo xtask itest installer --iso target/release-build/vegetableos-live.iso
 # The machines start from an older version, normally the last release. Check out its tag for this one command:
 cargo xtask itest fleet create --iso path/to/older/vegetableos-live.iso
 cargo xtask itest fleet image candidate "$IMAGE" --iso target/release-build/vegetableos-live.iso
 cargo xtask itest fleet drill --image=candidate hub-hang power-cuts certificates hub-lost \
   hub-rebuilt lost-passkey machine-returns pc-added \
-  update update-bad-network update-broken-hub update-broken-boot update-broken-member
+  update-bad-network update-broken-hub update-broken-boot update-broken-member
+# From the older version to this one, the way the owner's machines will go.
+cargo xtask itest fleet drill --to=candidate update
 ```
 
 Without `itest fleet` in that older version, run `create` from the new checkout with the older
 ISO. Do not start from the ISO under test: a machine refuses an update to what it already runs.
 
-`gate` runs `mise run check` on the commit the image was built from. It and every drill
-leave a small `result.json` under `target/itest` with `drill`, `digest`, `started` and
-`result`. `digest` is the image the machines ran, or were updated to in an `update` drill.
+`gate` runs `mise run check` on the commit the image was built from. It, the installer suite and
+every drill leave a small `result.json` under `target/itest` with `drill`, `digest`, `commit`,
+`started` and `result`. `digest` is the image the machines ran, or were updated to in an `update`
+drill. `commit` is the source of the test itself; run them from the tag without local changes,
+or it stays empty and the run does not count.
 A drill that installs a machine checks that the installer holds that image and that the
 machine boots it, and adds the installer's SHA-256 as `iso`.
 
@@ -146,9 +151,11 @@ cargo xtask release sign --dir target/release-out --key /secure/offline/vegetabl
 into `evidence.json` and says what is missing. Add `--workspace-template JSON` to offer a
 [template update](updates.md), and `--evidence DIR` when `target/itest` is in another
 checkout. `sign` needs only `manifest.json` and `evidence.json`, so the key can stay on
-another computer. It refuses unless the newest run of the gate and of every drill above
-passed on this digest, and those that install a machine used this exact ISO. To release anyway, add `--override "the reason"`; the reason and
-what was missing are kept in `evidence.json` and published with the release.
+another computer. It refuses unless the newest run of everything above passed on this digest and
+commit, and those that install a machine used this exact ISO. To release anyway, add
+`--override "the reason"`; the reason and what was missing are kept in `evidence.json` and
+published with the release. That file is not signed: it keeps the owner from signing by mistake
+and says what was tested, but it proves nothing to somebody else.
 
 **5. Check and publish.**
 

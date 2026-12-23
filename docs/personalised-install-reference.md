@@ -81,7 +81,8 @@ For v2 use `[fleet.install.storage]`. A machine override may contain
 `serial` or `dmi` selector; it replaces the fleet storage setting for that machine.
 Your size is used on every disk it applies to, and the pool may then be as small as
 **20 GiB**: the threshold is `root_gib + 23` GiB (for example 71 GiB with a 48 GiB root). Unknown fields/versions, missing fields and out-of-range sizes abort.
-The wizard does not ask; write a config with the size and pass `--config`.
+The wizard does not ask; write a config with the size and pass `--config`. A config that an older `veg` wrote may
+still ask for `root_gib = 100`: remove that section to get the sizes from the table.
 
 After boot the pool oneshot starts Incus, runs pool ensure and admits workspaces
 only for the signature-free partition created by this installer, identified by its
