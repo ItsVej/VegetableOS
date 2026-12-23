@@ -634,6 +634,41 @@ def workspace_crash(fleet):
 
 
 @drill
+def clean_restart(fleet):
+    """The machine restarts. Programs in its workspace may finish first, but not when it is frosted."""
+    work = Workspace(fleet)
+    vm, node = work.vm, node_id(work.vm)
+    # Ends as a database does: it needs a few seconds, then writes that it closed properly.
+    work.sh("mkdir -p /etc/systemd/system/work.service.d; printf '[Service]\nExecStop=/bin/sh -c "
+            "\"sleep 5; cat /proc/sys/kernel/random/boot_id >>/workspace/closed; sync\"\n' "
+            ">/etc/systemd/system/work.service.d/close.conf; systemctl daemon-reload")
+    closed = lambda: work.sh("cat /workspace/closed 2>/dev/null || true").split()
+    # An open terminal must not use up the time that the workspace has.
+    vm.sh("systemd-run -q incus exec ws-carrot -- sleep 3600")
+    began = time.monotonic()
+    fleet.reboot(vm)
+    took = time.monotonic() - began
+    first = work.boot
+    work.intact(restarted=True)
+    if closed() != [first]:
+        raise BenchError("the restart cut the workspace off")
+    second = work.boot
+    fleet.allow_owner_api()
+    wait("the machine to freeze", 90, lambda: [fleet.request("POST", f"/owner/nodes/{node}/panic")], 3)
+    vm.sh("sync")
+    fleet.reboot(vm)
+    if state := vm.sh("incus list status=running -f csv -c n").strip():
+        raise BenchError(f"{state} runs on a frosted machine")
+    wait("the machine to thaw", 120, lambda: fleet.approve(
+        fleet.request("POST", f"/owner/nodes/{node}/thaw")) or [True], 5)
+    fleet.request("POST", f"/owner/nodes/{node}/workspaces/carrot/start", None, 880)
+    work.intact(restarted=True)
+    if second in closed():
+        raise BenchError("frost let go of the workspace while the machine restarted")
+    return {"machine_restart_seconds": round(took)}
+
+
+@drill
 def lost_passkey(fleet):
     """The owner lost the passkey while one member is off. Their SSH key makes a new one."""
     work = Workspace(fleet)

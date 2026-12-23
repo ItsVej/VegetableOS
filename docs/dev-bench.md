@@ -77,6 +77,8 @@ cargo xtask itest fleet drill --image=candidate passkey-used quick-answers
 cargo xtask itest fleet drill --image=candidate slow-disk
 # The kernel inside a workspace crashes; the workspace must restart by itself:
 cargo xtask itest fleet drill --image=candidate workspace-crash
+# A restart lets programs in a workspace finish, and never resumes a frosted one:
+cargo xtask itest fleet drill --image=candidate clean-restart
 # The owner removes machines, and lets one back in; every certificate expired:
 cargo xtask itest fleet drill --image=candidate machine-removed machine-returns
 # Three days of random faults, watching for leaks; the same seed repeats the same faults:

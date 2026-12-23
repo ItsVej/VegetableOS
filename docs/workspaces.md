@@ -570,6 +570,9 @@ all guest-class nftables fences without contacting Incus, then explicitly starts
 its disabled service. A failed fence check refuses the start and logs to journal
 and console. First-boot pool creation also installs these fences before Incus.
 Incus never autostarts a workspace: `boot.autostart=false` remains mandatory.
+When the machine restarts or powers off, `veg-node incus-stop` first lets every
+workspace shut down, so databases and editors in it can finish. One that takes
+longer than 30 seconds is cut off. Frosted workspaces are never resumed for this.
 After the health check, `vegetableos-update-resume.service` starts the workspaces
 that ran when the machine was restarted or lost power, and those that an OS
 update stopped (see [updates](updates.md)). A workspace that you stopped stays

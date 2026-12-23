@@ -129,6 +129,8 @@ fn main() -> std::process::ExitCode {
         }
     } else if args == ["incus-boot"] {
         net::incus_boot()
+    } else if args == ["incus-stop"] {
+        net::incus_stop()
     } else if args == ["incus-fence"] {
         net::incus_fence()
     } else if let [command, name] = args.as_slice()
