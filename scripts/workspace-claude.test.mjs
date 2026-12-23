@@ -1,9 +1,7 @@
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 test("Claude launcher uses only the workspace capability and leaves native updates on", () => {
-  execFileSync("python3", [
-    "-c",
-    `
+  const script = `
 import importlib.util, pathlib, tempfile, hashlib, os
 from unittest.mock import patch
 spec=importlib.util.spec_from_file_location('launch','deploy/workspace-clis/claude-launch.py')
@@ -35,6 +33,7 @@ for native,binary in [(True,'/home/ubuntu/.local/bin/claude'),(False,'/usr/local
   assert execute.call_args.args[1]==args
 
 assert pathlib.Path('templates/ubuntu-26.04/fleet-instructions.py').read_text().find("'claude': 'mcpServers'")>=0
-`,
-  ]);
+`;
+  // The caller may itself be a coding agent with these settings in its environment.
+  execFileSync("python3", ["-c", script], { env: { PATH: process.env.PATH } });
 });

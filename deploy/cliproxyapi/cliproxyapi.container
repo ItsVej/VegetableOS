@@ -8,7 +8,7 @@ ConditionPathExists=/var/lib/vegetableos/cliproxyapi/ready
 [Container]
 # Fedora base already pinned by image/Containerfile; the separately verified
 # static upstream binary is mounted read-only, never downloaded at service start.
-Image=localhost/vegetableos-cliproxyapi-base:44
+Image=localhost/vegetableos-cliproxyapi-base:45
 ContainerName=vegetableos-cliproxyapi
 Pull=never
 Network=host

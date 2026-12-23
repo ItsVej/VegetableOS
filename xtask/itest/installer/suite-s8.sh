@@ -54,6 +54,8 @@ for boot in 1 2 3; do
   if ssh "${sshargs[@]}" -i "$keydir/other-$boot" owner@127.0.0.1 true; then echo "FAIL: disabled SSH authentication unexpectedly succeeded"; exit 1; fi
   if ssh "${sshargs[@]}" -i "$keydir/owner" nobody@127.0.0.1 true; then echo "FAIL: disabled SSH authentication unexpectedly succeeded"; exit 1; fi
   echo "S8-OTHER-KEY-AND-USER-REFUSED boot=$boot" | tee -a s8.ssh.log
+  # OpenSSH 10.6 turns an address away for a while after it asked for users it does not let in.
+  sleep 30
   ssh "${sshargs[@]}" -i "$keydir/owner" owner@127.0.0.1 'test "$SHELL" = /usr/bin/fish; and test (id -u) -ne 0; and sudo -n touch /run/s8-ssh-pass; and echo S8-FISH-SUDO-PASS' | tee -a s8.ssh.log
 done
 wait "$qp"; qp=
