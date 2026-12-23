@@ -1,0 +1,20 @@
+# Fake fleet for the bench. Never use these values for a real one.
+version = 2
+[join]
+secret = "46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121"
+expires_at = 2000000000
+use_cap = 16
+[fleet]
+id = "00000000-0000-4000-8000-000000000019"
+[fleet.owner]
+ssh_keys = ["OWNER_KEY"]
+[fleet.install]
+target = "blank"
+[fleet.naming]
+prefix = "veg"
+[hub]
+tunnel_id = "00000000-0000-0000-0000-000000000000"
+credentials_json = '{"AccountTag":"00000000000000000000000000000000","TunnelID":"00000000-0000-0000-0000-000000000000","TunnelSecret":"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE="}'
+ssh_hostname = "fake-bench.example.invalid"
+access_team = "bench"
+access_aud = "0000000000000000000000000000000000000000000000000000000000000000"
