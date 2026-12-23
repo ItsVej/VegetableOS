@@ -1,6 +1,7 @@
 """Faults a real fleet meets. Each drill breaks something, then only watches."""
 import json
 import os
+import pathlib
 import random
 import re
 import shlex
@@ -293,6 +294,79 @@ def update_hub_first(fleet):
     moment = time.monotonic()
     wait("every machine to report", 300, lambda: reporting_since(fleet, moment), 3)
     return {"returned_after_seconds": round(returned), "others_updated_seconds": round(seconds)}
+
+
+class WindowsWorkspace:
+    """A Windows workspace on a member, from the owner's private image, with something writing in it."""
+
+    def __init__(self, fleet, vm):
+        if not pathlib.Path("/work/files/windows-11").exists():
+            raise BenchError("put an exported private Windows image at files/windows-11; see docs/dev-bench.md")
+        self.vm = vm
+        vm.shutdown()
+        vm.memory = 10240
+        vm.start()
+        vm.wait_boot()
+        log("importing the Windows image")
+        vm.sh(f"curl -fsS -o /var/tmp/windows.tar.zst {fleet.files.url}/windows-11 && "
+              "incus image import /var/tmp/windows.tar.zst --alias windows-11-pro -q; rm /var/tmp/windows.tar.zst", 3600)
+        for name in ("windows-unattend.xml", "windows-work.ps1"):
+            text = pathlib.Path(__file__).with_name(name).read_text()
+            target = {"windows-unattend.xml": "Autounattend.xml", "windows-work.ps1": "work.ps1"}[name]
+            vm.sh(f"mkdir -p /var/tmp/setup; printf %s {shlex.quote(text)} >/var/tmp/setup/{target}")
+        vm.sh("cd /var/tmp && xorriso -as mkisofs -quiet -J -R -V VEGSETUP -o setup.iso setup && "
+              "incus storage volume import workspaces setup.iso drill-setup --type=iso -q", 120)
+        fleet.allow_owner_api()
+        answering(fleet, time.monotonic())
+        self.path = f"/owner/nodes/{node_id(vm)}/workspaces"
+        fleet.request("POST", self.path, {"name": "desk", "template": "windows-11-pro", "vcpu": 2, "memory_gib": 4,
+                                          "size_gib": 1}, 880)
+        # Sets itself up from the disc once. The machine itself refuses to start a workspace that has one.
+        vm.sh("incus config device add win-desk setup disk pool=workspaces source=drill-setup io.bus=usb readonly=true "
+              "&& incus start win-desk", 120)
+        log("Windows sets itself up")
+        self.seen = {"boot": 0, "lines": 0}
+        self.intact(1800)
+        vm.sh("incus stop win-desk --timeout=300 && incus config device remove win-desk setup", 330)
+        fleet.request("POST", f"{self.path}/win-desk/start?kind=windows", None, 880)
+        self.intact()
+        fleet.forbid_owner_api()
+        log("a Windows workspace is at work")
+
+    def intact(self, timeout=600):
+        """It started again, was shut down properly before that, and has everything that it wrote."""
+        def told():
+            report = re.findall(r"VEG_DRILL (\{.*?\})", self.vm.sh("incus console win-desk --show-log 2>/dev/null || true"))
+            report = json.loads(report[-1]) if report else self.seen
+            return report if report["boot"] > self.seen["boot"] else None
+        now, _ = wait("the Windows workspace to work on", timeout, told, 5)
+        log(f"Windows: {now}")
+        if not now["intact"] or now["lines"] < self.seen["lines"]:
+            raise BenchError(f"the Windows workspace lost or damaged work: {now} after {self.seen}")
+        if now["cut"]:
+            raise BenchError("Windows was cut off instead of shut down")
+        self.seen = now
+
+
+@drill
+def update_windows(fleet):
+    """The owner updates the hub over SSH, then the others from Canopy. A Windows workspace works on after it,
+    and after an ordinary restart of its machine."""
+    work = WindowsWorkspace(fleet, fleet.members[0])
+    fleet.update(fleet.target, [fleet.hub])
+    fleet.release(fleet.target, f"v0.2.0-bench.{int(time.time())}")
+    fleet.trust_bench_releases()
+    fleet.allow_owner_api()
+    answering(fleet, time.monotonic())
+    new, started = fleet.files.digest(fleet.target), time.monotonic()
+    fleet.approve_update(new)
+    wait("the others to run and keep the new version", 45 * 60, lambda: set(fleet.versions().values()) == {new}
+         and {fleet_state(vm) for vm in fleet.members} == {"healthy"}, 10)
+    seconds = time.monotonic() - started
+    work.intact()
+    fleet.reboot(work.vm)
+    work.intact()
+    return {"others_updated_seconds": round(seconds)}
 
 
 @drill
