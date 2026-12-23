@@ -1,6 +1,7 @@
 import { type ChangeEvent, useRef, useState } from "react";
 import { checkOrigin, config, createOwnerCredential, credentialJSON, signIn } from "@/lib/passkey";
 import { Button } from "./ui/button";
+import { LostPasskey } from "./lost-passkey";
 
 // Registration consumes trusted root-console options and never mints a hub session.
 export function ConsoleRegistration({
@@ -189,18 +190,7 @@ export function ConsoleRegistration({
           Use this only before your first owner passkey is pinned. An existing owner passkey cannot be
           replaced here without its approval.
         </p>
-        <details>
-          <summary>Lost an already-pinned passkey?</summary>
-          <p className="text-muted-foreground">
-            This bootstrap ceremony is strictly for the first owner on a freshly installed hub without a
-            passkey. If an owner passkey is already pinned on the hub, completing registration cannot replace
-            it without approval from that existing passkey. If no usable synced or backup copy of that same
-            pinned passkey remains, this fleet has no supported in-place unsigned replacement. Reprovisioning
-            requires a separately prepared verified installer and a deliberate backup/data-migration plan; it
-            may erase local data and does not undo pushes, messages or spend. Do not assume the
-            already-consumed fleet stick can provision a new hub.
-          </p>
-        </details>
+        <LostPasskey />
         <p className="font-semibold text-foreground pt-1">
           Preparation before starting the 120-second timer:
         </p>

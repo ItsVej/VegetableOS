@@ -109,7 +109,7 @@ export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; 
       <section className="panel" id="recovery" aria-labelledby="recovery-title">
         <div className="panel-head">
           <h2 id="recovery-title" tabIndex={-1}>
-            Recovery
+            Checkpoints
           </h2>
           <p>Save a checkpoint before risky work, and restore one if something goes wrong.</p>
         </div>
@@ -163,7 +163,7 @@ export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; 
           <h2 id="danger-title" tabIndex={-1}>
             Danger zone
           </h2>
-          <p>Deleting removes the VM, its disk and every snapshot. Pushed code and sent messages stay.</p>
+          <p>Deleting removes this workspace, its disk and every checkpoint. Pushed code and sent messages stay.</p>
         </div>
         {workspace.delete_blocked_reason === null ? (
           <WorkspaceDelete node={node} name={workspace.name} />

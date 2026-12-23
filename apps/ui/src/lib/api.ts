@@ -1,5 +1,5 @@
 import type { components, paths } from "./api.gen";
-import { hubAnswered, hubSilent } from "./hub-link";
+import { hubAnswered, hubSignedOut, hubSilent } from "./hub-link";
 export type Operation = components["schemas"]["Operation"];
 export type ApprovalRequest = components["schemas"]["Approval"];
 export type Pending = components["schemas"]["Pending"];
@@ -18,8 +18,14 @@ export class ApiError extends Error {
 }
 /** The hub gave no answer: the request failed, timed out, or a proxy answered in its place. */
 export class HubUnreachable extends Error {
-  constructor(public reason: "timeout" | "network") {
-    super(reason === "timeout" ? "The hub did not answer in time" : "The hub could not be reached");
+  constructor(public reason: "timeout" | "network" | "signed-out") {
+    super(
+      reason === "timeout"
+        ? "The hub did not answer in time"
+        : reason === "signed-out"
+          ? "Your sign-in has expired"
+          : "The hub could not be reached",
+    );
   }
 }
 // Reads are quick or broken. A write may wait for a machine, which the hub allows 15 minutes.
@@ -35,8 +41,15 @@ function heard(method: string, path: string, response: Response): boolean | unde
   if (method !== "GET") return undefined;
   const proxy =
     response.status >= 520 || (response.headers?.get("content-type") ?? "").startsWith("text/html");
-  return !proxy && /^\/owner\/nodes\/[^/]+\//.test(path) ? undefined : false;
+  return !proxy && MACHINE_PATH.test(path) ? undefined : false;
 }
+const MACHINE_PATH = /^\/owner\/nodes\/[^/]+\//;
+/**
+ * Paths whose answer waits on a machine: its own, and the update list, which asks every machine.
+ * The hub holds such a request open while a machine that has just gone quiet says nothing, so
+ * running out of time there is that machine's silence and not the hub's.
+ */
+const waitsOnMachine = (path: string) => MACHINE_PATH.test(path) || path === "/owner/updates";
 export async function request(method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> {
   // A timer rather than AbortSignal.timeout, so the request ends even when the hub accepts the
   // connection and then says nothing.
@@ -48,15 +61,22 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
       method,
       credentials: "same-origin",
       cache: "no-store",
+      // The hub never redirects. The access service in front of it does, to its sign-in page, once
+      // its session has ended; following that would only fail without saying why.
+      redirect: "manual",
       signal: abort.signal,
       headers: body === undefined ? {} : { "Content-Type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
   } catch {
-    hubSilent();
+    if (!(abort.signal.aborted && waitsOnMachine(path))) hubSilent();
     throw new HubUnreachable(abort.signal.aborted ? "timeout" : "network");
   } finally {
     clearTimeout(timer);
+  }
+  if (response.type === "opaqueredirect") {
+    hubSignedOut();
+    throw new HubUnreachable("signed-out");
   }
   const serving = heard(method, path, response);
   if (serving) hubAnswered();
@@ -73,9 +93,16 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
         path === "/owner/updates/packages" ||
         /^\/owner\/nodes\/[^/]+\/(?:workspaces|t3-connect|return)$/.test(path) ||
         /^\/owner\/nodes\/[^/]+\/workspaces\/[^/]+\/(?:checkpoint|restore)$/.test(path));
+    // A frost that did not reach every machine answers 503 with what each one said. Only that
+    // list is read; a proxy's page in its place is not.
+    const frost =
+      path === "/owner/panic" &&
+      response.status === 503 &&
+      !(response.headers?.get("content-type") ?? "").startsWith("text/html");
     const message =
       method === "POST" &&
       (explained ||
+        frost ||
         (response.status === 409 && path === "/owner/approvals") ||
         (path === "/owner/instructions" && response.status >= 400 && response.status < 500) ||
         (path === "/owner/passkey" && [400, 409].includes(response.status)) ||
@@ -83,7 +110,7 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
         (/^\/owner\/nodes\/[^/]+\/workspace-delete$/.test(path) &&
           response.status >= 400 &&
           response.status < 500))
-        ? (await response.text()).slice(0, 500)
+        ? (await response.text()).slice(0, frost ? 20_000 : 500)
         : undefined;
     throw new ApiError(
       response.status,

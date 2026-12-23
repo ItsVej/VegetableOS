@@ -7,11 +7,10 @@ import { followHash, inAppHref } from "@/lib/in-app-links";
 import { useMachines } from "@/lib/machines";
 import { saveCredentialId, signIn } from "@/lib/passkey";
 import { Authentication } from "./authentication";
-import { ConsoleRegistration } from "./console-registration";
 import { Entry } from "./entry";
 import { LostPasskey } from "./lost-passkey";
 import { HubLinkNotice } from "./hub-link";
-import { Panic } from "./panic";
+import { FrostEverything } from "./panic";
 import { Button } from "./ui/button";
 import { UpdateBadge } from "./updates";
 
@@ -76,7 +75,6 @@ export function SignIn({
   buttonRef?: Ref<HTMLButtonElement>;
   overlay?: boolean;
 }) {
-  const [credentialId, setCredentialId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   return (
@@ -107,16 +105,7 @@ export function SignIn({
           {busy ? "Signing in…" : "Sign in with your passkey"}
         </Button>
         {error && <p role="alert">{error}</p>}
-        <details>
-          <summary>Set up without a code</summary>
-          <ConsoleRegistration
-            credentialId={credentialId}
-            setCredentialId={(id) => {
-              setCredentialId(id);
-              saveCredentialId(id);
-            }}
-          />
-        </details>
+        {/* First-time setup lives on the first-run screen. A hub that has an owner offers the way back. */}
         <LostPasskey />
       </div>
     </div>
@@ -130,7 +119,6 @@ export function AppShell() {
   );
 }
 function ShellContent() {
-  const client = useQueryClient();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
 
   // The machine list is the shell's heartbeat: every screen needs it, and it polls.
@@ -180,8 +168,9 @@ function ShellContent() {
     }
 
     const main = document.getElementById("main-content");
+    // Focus moves for the keyboard and screen readers; it must not move the page.
     if (main) {
-      main.focus();
+      main.focus({ preventScroll: true });
     }
   }, [pathname]);
 
@@ -219,10 +208,7 @@ function ShellContent() {
           </a>
           <nav aria-label="Main">{navigation}</nav>
           <div className="sidebar-foot">
-            <Panic
-              run={() => api.post("/owner/panic")}
-              onSettled={() => void client.invalidateQueries({ queryKey: ["start-work"] })}
-            />
+            <FrostEverything />
           </div>
         </div>
       </aside>
@@ -233,11 +219,7 @@ function ShellContent() {
           </span>
           <strong>Canopy</strong>
         </a>
-        <Panic
-          compact
-          run={() => api.post("/owner/panic")}
-          onSettled={() => void client.invalidateQueries({ queryKey: ["start-work"] })}
-        />
+        <FrostEverything compact />
       </header>
       <div id="main-content" className="page" tabIndex={-1} data-hub={stale ? "stale" : undefined}>
         <HubLinkNotice />

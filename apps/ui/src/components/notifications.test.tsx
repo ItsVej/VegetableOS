@@ -58,6 +58,29 @@ it("registers only after the authenticated key response and permits revocation",
     ),
   );
 });
+it("marks this browser among the devices, so a lost one can be told apart", async () => {
+  const endpoint = "https://push.example/this-browser";
+  const own = Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint))),
+    (b) => b.toString(16).padStart(2, "0"),
+  ).join("");
+  vi.stubGlobal("navigator", {
+    serviceWorker: {
+      ready: Promise.resolve({ pushManager: { getSubscription: async () => ({ endpoint }) } }),
+    },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => ({ publicKey: "AQ", devices: ["ffff0000", own] }) }),
+  );
+  render(<Notifications />);
+  fireEvent.click(screen.getByText("Devices"));
+  const mine = await screen.findByText(`Device ${own.slice(0, 8)} (this device)`, { exact: false });
+  expect(mine.tagName).toBe("LI");
+  expect(screen.getByText(/Device ffff0000/).textContent).not.toContain("this device");
+});
 it("does not subscribe without an owner session", async () => {
   vi.stubGlobal("PushManager", class {});
   vi.stubGlobal("Notification", { requestPermission: async () => "granted" });
@@ -68,6 +91,19 @@ it("does not subscribe without an owner session", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Turn on notifications" }));
   await screen.findByText(/Sign in with your passkey first/);
   expect(subscribe).not.toHaveBeenCalled();
+});
+
+it("claims no change when the device list is only looked at, and says when it is empty", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({ ok: true, json: async () => ({ publicKey: "AQ", devices: [] }) }),
+  );
+  render(<Notifications />);
+  // Not known before the hub has answered.
+  expect(screen.queryByText("No device gets notifications yet.")).toBeNull();
+  fireEvent.click(screen.getByText("Devices"));
+  expect(await screen.findByText("No device gets notifications yet.")).toBeInTheDocument();
+  expect(screen.queryByText("Notification settings updated.")).toBeNull();
 });
 
 it("shows busy retry on 503", async () => {

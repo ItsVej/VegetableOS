@@ -1,4 +1,5 @@
 // What the stylesheet has to deliver, measured where it is delivered: in a browser.
+import { HUB } from "./garden.ts";
 import { expect, settled, test } from "./support.ts";
 
 test("the phone's bottom bar keeps each of its four labels on one line", async ({ page, garden }, info) => {
@@ -62,4 +63,70 @@ test("creating a workspace fits one phone screen, from its name to its button", 
   // Nothing the owner needs is under either bar, and nothing asks for a scroll.
   expect(heading.y).toBeGreaterThanOrEqual(top.y + top.height);
   expect(create.y + create.height).toBeLessThanOrEqual(bottom.y);
+});
+
+test("a workspace's header keeps its state, its action and its menu apart on a phone", async ({
+  page,
+  garden,
+}, info) => {
+  test.skip(info.project.name !== "phone", "a desk has room to spare");
+  await garden.use("normal");
+  await page.goto(`/workspaces/${HUB}/atlas-api/setup`);
+  await settled(page);
+  const header = page.locator(".workspace-header");
+  const boxes = await Promise.all(
+    [
+      header.locator(".status-pill"),
+      header.getByRole("button", { name: "Start workspace atlas-api" }),
+      header.getByRole("button", { name: "More actions" }),
+    ].map((part) => part.boundingBox()),
+  );
+  type Box = (typeof boxes)[number] | undefined;
+  const apart = (a: Box, b: Box) =>
+    !a ||
+    !b ||
+    a.x + a.width <= b.x ||
+    b.x + b.width <= a.x ||
+    a.y + a.height <= b.y ||
+    b.y + b.height <= a.y;
+  expect(boxes.every(Boolean), "state, action and menu are all shown").toBe(true);
+  expect(apart(boxes[0], boxes[1]), "the state is not under the Start button").toBe(true);
+  expect(apart(boxes[1], boxes[2]), "the Start button is not under the menu").toBe(true);
+});
+
+test("the tab a workspace opens on is in view on a phone", async ({ page, garden }, info) => {
+  test.skip(info.project.name !== "phone", "a desk shows every tab");
+  await garden.use("normal");
+  await page.goto(`/workspaces/${HUB}/shop/settings`);
+  await settled(page);
+  const current = page
+    .getByRole("navigation", { name: "Workspace sections" })
+    .locator('[aria-current="page"]');
+  await expect(current).toHaveText("Settings");
+  await expect(current).toBeInViewport({ ratio: 1 });
+});
+
+test("a hub named after its host keeps its name and its button on one row of a phone", async ({
+  page,
+  garden,
+}, info) => {
+  test.skip(info.project.name !== "phone", "the narrow row is the phone's");
+  await garden.use("normal");
+  // A hub nobody named carries its host name, and those are long.
+  await garden.change({ machine: { [HUB]: { name: "burdock-bench-hub-01" } } });
+  await page.goto("/workspaces");
+  await settled(page);
+  const heading = page.getByRole("heading", { name: "burdock-bench-hub-01" });
+  const button = page.getByRole("button", { name: "New workspace on burdock-bench-hub-01" });
+  const [name, action] = await Promise.all([heading.boundingBox(), button.boundingBox()]);
+  if (!name || !action) throw new Error("the hub's row is not on the page");
+  // One row: the button starts above the bottom of the name, not below it.
+  expect(action.y).toBeLessThan(name.y + name.height);
+  expect(action.x + action.width).toBeLessThanOrEqual(390);
+  await page.goto("/machines");
+  await settled(page);
+  const card = page.locator(".machine-card").first();
+  await expect(card.getByRole("heading")).toHaveText("burdock-bench-hub-01");
+  // The whole name is readable: wrapped if it must, never cut.
+  expect(await card.getByRole("heading").evaluate((h) => h.scrollWidth <= h.clientWidth + 1)).toBe(true);
 });

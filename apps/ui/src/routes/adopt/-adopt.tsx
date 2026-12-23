@@ -1,20 +1,15 @@
 import { when } from "@/lib/age";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { CopyBlock } from "@/components/desktop-connection-guide";
+import { Icon } from "@/components/shell";
 import { Button } from "@/components/ui/button";
 import { ApiError, type Pending, request } from "@/lib/api";
 import { hex } from "@/lib/approval";
+import { adoptionQuery, type Joining, useMachines } from "@/lib/machines";
 import { saveCredentialId, signOperation } from "@/lib/passkey";
 
-type Machine = {
-  fingerprint: string;
-  public_key: number[];
-  state: string;
-  model: string;
-  disk_serial: string;
-  name: string;
-  address: string | null;
-};
+type Machine = Joining;
 type PublicMachine = {
   fingerprint: string;
   name: string;
@@ -93,12 +88,17 @@ export async function verifyBatch(batch: Batch, selected: string[]) {
       throw new Error("Unexpected public machine view");
   }
 }
+const WAITING = ["Discovered", "Awaiting approval"];
+const JOINING = ["Delivering", "Delivered"];
+const HEX64 = /^[a-f0-9]{64}$/;
+const hostname = (name: string) => name.split(" ")[0] ?? name;
+
 function PairingCode({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const [shown, setShown] = useState(false);
   return (
-    <div>
+    <div className="join-code">
       <label>
-        Pairing code from the console
+        Pairing code from its screen
         <input
           type={shown ? "text" : "password"}
           autoComplete="off"
@@ -106,28 +106,51 @@ function PairingCode({ value, onChange }: { value: string; onChange: (value: str
           onChange={(e) => onChange(e.target.value)}
         />
       </label>
-      <Button type="button" aria-pressed={shown} onClick={() => setShown(!shown)}>
+      <Button type="button" variant="outline" size="sm" aria-pressed={shown} onClick={() => setShown(!shown)}>
         {shown ? "Hide" : "Show"} pairing code
       </Button>
-      <p>
-        64 hex characters; spaces between groups are allowed (abcd ef01 …). {value.replace(/\s/g, "").length}
-        /64 characters
+      <p className="muted">
+        64 characters; spaces between groups are fine. {value.replace(/\s/g, "").length}/64 characters
       </p>
     </div>
   );
 }
+/** All 64 characters, in groups of four so that the eye keeps its place. The text itself has no spaces. */
+function Fingerprint({ value }: { value: string }) {
+  return (
+    <code className="fingerprint">
+      {(value.match(/.{4}/g) ?? []).map((group, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the groups of one fingerprint never reorder
+        <span key={i}>{group}</span>
+      ))}
+    </code>
+  );
+}
+function refusal(err: unknown) {
+  if (err instanceof ApiError)
+    return (
+      {
+        400: "Could not add this machine: the approval was not valid or took too long. Try again.",
+        404: "This machine or stick is no longer known to your hub.",
+        409: "That machine is not connected right now. Check that it is switched on, then try again.",
+      }[err.status] ?? err.message
+    );
+  if (!(err instanceof Error)) return "Could not add this machine.";
+  return err.message.includes("timed out or was not allowed") ||
+    err.message.includes("w3.org") ||
+    err.name === "NotAllowedError"
+    ? "Your passkey was not used. Try again when you are ready."
+    : err.message;
+}
+
 export function Adoption({ credentialId }: { credentialId: string }) {
-  const machines = useQuery({
-    queryKey: ["adoption"],
-    queryFn: () => request("GET", "/owner/adoption") as Promise<Machine[]>,
-    refetchInterval: 15000,
-    retry: false,
-  });
-  const [selected, setSelected] = useState<Record<string, string>>({});
+  const machines = useQuery({ ...adoptionQuery, refetchInterval: 15000 });
+  const [chosen, setChosen] = useState<Record<string, string>>({});
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
   const [codes, setCodes] = useState<Record<string, string>>({});
   const [results, setResults] = useState<Record<string, DeliveryResult>>({});
-  const [batch, setBatch] = useState<Batch | null>(null);
+  // A browser that wants a fresh press before it shows the passkey sheet.
+  const [prepared, setPrepared] = useState<Batch | null>(null);
   const [address, setAddress] = useState("");
   const [manualCode, setManualCode] = useState("");
   const [fingerprint, setFingerprint] = useState("");
@@ -147,21 +170,8 @@ export function Adoption({ credentialId }: { credentialId: string }) {
     try {
       await action();
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? ({
-              400: "Adoption refused: invalid or expired approval. Review the machines again.",
-              404: "The machine or stick credential no longer exists.",
-              409: "Adoption refused: conflicting name, unavailable machine, or node rejection.",
-            }[err.status] ?? err.message)
-          : err instanceof Error
-            ? err.message.includes("timed out or was not allowed") ||
-              err.message.includes("w3.org") ||
-              err.name === "NotAllowedError"
-              ? "Passkey approval was cancelled or timed out. Please try again when ready."
-              : err.message
-            : "Adoption refused.",
-      );
+      setPrepared(null);
+      setError(refusal(err));
     } finally {
       setBusy(false);
     }
@@ -171,414 +181,336 @@ export function Adoption({ credentialId }: { credentialId: string }) {
         (m): m is Machine =>
           !!m &&
           [m.fingerprint, m.state, m.name, m.model, m.disk_serial].every((v) => typeof v === "string") &&
-          /^[a-f0-9]{64}$/.test(m.fingerprint),
+          HEX64.test(m.fingerprint),
       )
     : [];
-  useEffect(() => {
-    if (rows.length !== 1) return;
-    const machine = rows[0]!;
-    if (!["Discovered", "Awaiting approval"].includes(machine.state)) return;
-    setSelected((old) =>
-      Object.keys(old).length
-        ? old
-        : { [machine.fingerprint]: machine.name || suggestions([])[0]!.split(" ")[0]! },
+  // The hub's own machine was never let in by anyone, so only the machine list knows its name.
+  const garden = Object.fromEntries((useMachines().data ?? []).map((m) => [m.node, m.name ?? ""]));
+  const waiting = rows.filter((m) => WAITING.includes(m.state));
+  // Machines already in the garden are on the list above. Here: the ones on their way in, and the
+  // ones this page just let in.
+  const shown = rows.filter(
+    (m) => WAITING.includes(m.state) || JOINING.includes(m.state) || m.fingerprint in results,
+  );
+  // Each waiting machine gets a name nobody has: its own, the owner's choice, or the next free one.
+  const names: Record<string, string> = {};
+  for (const machine of waiting) {
+    const taken = [...rows.map((m) => m.name), ...Object.values(garden), ...Object.values(names)];
+    names[machine.fingerprint] =
+      chosen[machine.fingerprint] ?? (machine.name || hostname(suggestions(taken)[0] ?? ""));
+  }
+  const inGarden = [
+    ...rows.filter((m) => !WAITING.includes(m.state)).map((m) => m.name),
+    ...Object.values(garden),
+  ].map((name) => hostname(name).toLowerCase());
+  const taken = (fp: string) => {
+    const name = (names[fp] ?? "").toLowerCase();
+    return (
+      inGarden.includes(name) ||
+      waiting.some((m) => m.fingerprint !== fp && (names[m.fingerprint] ?? "").toLowerCase() === name)
     );
-  }, [rows.length, rows[0]]);
-  const available = suggestions([...rows.map((m) => m.name), ...Object.values(selected)]);
+  };
+  const free = suggestions([
+    ...rows.map((m) => m.name),
+    ...Object.values(garden),
+    ...Object.values(names),
+  ]).map(hostname);
+  const selected = Object.fromEntries(
+    waiting.filter((m) => confirmed[m.fingerprint]).map((m) => [m.fingerprint, names[m.fingerprint] ?? ""]),
+  );
+  const count = Object.keys(selected).length;
   const ready =
-    validSelection(selected, Object.fromEntries(rows.map((m) => [m.fingerprint, m.name]))) &&
-    Object.keys(selected).every(
-      (fp) =>
-        confirmed[fp] &&
-        ["Discovered", "Awaiting approval"].includes(rows.find((m) => m.fingerprint === fp)?.state ?? "") &&
-        (rows.find((m) => m.fingerprint === fp)?.address === null ||
-          /^[a-f0-9]{64}$/.test((codes[fp] ?? "").replace(/\s/g, ""))),
+    validSelection(selected, {
+      ...garden,
+      ...Object.fromEntries(rows.map((m) => [m.fingerprint, m.name])),
+    }) &&
+    waiting.every(
+      (m) =>
+        !(m.fingerprint in selected) ||
+        m.address === null ||
+        HEX64.test((codes[m.fingerprint] ?? "").replace(/\s/g, "")),
     );
-  const reviewButton = (
-    <Button
-      disabled={busy || !ready}
-      onClick={() =>
-        run(async () => {
-          const result = (await request("POST", "/owner/adoption/prepare", {
-            machines: selected,
-          })) as Batch;
-          await verifyBatch(result, Object.keys(selected));
-          for (const [fp, name] of Object.entries(selected)) {
-            if (result.machines[fp]?.hostname !== name.split(" ")[0]?.toLowerCase())
-              throw new Error("Hostname mismatch");
-          }
-          setBatch(result);
-        })
-      }
-    >
-      Review selected machines
+  const change = (update: () => void) => {
+    setPrepared(null);
+    setError("");
+    update();
+  };
+  async function deliver(batch: Batch) {
+    await verifyBatch(batch, Object.keys(selected));
+    const assertion = await signOperation(batch, credentialId);
+    const delivery = (await request("POST", "/owner/adoption/deliver", {
+      id: hex(Uint8Array.from(batch.operation.id)),
+      assertion,
+      codes,
+    })) as { results: Record<string, DeliveryResult> };
+    saveCredentialId(assertion.id);
+    setResults((old) => ({ ...old, ...delivery.results }));
+    setCodes({});
+    setChosen({});
+    setConfirmed({});
+    setPrepared(null);
+    await machines.refetch();
+  }
+  /** One press: the hub prepares what each machine will receive, this page checks it, the passkey signs. */
+  const approve = () =>
+    run(async () => {
+      if (prepared) return deliver(prepared);
+      const batch = (await request("POST", "/owner/adoption/prepare", { machines: selected })) as Batch;
+      await verifyBatch(batch, Object.keys(selected));
+      for (const [fp, name] of Object.entries(selected))
+        if (batch.machines[fp]?.hostname !== hostname(name).toLowerCase())
+          throw new Error("Your hub prepared a different name than the one you chose. Start again.");
+      if (navigator.userActivation?.isActive === false) return setPrepared(batch);
+      await deliver(batch);
+    });
+  const approveButton = (
+    <Button className="join-approve" disabled={busy || !ready} onClick={approve}>
+      {count > 1 ? `Approve ${count} machines with passkey` : "Approve with passkey"}
     </Button>
   );
+  const setupMissing = machines.error instanceof ApiError && machines.error.status === 404;
   return (
     <section id="adopt" aria-labelledby="adopt-title">
       <h2 id="adopt-title">
-        Add a machine to your garden{" "}
-        {rows.filter((m) => ["Discovered", "Awaiting approval"].includes(m.state)).length > 0 && (
-          <span className="count">
-            {rows.filter((m) => ["Discovered", "Awaiting approval"].includes(m.state)).length}
-          </span>
-        )}
+        Add a machine to your garden {waiting.length > 0 && <span className="count">{waiting.length}</span>}
       </h2>
       {machines.isPending && <p role="status">Looking for machines…</p>}
       {machines.error &&
-        (machines.error instanceof ApiError && machines.error.status === 404 ? (
+        (setupMissing ? (
           <p className="muted">
-            Adding machines isn’t set up on this hub: it was installed without a fleet profile. Install it
-            from a fleet stick (veg iso personalize --fleet) to grow your garden.
+            This hub was installed for a single machine, so others cannot join it. Install it again from a
+            fleet stick (<code>veg iso personalize --fleet</code>) to grow your garden.
           </p>
         ) : (
-          <p role="alert">Machine list unavailable. Adoption remains blocked.</p>
+          <p role="alert">Canopy could not ask your hub which machines are waiting. Try again shortly.</p>
         ))}
-      {!machines.isPending && !machines.error && rows.length === 0 && (
-        <p className="muted">No machines waiting. Boot one from your stick and it appears here.</p>
-      )}
-      {rows.length > 0 && (
-        <p className="fingerprint-guidance">
-          Compare the full fingerprint on the machine’s console. A discovered machine is unverified. Each
-          machine checks your passkey before joining.
-        </p>
-      )}
-      {rows.map((machine) => (
-        <fieldset className="adoption-card" key={machine.fingerprint} disabled={busy}>
-          <div className="adoption-card-head">
-            <span className="machine-tile">
-              <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 4h16v12H4zM2 20h20l-2-4H4z" />
-              </svg>
-            </span>
-            <div>
-              <h3>{machine.model || "New machine"}</h3>
-              <p className="muted">Booted from your VegetableOS stick</p>
-            </div>
-            <span className="state-pill">
-              {["Discovered", "Awaiting approval"].includes(machine.state)
-                ? "Waiting for you"
-                : machine.state}
-            </span>
-          </div>
-          <details>
-            <summary>Technical details</summary>
-            <dl>
-              <dt>Model</dt>
-              <dd>{machine.model}</dd>
-              <dt>Disk serial</dt>
-              <dd>{machine.disk_serial}</dd>
-              <dt>Fingerprint</dt>
-              <dd className="break-all">{machine.fingerprint}</dd>
-            </dl>
-            {machine.fingerprint in selected && (
+      {shown.map((machine) => {
+        const fp = machine.fingerprint;
+        const result = results[fp];
+        const name = machine.name || names[fp] || "This machine";
+        return (
+          <fieldset className="join-card" key={fp} disabled={busy}>
+            {WAITING.includes(machine.state) ? (
               <>
-                {" "}
-                <label>
-                  Custom machine name
-                  <input
-                    value={selected[machine.fingerprint]}
-                    onChange={(e) => {
-                      setBatch(null);
-                      setSelected({ ...selected, [machine.fingerprint]: e.target.value });
-                    }}
-                  />
-                </label>
-              </>
-            )}
-            {["Discovered", "Awaiting approval"].includes(machine.state) && (
-              <Button
-                variant="outline"
-                onClick={() =>
-                  run(async () => {
-                    await request("POST", "/owner/adoption/forget", {
-                      fingerprint: machine.fingerprint,
-                    }).catch((e) => {
-                      throw e instanceof ApiError && e.status === 409
-                        ? new Error("This machine may have joined already. Remove it under Machines instead.")
-                        : e;
-                    });
-                    setBatch(null);
-                    setSelected((old) => {
-                      const next = { ...old };
-                      delete next[machine.fingerprint];
-                      return next;
-                    });
-                    await machines.refetch();
-                  })
-                }
-              >
-                Forget this machine
-              </Button>
-            )}
-          </details>
-          {["Delivering", "Delivered"].includes(machine.state) && !results[machine.fingerprint] && (
-            <p>Waiting for the machine to check in</p>
-          )}
-          {results[machine.fingerprint] &&
-            machine.state !== "Ready" &&
-            (results[machine.fingerprint]?.status !== "unknown" || machine.state === "Delivering") && (
-              <p role="status">
-                {results[machine.fingerprint]?.status === "failed"
-                  ? `Delivery failed: ${results[machine.fingerprint]?.reason}`
-                  : results[machine.fingerprint]?.status === "delivered"
-                    ? "Approval delivered. Waiting for the machine to check in"
-                    : results[machine.fingerprint]?.status === "unknown"
-                      ? "Sent, but no reply came back. It may already be adopted; wait for it to check in. If it doesn’t, you can approve it again once this approval expires"
-                      : "Approval queued. Waiting for the machine’s acknowledgement"}
-              </p>
-            )}
-          {["Discovered", "Awaiting approval"].includes(machine.state) && (
-            <>
-              {rows.length > 1 && (
-                <label>
+                <h3>
+                  <strong>{machine.model || "A new machine"}</strong> wants to join
+                </h3>
+                <p className="muted">
+                  {machine.address === null
+                    ? "It started from your VegetableOS stick. Compare this fingerprint with the one on its screen."
+                    : "Found on your network, and not verified yet. Compare this fingerprint with the one on its screen."}
+                </p>
+                {result?.status === "failed" && (
+                  <p role="status" className="join-failed">
+                    Could not add this machine: {result.reason}
+                  </p>
+                )}
+                <Fingerprint value={fp} />
+                <label className="join-check">
                   <input
                     type="checkbox"
-                    disabled={
-                      busy ||
-                      (!(machine.fingerprint in selected) && Object.keys(selected).length >= MAX_BATCH)
-                    }
-                    checked={machine.fingerprint in selected}
-                    onChange={(e) => {
-                      setBatch(null);
-                      setSelected((old) => {
-                        const next = { ...old };
-                        if (e.target.checked)
-                          next[machine.fingerprint] = machine.name || available[0]?.split(" ")[0] || "";
-                        else delete next[machine.fingerprint];
-                        return next;
-                      });
-                    }}
-                  />{" "}
-                  Select this machine
+                    checked={confirmed[fp] ?? false}
+                    onChange={(e) => change(() => setConfirmed({ ...confirmed, [fp]: e.target.checked }))}
+                  />
+                  The fingerprint on its screen is the same
                 </label>
-              )}
-              {machine.fingerprint in selected && (
-                <>
-                  <div className="adoption-name-row">
-                    {" "}
-                    <label>
-                      Name it
-                      <select
-                        value={selected[machine.fingerprint]}
-                        onChange={(e) => {
-                          setBatch(null);
-                          setSelected({ ...selected, [machine.fingerprint]: e.target.value });
-                        }}
-                      >
-                        {Array.from(
-                          new Set([selected[machine.fingerprint], ...available.map((n) => n.split(" ")[0])]),
-                        ).map((n) => (
-                          <option key={n} value={n}>
-                            {n}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {rows.length === 1 && reviewButton}
-                  </div>
-
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={confirmed[machine.fingerprint] ?? false}
-                      onChange={(e) => {
-                        setBatch(null);
-                        setConfirmed({ ...confirmed, [machine.fingerprint]: e.target.checked });
-                      }}
-                    />{" "}
-                    I compared this fingerprint with the machine’s console
-                  </label>
-                  {machine.address !== null && (
-                    <PairingCode
-                      value={codes[machine.fingerprint] ?? ""}
-                      onChange={(value) => setCodes({ ...codes, [machine.fingerprint]: value })}
-                    />
-                  )}
-                </>
-              )}
-            </>
-          )}
-        </fieldset>
-      ))}
-      <datalist id="machine-names">
-        {available.map((n) => (
-          <option key={n} value={n.split(" ")[0]}>
-            {n}
-          </option>
-        ))}
-      </datalist>
-      {rows.length > 1 && reviewButton}
-      {batch && (
-        <div className="batch-review-card">
-          <div className="batch-review-header">
-            <h3>Review this batch</h3>
-            <p className="muted">
-              Exactly {Object.keys(batch.operation.parameters).length} selected machines. One passkey
-              approval; each node verifies it.
-            </p>
-          </div>
-          {Object.entries(batch.machines).map(([fp, machine]) => (
-            <div key={fp} className="batch-machine-entry">
-              <div className="batch-machine-header">
-                <div className="batch-title-group">
-                  <h4>{machine.name}</h4>
-                  <span className="hostname-pill">{machine.hostname}</span>
-                </div>
-                <div className="batch-specs-strip">
-                  <span className="spec-badge">
-                    <span className="spec-key">Model</span>
-                    <span className="spec-val">{machine.model}</span>
-                  </span>
-                  <span className="spec-badge">
-                    <span className="spec-key">Disk</span>
-                    <code className="spec-val">{machine.disk_serial}</code>
-                  </span>
-                </div>
-              </div>
-              <div className="batch-crypto-details">
-                <div className="crypto-item">
-                  <span className="crypto-label">Console Fingerprint</span>
-                  <code className="crypto-code break-all">{fp}</code>
-                </div>
-                {machine.owner_ssh_keys?.length > 0 && (
-                  <details className="key-details">
-                    <summary>Owner SSH public keys ({machine.owner_ssh_keys.length})</summary>
-                    <pre className="key-block break-all">{machine.owner_ssh_keys.join("\n")}</pre>
-                  </details>
+                {machine.address !== null && confirmed[fp] && (
+                  <PairingCode
+                    value={codes[fp] ?? ""}
+                    onChange={(value) => setCodes({ ...codes, [fp]: value })}
+                  />
                 )}
-                <div className="crypto-item digest-item">
-                  <p className="payload-approval-text">
-                    Approve this machine identity, hostname, certificates and owner SSH public keys. The hub
-                    encrypts the full provisioning payload directly to the node.
+                <label className="join-name">
+                  Name
+                  <select
+                    value={names[fp]}
+                    onChange={(e) => change(() => setChosen({ ...chosen, [fp]: e.target.value }))}
+                  >
+                    {Array.from(new Set([names[fp] ?? "", ...free])).map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {taken(fp) && (
+                  <p role="alert" className="join-failed">
+                    {names[fp]} is already in your garden. Choose another name.
                   </p>
-                  <div className="digest-row">
-                    <span className="crypto-label">Hub-computed payload digest</span>
-                    <code className="crypto-code break-all">{batch.operation.parameters[fp]}</code>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ))}
-          <Button
-            className="approve-passkey-button"
-            disabled={busy || !ready}
-            onClick={() =>
-              run(async () => {
-                await verifyBatch(batch, Object.keys(selected));
-                const assertion = await signOperation(batch, credentialId);
-                const delivery = (await request("POST", "/owner/adoption/deliver", {
-                  id: hex(Uint8Array.from(batch.operation.id)),
-                  assertion,
-                  codes,
-                })) as { results: Record<string, DeliveryResult> };
-                saveCredentialId(assertion.id);
-                setResults(delivery.results);
-                setCodes({});
-                setSelected({});
-                setConfirmed({});
-                setBatch(null);
-                setStatus("Delivery attempts complete. See each machine’s result.");
-                await machines.refetch();
-              })
-            }
-          >
-            Approve with passkey
-          </Button>
-        </div>
-      )}
-      <details className="adoption-options">
-        <summary>Don’t see your machine? Enter a pairing code</summary>
-
-        <Button variant="outline" disabled={busy} onClick={() => machines.refetch()}>
-          Refresh machines
-        </Button>
-        <p>Choose an unused name or type your own. Here you are naming a machine.</p>
-        <details>
-          <summary>Find a machine manually (typed-code fallback)</summary>
-          <p>Enter the console LAN address, fingerprint and pairing code when discovery is unavailable.</p>
-          <label>
-            Machine LAN address and port
-            <input
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              placeholder="192.168.1.50:4761"
-            />
-          </label>
-          <PairingCode value={manualCode} onChange={setManualCode} />
-          <label>
-            Console fingerprint
-            <input value={fingerprint} onChange={(e) => setFingerprint(e.target.value)} />
-          </label>
-          <Button
-            disabled={
-              busy ||
-              !/^[a-f0-9]{64}$/.test(manualCode.replace(/\s/g, "")) ||
-              !/^[a-f0-9]{64}$/.test(fingerprint)
-            }
-            onClick={() =>
-              run(async () => {
-                await request("POST", "/owner/adoption/discover", {
-                  address,
-                  fingerprint,
-                });
-                setCodes((old) => ({ ...old, [fingerprint]: manualCode }));
-                setManualCode("");
-                await machines.refetch();
-              })
-            }
-          >
-            Find this machine
-          </Button>
-        </details>
-        <details>
-          <summary>Retire an installation stick</summary>
-          {sticks.error && <p role="alert">Stick credentials unavailable.</p>}
-          {(Array.isArray(sticks.data) ? sticks.data : [])
-            .filter(
-              (s) =>
-                s &&
-                typeof s.id === "string" &&
-                typeof s.short_id === "string" &&
-                typeof s.expires === "number" &&
-                typeof s.remaining === "number" &&
-                typeof s.cap === "number" &&
-                typeof s.revoked === "boolean",
-            )
-            .map((stick) => (
-              <div key={stick.id}>
-                <p>
-                  Stick {stick.short_id} · Expires {when(stick.expires * 1000)} ·{stick.remaining} uses left
-                  out of {stick.cap} · {stick.revoked ? "Revoked" : "Active"}
-                </p>
-                <Button disabled={busy || stick.revoked} onClick={() => setRevokeId(stick.id)}>
-                  Revoke {stick.short_id}
-                </Button>
-                {revokeId === stick.id && (
-                  <fieldset aria-label="Confirm stick revocation">
-                    <p>Revoke remaining uses of this stick? Existing machines are unchanged.</p>
-                    <Button
-                      disabled={busy}
-                      onClick={() =>
-                        run(async () => {
-                          await request("POST", "/owner/adoption/revoke", { credential_id: stick.id });
-                          setStatus("Remaining uses revoked. Existing machines are unchanged.");
-                          setRevokeId(null);
-                          await sticks.refetch();
-                        })
-                      }
-                    >
-                      Confirm revoke
-                    </Button>
-                    <Button onClick={() => setRevokeId(null)}>Cancel</Button>
-                  </fieldset>
                 )}
-              </div>
-            ))}
-        </details>
-      </details>
+                {waiting.length === 1 && approveButton}
+                <details>
+                  <summary>Technical details</summary>
+                  <dl>
+                    <dt>Model</dt>
+                    <dd>{machine.model}</dd>
+                    <dt>Disk serial</dt>
+                    <dd>{machine.disk_serial}</dd>
+                  </dl>
+                  <label>
+                    A name of your own
+                    <input
+                      value={names[fp]}
+                      onChange={(e) => change(() => setChosen({ ...chosen, [fp]: e.target.value }))}
+                    />
+                  </label>
+                  <p className="muted">Lower-case letters, digits and hyphens.</p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      run(async () => {
+                        await request("POST", "/owner/adoption/forget", { fingerprint: fp }).catch((e) => {
+                          throw e instanceof ApiError && e.status === 409
+                            ? new Error(
+                                "This machine may have joined already. Remove it from the list above instead.",
+                              )
+                            : e;
+                        });
+                        setPrepared(null);
+                        await machines.refetch();
+                      })
+                    }
+                  >
+                    Forget this machine
+                  </Button>
+                </details>
+              </>
+            ) : machine.state === "Ready" ? (
+              <p role="status" className="join-done">
+                <Icon name="check" />
+                <span>
+                  <strong>{name}</strong> is in your garden.
+                </span>
+                <Button asChild variant="outline" size="sm">
+                  <a href="/workspaces">New workspace</a>
+                </Button>
+              </p>
+            ) : (
+              <>
+                <h3>
+                  <strong>{name}</strong>
+                </h3>
+                <p role="status">
+                  {result?.status === "failed"
+                    ? `Could not add this machine: ${result.reason}`
+                    : result?.status === "unknown" && machine.state === "Delivering"
+                      ? "Sent, but no answer came back. It may have joined already; wait for it to appear. If it does not, approve it again once this approval has expired."
+                      : result?.status === "waiting"
+                        ? "Approved. It joins as soon as it picks the approval up."
+                        : "Joining…"}
+                </p>
+              </>
+            )}
+          </fieldset>
+        );
+      })}
+      {waiting.length > 1 && approveButton}
+      {prepared && !busy && <p role="status">Press once more to use your passkey.</p>}
       {error && <p role="alert">{error}</p>}
       <p role="status">{status}</p>
+      {!machines.isPending && !machines.error && waiting.length === 0 && (
+        <ol className="join-steps">
+          <li>
+            On the computer where you set up your hub, make a USB stick:
+            <CopyBlock text="veg iso add" label="Copy" onError={setError} />
+          </li>
+          <li>Start the spare PC from that stick. VegetableOS replaces everything on it.</li>
+          <li>It appears here. Approve it with your passkey.</li>
+        </ol>
+      )}
+      {!setupMissing && (
+        <details className="adoption-options">
+          <summary>Don’t see your machine?</summary>
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => machines.refetch()}>
+            Look again
+          </Button>
+          <details>
+            <summary>Find it by its address</summary>
+            <p>Its screen shows an address, a fingerprint and a pairing code. Type them here.</p>
+            <label>
+              Address and port
+              <input
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder="192.168.1.50:4761"
+              />
+            </label>
+            <PairingCode value={manualCode} onChange={setManualCode} />
+            <label>
+              Fingerprint
+              <input value={fingerprint} onChange={(e) => setFingerprint(e.target.value)} />
+            </label>
+            <Button
+              disabled={busy || !HEX64.test(manualCode.replace(/\s/g, "")) || !HEX64.test(fingerprint)}
+              onClick={() =>
+                run(async () => {
+                  await request("POST", "/owner/adoption/discover", { address, fingerprint });
+                  setCodes((old) => ({ ...old, [fingerprint]: manualCode }));
+                  setManualCode("");
+                  await machines.refetch();
+                })
+              }
+            >
+              Find this machine
+            </Button>
+          </details>
+          <details>
+            <summary>Retire an installation stick</summary>
+            {sticks.error && (
+              <p role="alert">Canopy could not ask your hub for its sticks. Try again shortly.</p>
+            )}
+            {(Array.isArray(sticks.data) ? sticks.data : [])
+              .filter(
+                (s) =>
+                  s &&
+                  typeof s.id === "string" &&
+                  typeof s.short_id === "string" &&
+                  typeof s.expires === "number" &&
+                  typeof s.remaining === "number" &&
+                  typeof s.cap === "number" &&
+                  typeof s.revoked === "boolean",
+              )
+              .map((stick) => (
+                <div key={stick.id}>
+                  <p>
+                    Stick {stick.short_id} · Expires {when(stick.expires * 1000)} · {stick.remaining} of{" "}
+                    {stick.cap} uses left · {stick.revoked ? "Revoked" : "Active"}
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || stick.revoked}
+                    onClick={() => setRevokeId(stick.id)}
+                  >
+                    Revoke {stick.short_id}
+                  </Button>
+                  {revokeId === stick.id && (
+                    <fieldset aria-label="Confirm stick revocation">
+                      <p>Revoke remaining uses of this stick? Existing machines are unchanged.</p>
+                      <Button
+                        disabled={busy}
+                        onClick={() =>
+                          run(async () => {
+                            await request("POST", "/owner/adoption/revoke", { credential_id: stick.id });
+                            setStatus("Remaining uses revoked. Existing machines are unchanged.");
+                            setRevokeId(null);
+                            await sticks.refetch();
+                          })
+                        }
+                      >
+                        Confirm revoke
+                      </Button>
+                      <Button variant="outline" onClick={() => setRevokeId(null)}>
+                        Cancel
+                      </Button>
+                    </fieldset>
+                  )}
+                </div>
+              ))}
+          </details>
+        </details>
+      )}
     </section>
   );
 }

@@ -1,10 +1,19 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { api, request } from "@/lib/api";
 import { visibleText } from "@/lib/approval";
 import { spaced } from "@/lib/utils";
 import { hubStale, useHubLink } from "@/lib/hub-link";
-import { startWorkQuery, useMachines } from "@/lib/machines";
+import {
+  adoptionQuery,
+  modelsQuery,
+  setRefusedCreate,
+  startWorkQuery,
+  useMachines,
+  useRefusedCreate,
+  useSent,
+  waitingOn,
+} from "@/lib/machines";
 import { ago, span, useNow } from "@/lib/age";
 import { Gauge, staleReadingsAt } from "./machine-metrics";
 import { MachineRecovery } from "./machine-recovery";
@@ -33,6 +42,23 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
       ? decodeURIComponent(location.hash.slice(9))
       : "",
   );
+  // A link on this page to a machine's sheet changes only the hash, and not even that when the
+  // sheet it names was closed a moment ago.
+  useEffect(() => {
+    const follow = () => {
+      if (location.hash.startsWith("#machine-")) setSelected(decodeURIComponent(location.hash.slice(9)));
+    };
+    const again = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest("a") : null;
+      if (link?.getAttribute("href") === location.hash) follow();
+    };
+    addEventListener("hashchange", follow);
+    document.addEventListener("click", again);
+    return () => {
+      removeEventListener("hashchange", follow);
+      document.removeEventListener("click", again);
+    };
+  }, []);
   const drawer = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const close = () => {
@@ -46,16 +72,11 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
   }, [selected]);
   const now = useNow();
   const nodes = useMachines();
-  const hardware = useQuery({
-    queryKey: ["adoption"],
-    queryFn: () => request("GET", "/owner/adoption") as Promise<{ fingerprint: string; model: string }[]>,
-    retry: false,
-  });
+  const hardware = useQuery(adoptionQuery);
   const hardwareName = (n: Machine) =>
-    n.model ||
-    (Array.isArray(hardware.data)
+    Array.isArray(hardware.data)
       ? hardware.data.find((m) => `node-${m.fingerprint?.slice(0, 58)}` === n.node)?.model
-      : undefined);
+      : undefined;
   return (
     <section id="nodes" aria-labelledby="nodes-title">
       <h2 id="nodes-title" className="sr-only">
@@ -82,12 +103,12 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
                   </div>
                   <MachineStatePill machine={n} />
                 </div>
-                {n.state === "Offline" ? (
+                <MachineMeters
+                  node={n.node}
                   // A machine that is not reporting has no current readings to show.
-                  <p className="machine-quiet">{lastReport(n, now)}</p>
-                ) : (
-                  <MachineMeters node={n.node} onAlert={() => setSelected(n.node)} />
-                )}
+                  quiet={n.state === "Offline" ? lastReport(n, now) : undefined}
+                  onAlert={() => setSelected(n.node)}
+                />
                 <div className="machine-card-foot">
                   {n.state !== "Offline" && <MachineCounts node={n.node} />}
                   <button
@@ -150,7 +171,7 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
                       </div>
                       <div className="drawer-status-meta">
                         {sel && <MachineStatePill machine={sel} />}
-                        {sel && sel.role !== "hub" && (
+                        {sel && sel.role !== "hub" && sel.state !== "Offline" && (
                           <span className="muted seen-stamp">{lastReport(sel, now)}</span>
                         )}
                       </div>
@@ -165,31 +186,24 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
                     </button>
                   </div>
                   <MachineReturn key={selected + "-return"} machine={sel} />
-                  {sel?.state === "Awaiting approval" && (
-                    <div className="drawer-approval-notice">
-                      <div className="notice-body">
-                        <strong>Awaiting Passkey Approval</strong>
-                        <p>
-                          This machine booted from installer media and is waiting for your signature before it
-                          can join your garden.
-                        </p>
-                        <button type="button" className="notice-action" onClick={close}>
-                          Review &amp; approve machine ↓
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </>
               );
             })()}
             <Workspaces key={selected} node={selected} />
-            <MachineWork node={selected} />
-            <MachineHealthDetails node={selected} />
-            <MachineRecovery
-              key={selected + "-recovery"}
-              node={selected}
-              name={nodes.data?.find((n) => n.node === selected)?.name ?? selected}
-            />
+            <p className="machine-work">
+              <a href="/workspaces">Manage workspaces →</a>
+            </p>
+            {/* Health and thaw are asked of the machine itself: an offline one cannot answer. */}
+            {nodes.data?.find((n) => n.node === selected)?.state !== "Offline" && (
+              <>
+                <MachineHealthDetails node={selected} />
+                <MachineRecovery
+                  key={selected + "-recovery"}
+                  node={selected}
+                  name={nodes.data?.find((n) => n.node === selected)?.name ?? selected}
+                />
+              </>
+            )}
             <MachineRemove
               key={selected + "-remove"}
               machine={nodes.data?.find((n) => n.node === selected)}
@@ -200,42 +214,40 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
     </section>
   );
 }
+/** An offline machine, said the same way wherever its workspaces would have been. */
+export function OfflineNote({ machine, name }: { machine: Machine; name: string }) {
+  const now = useNow();
+  return (
+    <p role="alert" className="machine-note">
+      {name} is offline. {lastReport(machine, now)}. Check that it is switched on and connected. Its
+      workspaces are on its disk and come back with it.
+    </p>
+  );
+}
 /** When a machine last reported to the hub, in words. */
 function lastReport(machine: Machine, now: number) {
   return machine.last_seen ? `Last report ${ago(machine.last_seen * 1000, now)}` : "Has not reported yet";
 }
-function useTasks() {
-  return useQuery({
-    queryKey: ["tasks"],
-    queryFn: () =>
-      request("GET", "/owner/tasks") as Promise<
-        { node: string; items: { name?: string; state?: string }[] }[]
-      >,
-    retry: false,
-  });
+/** What an alert means, in the fewest words that tell the owner where to look. */
+function alertReason(rule: string) {
+  if (rule.includes("offline")) return "Offline";
+  if (rule.includes("pool") || rule.includes("disk")) return "Disk almost full";
+  if (rule.includes("memory")) return "Memory under pressure";
+  if (rule === "battery_low") return "Battery low";
+  if (rule === "on_battery") return "On battery";
+  if (rule === "snapshots_stale") return "Checkpoints are out of date";
+  if (rule === "stuck_vm") return "A workspace is stuck";
+  return "Needs attention";
 }
-function MachineWork({ node }: { node: string }) {
-  const tasks = useTasks();
-  const items = Array.isArray(tasks.data) ? (tasks.data.find((n) => n.node === node)?.items ?? []) : [];
-  return (
-    <section className="machine-work">
-      {items.length > 0 && (
-        <>
-          <h3>Tasks</h3>
-          <ul>
-            {items.map((t) => (
-              <li key={`${t.name}-${t.state}`}>
-                {t.name} · {t.state}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      <a href="/workspaces">Manage workspaces →</a>
-    </section>
-  );
-}
-function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void }) {
+function MachineMeters({
+  node,
+  quiet,
+  onAlert,
+}: {
+  node: string;
+  quiet: string | undefined;
+  onAlert: () => void;
+}) {
   const metrics = useQuery({
     queryKey: ["metrics", node],
     queryFn: () =>
@@ -248,9 +260,15 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
     retry: false,
     refetchInterval: 60000,
   });
+  // A notification links to its alert. Open that machine once, then let the address name the
+  // machine instead: closing the sheet stays closed, and a reload still finds it.
+  const open = useRef(onAlert);
+  open.current = onAlert;
   useEffect(() => {
-    if (metrics.data?.alerts?.some((a) => location.hash === `#alert-${a.id}`)) onAlert();
-  }, [metrics.data, onAlert]);
+    if (!metrics.data?.alerts?.some((a) => location.hash === `#alert-${a.id}`)) return;
+    open.current();
+    history.replaceState(history.state, "", `#machine-${encodeURIComponent(node)}`);
+  }, [metrics.data, node]);
   const workspaces = useQuery(startWorkQuery(node));
   const now = useNow();
   const points = metrics.data?.points ?? [];
@@ -258,6 +276,8 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
   const hasPool = points.some((p) => Number.isFinite(p.metrics.pool_data_percent));
   const whole =
     workspaces.data?.whole_machine ?? workspaces.data?.workspaces?.find((w) => w.whole_machine)?.name;
+  if (quiet) return <p className="machine-quiet">{quiet}</p>;
+  const active = metrics.data?.active_alerts ?? [];
   return (
     <div className="machine-meters">
       {staleAt !== undefined ? (
@@ -274,9 +294,10 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
           )}
         </div>
       )}
-      {Boolean(metrics.data?.active_alerts?.length) && (
+      {active[0] && (
         <button type="button" className="alert-badge-btn" onClick={onAlert}>
-          Needs attention
+          {alertReason(active[0].rule)}
+          {active.length > 1 && ` and ${active.length - 1} more`}
         </button>
       )}
       {staleAt === undefined && points.some((p) => Number.isFinite(p.metrics.battery_percent)) && (
@@ -287,7 +308,7 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
   );
 }
 
-/** A machine's state in a word. Frosted outranks Online: its agents are stopped. */
+/** A machine's state in a word. Frosted outranks Online. */
 function MachineStatePill({ machine }: { machine: Machine }) {
   const listing = useQuery(startWorkQuery(machine.node));
   if (listing.data?.frozen && machine.state !== "Offline")
@@ -302,7 +323,6 @@ function MachineStatePill({ machine }: { machine: Machine }) {
 
 /** What is on a machine, in a few words, at the foot of its card. */
 function MachineCounts({ node }: { node: string }) {
-  const tasks = useTasks();
   const paused = useQuery({
     queryKey: ["paused-tasks", node],
     queryFn: () => api.get("/owner/nodes/{node}/paused-tasks", node),
@@ -311,19 +331,11 @@ function MachineCounts({ node }: { node: string }) {
   });
   const workspaces = useQuery(startWorkQuery(node));
   const count = Array.isArray(workspaces.data?.workspaces) ? workspaces.data.workspaces.length : undefined;
-  const taskCount = Array.isArray(tasks.data)
-    ? tasks.data.find((n) => n.node === node)?.items?.length
-    : undefined;
   return (
     <p className="machine-counts">
       {count !== undefined && (
         <span>
           {count} {count === 1 ? "workspace" : "workspaces"}
-        </span>
-      )}
-      {taskCount !== undefined && (
-        <span>
-          {taskCount} {taskCount === 1 ? "task" : "tasks"}
         </span>
       )}
       {Array.isArray(paused.data) && paused.data.length > 0 && (
@@ -353,36 +365,61 @@ export function Workspaces({
   onCreate?: () => void;
   onCloseCreate?: () => void;
 }) {
+  const client = useQueryClient();
   const machines = useMachines();
   const isHub = machines.data?.some((m) => m.node === node && m.role === "hub") === true;
   const headingId = useId();
   const noticeId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const machineName = machine ?? node;
   const Heading = headingLevel === 2 ? "h2" : "h3";
   const WorkspaceHeading = headingLevel === 2 ? "h3" : "h4";
   const status = useQuery(startWorkQuery(node));
   const data = status.data;
   const pilots = data?.windows_pilots ?? [];
-  const doing = (name: string) => data?.operations?.find((operation) => operation.workspace === name)?.action;
+  // What this browser asked of the machine and still waits for; it may answer nothing until then.
+  const sent = useSent(node);
+  const [asked] = Object.entries(sent);
+  const creating = Object.keys(sent).find((name) => sent[name] === "create");
+  const refused = useRefusedCreate(node);
+  // A create nobody answered for is settled by the list: its workspace is there after all.
+  const arrived =
+    refused?.unknown === true &&
+    [...(Array.isArray(data?.workspaces) ? data.workspaces : []), ...pilots].some(
+      (workspace) => workspace.name === refused.name,
+    );
+  useEffect(() => {
+    if (arrived) setRefusedCreate(client, node);
+  }, [arrived, client, node]);
+  const now = useNow();
+  const doing = (name: string, state: string) => {
+    const mine = sent[name];
+    // Frosted is the state to show: nothing starts or stops on this machine until it is thawed.
+    if (data?.frozen) return undefined;
+    return mine === "start" || mine === "stop" ? mine : waitingOn(status, name, state, now);
+  };
   const wholeMachine = data?.whole_machine || null;
   const machineInfo = machines.data?.find((m) => m.node === node);
+  const machineName = machine ?? machineInfo?.name ?? node;
   const offline = machineInfo?.state === "Offline";
-  const now = useNow();
   // The last listing is kept when a refresh fails; it is then history and must say so. When the
   // hub itself is silent the banner already says it for every machine at once.
   const hubSilent = hubStale(useHubLink());
   const lastKnown = status.isError && Array.isArray(data?.workspaces);
-  const machineMeta = machineInfo?.model;
   // While the first-run guide offers "New workspace" as its next step, the header leaves it to the guide.
-  const guided = data?.chatgpt?.state === "done";
+  // "Models are on" is the machine's to say; whether an account is connected is only the hub's.
+  const accounts = useQuery({ ...modelsQuery, enabled: firstRun });
+  const guided = data?.chatgpt?.state === "done" && (!firstRun || (accounts.data?.accounts.length ?? 0) > 0);
   const guideOffers = firstRun && guided && data?.workspaces?.length === 0 && !data.windows_pilots?.length;
   // Closing the form returns focus to whichever button opened it.
   const wasOpen = useRef(createOpen);
   useEffect(() => {
-    if (wasOpen.current && !createOpen) triggerRef.current?.focus();
+    if (wasOpen.current && !createOpen) {
+      triggerRef.current?.focus();
+      // The form said why a create was refused; only a doubt is still worth a line in the list.
+      if (refused && !refused.unknown) setRefusedCreate(client, node);
+    }
     wasOpen.current = createOpen;
-  }, [createOpen]);
+  }, [createOpen, refused, client, node]);
   const header = newWorkspace ? (
     <div className="machine-work-head">
       <VegIcon name={machineName} />
@@ -391,7 +428,6 @@ export function Workspaces({
       {/* Said beside the name, where a phone shows it too. A healthy machine says nothing. */}
       {offline && <span className="state-pill state-offline">Offline</span>}
       {data?.frozen && !offline && <span className="state-pill state-frost">Frosted</span>}
-      {machineMeta && <span className="machine-head-meta">{machineMeta}</span>}
       <Button
         hidden={guideOffers}
         ref={guideOffers ? undefined : triggerRef}
@@ -437,29 +473,59 @@ export function Workspaces({
       )}
       {data?.frozen && !offline && newWorkspace && (
         <p className="machine-note">
-          Every agent on this machine is stopped.{" "}
+          This machine is frosted.{" "}
           <a href={`/machines#machine-${encodeURIComponent(node)}`}>Thaw {machineName}</a>
         </p>
       )}
       {status.isPending && <p role="status">Checking workspaces…</p>}
-      {hubSilent && lastKnown ? null : lastKnown ? (
+      {/* The form says this itself while it is open; the owner may have closed it or come back. */}
+      {creating && !createOpen && !lastKnown && (
+        <p role="status" className="machine-note">
+          Creating {visibleText(creating, true)}. This can take a few minutes.
+        </p>
+      )}
+      {refused && !arrived && !createOpen && (
+        <p role="alert" className="machine-note create-refused">
+          {refused.unknown
+            ? refused.why
+            : `${visibleText(refused.name, true)} was not created. ${refused.why}`}{" "}
+          <Button type="button" variant="ghost" size="xs" onClick={() => setRefusedCreate(client, node)}>
+            Dismiss
+          </Button>
+        </p>
+      )}
+      {/* A machine that is offline is not busy: whatever it was asked, it has stopped answering. */}
+      {hubSilent && lastKnown ? null : lastKnown && asked && !offline ? (
+        <p role="status" className="stale-note">
+          {machineName} is busy {{ start: "starting", stop: "stopping", create: "creating" }[asked[1]]}{" "}
+          {asked[0]}. It answers again when that is done.
+        </p>
+      ) : lastKnown ? (
         <p role="status" className="stale-note">
           {machineName} stopped answering {ago(status.dataUpdatedAt, now)}. These are its last known
           workspaces.
         </p>
-      ) : (
-        (status.error || (data && !Array.isArray(data.workspaces))) &&
-        (offline ? (
-          <p role="alert" className="machine-note">
-            {machineName} is offline. {lastReport(machineInfo, now)}.
-          </p>
+      ) : status.error ? (
+        offline ? (
+          <OfflineNote machine={machineInfo} name={machineName} />
         ) : (
-          <p role="alert">Workspace listing unavailable. Try again when this machine returns.</p>
-        ))
+          // Not yet offline to the hub, and nothing to blame it for: a busy or restarting machine
+          // answers late. The hub's own silence is the banner's to report.
+          !hubSilent && (
+            <p role="status" className="machine-note">
+              {machineName} is not answering right now. Canopy keeps asking.
+            </p>
+          )
+        )
+      ) : (
+        data &&
+        !Array.isArray(data.workspaces) && (
+          <p role="alert">{machineName} could not list its workspaces. Try again shortly.</p>
+        )
       )}
       {Array.isArray(data?.workspaces) &&
         (data.workspaces.length || pilots.length ? (
-          <ul className="workspace-cards" data-stale={lastKnown || undefined}>
+          <ul className="workspace-cards" data-stale={(lastKnown && !asked) || undefined}>
             {data.workspaces.map((workspace) => (
               <li key={workspace.name} className="workspace-card" data-state={workspace.state}>
                 <div className="workspace-card-head">
@@ -472,22 +538,17 @@ export function Workspaces({
                   </WorkspaceHeading>
                   <WorkingPill
                     state={shownState(workspace.state, data.frozen) ?? workspace.state}
-                    doing={doing(workspace.name)}
+                    doing={doing(workspace.name, workspace.state)}
                   />
                 </div>
                 <p className="workspace-card-meta">
                   {workspace.cpus && <span>{workspace.cpus} vCPU</span>}
                   {workspace.memory && <span>{spaced(workspace.memory)} RAM</span>}
                   <span>{workspace.size ? `${spaced(workspace.size)} disk` : "Disk size unavailable"}</span>
-                  {workspace.whole_machine && <span className="tag">Whole machine</span>}
                   {workspace.delete_blocked_reason && <span className="tag warn">Incomplete</span>}
                 </p>
                 <div className="workspace-card-foot">
-                  <WorkspaceCardFoot
-                    node={node}
-                    name={workspace.name}
-                    stopped={workspace.state === "Stopped"}
-                  />
+                  <WorkspaceCardFoot node={node} name={workspace.name} state={workspace.state} />
                 </div>
               </li>
             ))}
@@ -501,7 +562,10 @@ export function Workspaces({
                       {visibleText(pilot.name, true)}
                     </a>
                   </WorkspaceHeading>
-                  <WorkingPill state={pilot.state} doing={doing(pilot.name)} />
+                  <WorkingPill
+                    state={shownState(pilot.state, data.frozen) ?? pilot.state}
+                    doing={doing(pilot.name, pilot.state)}
+                  />
                 </div>
                 <p className="workspace-card-meta">
                   <span className="tag">Windows pilot</span>
@@ -514,7 +578,7 @@ export function Workspaces({
               </li>
             ))}
           </ul>
-        ) : createOpen ? null : firstRun ? (
+        ) : createOpen || creating ? null : firstRun ? (
           <FirstSteps connected={guided} onCreate={() => onCreate?.()} createRef={triggerRef} />
         ) : (
           // The button beside the machine's name is the one way in; this only says why it is empty.
@@ -595,8 +659,11 @@ function WorkingPill({ state, doing }: { state: string; doing?: "start" | "stop"
  * One thing to do with a card: start a stopped workspace, open any other. What the start did is
  * said here whichever of the two is showing, so it is still announced once the button has gone.
  */
-function WorkspaceCardFoot({ node, name, stopped }: { node: string; name: string; stopped: boolean }) {
-  const action = useWorkspaceAction(node, name, "Stopped");
+function WorkspaceCardFoot({ node, name, state }: { node: string; name: string; state: string }) {
+  const action = useWorkspaceAction(node, name, state);
+  // A start in flight is still this card's button: the machine lists the workspace as Running
+  // long before the start has ended.
+  const stopped = state === "Stopped" || (action.busy && action.action === "start");
   const held = useRef(false);
   const open = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -613,7 +680,7 @@ function WorkspaceCardFoot({ node, name, stopped }: { node: string; name: string
           size="sm"
           aria-label={action.accessibleLabel}
           aria-busy={action.busy}
-          disabled={action.busy}
+          disabled={action.busy || !action.available}
           onClick={(e) => {
             e.stopPropagation();
             held.current = true;
@@ -643,31 +710,24 @@ function MachineHealthDetails({ node }: { node: string }) {
     retry: false,
   });
   const active = query.data?.active_alerts ?? [];
+  // Not known yet is said; all well is not.
+  if (query.isPending) return <p role="status">Checking this machine…</p>;
+  if (!query.isError && !active.length) return null;
   return (
     <section>
       <h3>Needs attention</h3>
       {query.isError ? (
-        <p>Health details unavailable. Try again when the machine returns.</p>
-      ) : !query.data ? (
-        <p role="status">Checking this machine…</p>
-      ) : active.length ? (
+        <p>Canopy could not ask this machine what needs attention. It asks again shortly.</p>
+      ) : (
         <ul>
           {active.map((a) => (
             <li key={`${a.id}-${a.rule}`}>
-              {a.rule.includes("offline")
-                ? "This machine is offline."
-                : a.rule.includes("pool") || a.rule.includes("disk")
-                  ? "Disk space needs attention."
-                  : a.rule.includes("memory")
-                    ? "Memory is under pressure."
-                    : a.rule.includes("cpu")
-                      ? "CPU is busy."
-                      : "Check this machine and its paused work."}
+              {alertReason(a.rule)}
+              {alertReason(a.rule) === "Disk almost full" &&
+                ". Delete a workspace you no longer need, or clear files inside one."}
             </li>
           ))}
         </ul>
-      ) : (
-        <p>No issues reported.</p>
       )}
     </section>
   );

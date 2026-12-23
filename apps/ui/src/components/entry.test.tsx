@@ -196,3 +196,37 @@ it("shares one status check across simultaneous refusals and adds none once sign
   await act(() => client.refetchQueries({ queryKey: ["feature", "/owner/adoption"] }));
   expect(statusCalls()).toBe(2);
 });
+
+it("asks each question once when the owner signs in", async () => {
+  // A machine answers one question per visit to the hub: a second round of the same questions
+  // doubles the wait for the first screen.
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "signIn").mockResolvedValue("AQ" as never);
+  let signedIn = false;
+  const asked: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      asked.push(path);
+      return {
+        ok: true,
+        json: async () => (path === "/auth/status" ? { owner: true, signed_in: signedIn } : []),
+      };
+    }),
+  );
+  const { fireEvent } = await import("@testing-library/react");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Entry>
+        <Feature path="/owner/nodes" />
+      </Entry>
+    </QueryClientProvider>,
+  );
+  const button = await screen.findByRole("button", { name: "Sign in with your passkey" });
+  signedIn = true;
+  fireEvent.click(button);
+  expect(await screen.findByRole("heading", { name: "Canopy" })).toBeVisible();
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(asked.filter((path) => path === "/owner/nodes")).toHaveLength(1);
+  vi.restoreAllMocks();
+});

@@ -1,17 +1,11 @@
-import { AccountRouting, type Routing } from "./account-routing";
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { request } from "@/lib/api";
-import { startWorkQuery, useMachines } from "@/lib/machines";
+import { AccountRouting } from "./account-routing";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { api, request } from "@/lib/api";
+import { modelsQuery, startWorkQuery, useFirstRun, useMachines } from "@/lib/machines";
 import { ProviderLogin } from "./provider-login";
-import { ChatGPT, type Setup } from "./start-work";
+import { ChatGPT } from "./start-work";
 
-type Inventory = {
-  routing?: Routing;
-  accounts: { provider: string; name: string; health?: string; quota?: string }[];
-  models: string[];
-  models_available: boolean;
-};
 const providers: Record<string, string> = {
   codex: "ChatGPT / Codex",
   claude: "Claude",
@@ -27,17 +21,9 @@ export function Models() {
   const machines = useMachines();
   const hub = machines.data?.find((machine) => machine.role === "hub");
   const route = useQuery({ ...startWorkQuery(hub?.node ?? ""), enabled: !!hub });
-  const inventory = useQuery({
-    queryKey: ["models"],
-    queryFn: async () => {
-      const value = (await request("GET", "/owner/models")) as Inventory;
-      if (!Array.isArray(value?.accounts) || !Array.isArray(value?.models))
-        throw new Error("Accounts unavailable");
-      return value;
-    },
-    refetchInterval: 30000,
-    retry: false,
-  });
+  const inventory = useQuery(modelsQuery);
+  const firstRun = useFirstRun();
+  const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
   const [provider, setProvider] = useState("codex");
@@ -49,7 +35,7 @@ export function Models() {
       await request("POST", "/owner/models/remove");
       await Promise.all([inventory.refetch(), route.refetch()]);
       setMessage(
-        "Signed out. Model requests are paused. Sign in again, then turn the model route back on with your passkey.",
+        "Signed out. Model requests are paused. Sign in again, then turn models back on with your passkey.",
       );
     } catch {
       setMessage("Sign-out unavailable. Try again after any active sign-in finishes.");
@@ -58,6 +44,50 @@ export function Models() {
     }
   }
   const data = inventory.data;
+  const codexSignedIn = data?.accounts.some((account) => account.provider === "codex") ?? false;
+  // Models are turned on once for every account, with the owner's passkey.
+  const off = !route.isError && !!route.data?.chatgpt && route.data.chatgpt.state !== "done";
+  // The request itself says whether one is waiting: asked on another device, approved, dismissed
+  // or expired, this page follows. It reads the shell's ["approvals"] query and polls nothing.
+  const queue = useQuery({ queryKey: ["approvals"], queryFn: api.queue, enabled: false, retry: false });
+  const asked =
+    Array.isArray(queue.data) &&
+    queue.data.some(
+      (row) =>
+        !row.expired &&
+        row.canonical.operation.kind === "model-route" &&
+        row.canonical.operation.node === hub?.node,
+    );
+  // A request that is gone was approved, dismissed or ran out. Until the hub says which, this
+  // page offers no second one: the route it holds may be from before the approval.
+  const [was, setWas] = useState(asked);
+  const [settling, setSettling] = useState(false);
+  if (was !== asked) {
+    setWas(asked);
+    if (was) setSettling(true);
+  }
+  const { refetch } = route;
+  useEffect(() => {
+    if (!settling) return;
+    let current = true;
+    void refetch().finally(() => current && setSettling(false));
+    return () => {
+      current = false;
+    };
+  }, [settling, refetch]);
+  async function turnOn() {
+    if (!hub) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      await request("POST", `/owner/nodes/${encodeURIComponent(hub.node)}/model-route`);
+      await queue.refetch();
+    } catch {
+      setMessage("Models could not be turned on. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
   const refreshError = inventory.isError || route.isError || machines.isError;
   return (
     <div>
@@ -65,11 +95,11 @@ export function Models() {
         <div>
           <h1 id="models-title">Models</h1>
           <p className="subtitle">
-            Provider accounts stay on your hub. Turning on a model route needs your passkey.
+            Provider accounts stay on your hub. Turning on models needs your passkey.
           </p>
         </div>
       </header>
-      {route.data?.chatgpt?.state === "done" && route.data.workspaces?.length === 0 && (
+      {route.data?.chatgpt?.state === "done" && firstRun && (
         // First run: the account is connected and nothing has been created yet. Point the way back.
         <p className="next-step">
           <span>Your account is connected. Next, create your first workspace.</span>
@@ -83,7 +113,7 @@ export function Models() {
           {(inventory.isError && !data) ||
           (route.isError && !route.data) ||
           (machines.isError && !machines.data)
-            ? "Model information could not be loaded. Try again to check your accounts and route."
+            ? "Model information could not be loaded. Try again to check your accounts."
             : "Some information could not be refreshed; current state may be stale."}{" "}
           <button
             type="button"
@@ -121,20 +151,17 @@ export function Models() {
                       {account.health === "ok" ? "Healthy" : `Health: ${account.health}`}
                     </span>
                   )}
-                  {account.provider === "codex" && (
-                    <span className="state-pill">
-                      ChatGPT route{" "}
-                      {route.isLoading
-                        ? "checking"
-                        : route.isError || !route.data?.chatgpt
-                          ? "unknown"
-                          : route.data.chatgpt.state === "done"
-                            ? "on"
-                            : route.data.chatgpt.state === "unavailable"
-                              ? "unavailable"
-                              : "off"}
-                    </span>
-                  )}
+                  {/* Models that are on say nothing more than "Healthy". */}
+                  {account.provider === "codex" &&
+                    !route.isLoading &&
+                    route.data?.chatgpt?.state !== "done" &&
+                    (route.isError || !route.data?.chatgpt ? (
+                      <span className="state-pill">Models: unknown</span>
+                    ) : route.data.chatgpt.state === "unavailable" ? (
+                      <span className="state-pill">Models unavailable</span>
+                    ) : (
+                      <span className="state-pill state-awaiting">Needs your passkey</span>
+                    ))}
                 </span>
               </li>
             ))}
@@ -142,11 +169,30 @@ export function Models() {
         ) : (
           <p>No accounts connected.</p>
         )}
+        {/* The ChatGPT panel below offers the same for its own account while it is selected. */}
+        {data && data.accounts.length > 0 && off && !(provider === "codex" && codexSignedIn) && (
+          <div className="models-turn-on" role="status">
+            {asked ? (
+              <p>
+                Waiting for your approval. <a href="/approvals">Review in Approvals</a>
+              </p>
+            ) : settling ? (
+              <p>Checking whether models are on…</p>
+            ) : (
+              <>
+                <p>Models are off. Turning them on lets your workspaces use these accounts.</p>
+                <button className="model-primary" type="button" disabled={busy} onClick={() => void turnOn()}>
+                  Turn on models
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {data && data.accounts.length > 0 && (
           <div>
             <p className="muted">
-              Signing out pauses model requests. Sign in again and approve the route with your passkey to
-              resume.
+              Signing out pauses model requests. To resume, sign in again and turn models back on with your
+              passkey.
             </p>
             <button type="button" disabled={busy || loginBusy} onClick={() => void remove()}>
               Sign out all provider accounts
@@ -194,7 +240,7 @@ export function Models() {
                 node={hub.node}
                 done={false}
                 requireCodexLogin
-                signedIn={data?.accounts.some((account) => account.provider === "codex") ?? false}
+                signedIn={codexSignedIn}
                 routeActive={!route.isError && route.data?.chatgpt?.state === "done"}
                 routeKnown={!route.isError && !!route.data?.chatgpt}
                 onVerified={() => {
@@ -209,6 +255,7 @@ export function Models() {
                 node={hub.node}
                 provider={provider}
                 providerName={providers[provider] ?? provider}
+                modelsOn={route.data?.chatgpt?.state === "done"}
                 onConnected={() => void inventory.refetch()}
                 onLoginBusyChange={setLoginBusy}
               />
@@ -217,8 +264,8 @@ export function Models() {
               <summary>Provider availability</summary>
               <p>
                 Gemini and Qwen subscription sign-in are unavailable in the pinned adapter. Devin’s manual
-                flow needs a separate reviewed integration. Other signed-in providers are account-only until
-                their model routes are enabled.
+                flow needs a separate reviewed integration. A signed-in provider is only an account until you
+                turn on models, under Connected accounts.
               </p>
             </details>
           </>
@@ -233,7 +280,7 @@ export function Models() {
       )}
       <section className="card models-card">
         <h2>Models offered by your hub</h2>
-        <p className="muted">This list does not confirm that a route works.</p>
+        <p className="muted">Listed by your hub, not tested.</p>
         {!data ? (
           <p>{inventory.isError ? "Model availability is unknown." : "Loading models…"}</p>
         ) : data.models_available ? (
@@ -247,11 +294,15 @@ export function Models() {
             <p>No models reported.</p>
           )
         ) : (
-          <p>Model availability is not reported by the hub.</p>
+          <p>
+            {data.accounts.length
+              ? "Your hub cannot list its models right now."
+              : "Connect an account to see the models it offers."}
+          </p>
         )}
       </section>
       <section className="card models-card">
-        <h2>Workspace agents</h2>
+        <h2>Workspace agents{hub?.name ? ` on ${hub.name}` : ""}</h2>
         {!hub ? (
           <p>Connect a hub to check workspace delivery.</p>
         ) : route.isError ? (
@@ -273,7 +324,8 @@ export function Models() {
                   <strong>{w.name}</strong>
                   {unchecked ? (
                     <span className="agents-unchecked">
-                      {agents.length} agents · not yet checked. Starting the workspace checks them.
+                      {agents.length} agents · not yet checked
+                      {w.state === "Running" ? "." : ". Starting the workspace checks them."}
                     </span>
                   ) : (
                     agents.map(([label, state]) => (
@@ -292,7 +344,7 @@ export function Models() {
             })}
           </ul>
         ) : (
-          <p>No workspace delivery reported.</p>
+          <p>No workspaces on {hub.name || "your hub"} yet. Each one is checked when it starts.</p>
         )}
       </section>
     </div>
@@ -328,7 +380,7 @@ function OpenCodeKey({
           : provider === "opencode"
             ? "Free OpenCode models connected; Console credits are disabled."
             : "OpenCode Go key removed.") +
-          " Restart the OpenCode provider in T3 Code to refresh its models. First-time connection setup still needs your passkey.",
+          " Restart the OpenCode provider in T3 Code to refresh its models. If models are off, turn them on under Connected accounts.",
       );
       onSaved();
     } catch {

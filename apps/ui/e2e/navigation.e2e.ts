@@ -134,3 +134,19 @@ test("the address Machines used to have still opens it, without a reload", async
   await expect(page.getByRole("complementary", { name: "Machine details" })).toContainText("Pumpkin");
   await sameDocument(page);
 });
+
+test("going back from a workspace returns to the same place on the list", async ({ page, garden }) => {
+  await garden.use("many");
+  await page.goto("/workspaces");
+  await settled(page);
+  // A workspace far down the list.
+  const link = page.locator(".workspace-card a").last();
+  await link.scrollIntoViewIfNeeded();
+  const before = await page.evaluate(() => scrollY);
+  expect(before).toBeGreaterThan(400);
+  await link.click();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toBeVisible();
+  await page.goBack();
+  await expect(link).toBeVisible();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(before - 150);
+});

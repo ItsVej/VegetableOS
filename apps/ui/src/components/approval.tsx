@@ -23,7 +23,10 @@ import { approvalTitle, VegIcon } from "./vegetables";
 const T3_NETWORK_ACCESS =
   "Opens clerk.t3.codes, relay.t3.codes, github.com, release-assets.githubusercontent.com and objects.githubusercontent.com on HTTPS 443 while T3 Connect is enabled; for one hour also opens api.github.com, registry.npmjs.org and t3.codes. Opens TCP 7844 to 198.41.192.0/24 and 198.41.200.0/24, plus restricted argotunnel discovery DNS at 10.231.0.1:5354.";
 
-export function affectedResourceLink(op: Operation): { href: string; label: string } {
+export function affectedResourceLink(
+  op: Operation,
+  machineName: (node: string) => string = (node) => node,
+): { href: string; label: string } {
   if (
     op.kind === "workspace-delete" ||
     op.kind === "workspace-create" ||
@@ -36,7 +39,11 @@ export function affectedResourceLink(op: Operation): { href: string; label: stri
     const ws = op.parameters?.workspace || op.target;
     return { href: "/workspaces", label: ws ? `Verify workspace ${ws}` : "Verify workspace" };
   }
-  return { href: "/machines", label: `Verify machine ${op.node || "state"}` };
+  // An update names no single machine, and a removed machine has no sheet left to open.
+  if (!op.node || op.node === "batch" || op.kind === "remove-machine")
+    return { href: "/machines", label: "Open Machines" };
+  // The machine's own sheet, by the name the owner gave it: its id is 64 characters of hex.
+  return { href: `/machines#machine-${encodeURIComponent(op.node)}`, label: `Open ${machineName(op.node)}` };
 }
 export function ApprovalScreen({
   pending,
@@ -185,7 +192,7 @@ export function ApprovalScreen({
   const hidden =
     [op.kind, op.node, op.target, ...Object.keys(op.parameters)].some((v) => visibleText(v, true) !== v) ||
     Object.values(op.parameters).some((v) => visibleText(v) !== v);
-  const affected = affectedResourceLink(op);
+  const affected = affectedResourceLink(op, machineName);
   const needsApproval = !outcomeUnknown && !done && !expired;
   const showExpired = expired && !outcomeUnknown && !busy && !done && !error;
   const dismissAction = onDismiss && (
@@ -257,7 +264,6 @@ export function ApprovalScreen({
       <CardHeader>
         {needsApproval && (
           <>
-            <span className="state-pill state-awaiting">Needs your passkey</span>
             <p className="muted num">
               Expires in {Math.floor(Math.max(0, op.expires - now / 1000) / 60)}:
               {String(Math.floor(Math.max(0, op.expires - now / 1000) % 60)).padStart(2, "0")}
@@ -393,9 +399,9 @@ export function ApprovalScreen({
               {create
                 ? `Create workspace ${visibleText(create.name, true)}: ${create.size_gib} GiB disk, ${create.vcpu} CPU cores, ${create.memory_gib} GiB memory, 15 GiB root disk${create.whole_machine ? " (whole machine, fixed sizes)" : ""}, system version ${visibleText(create.template, true)}. T3 Connect: ${create.t3_connect === false ? "off" : "on"}`
                 : op.kind === "model-route"
-                  ? "Turn on model routes for agents through the hub subscription adapter."
+                  ? "Turn on models for agents, through the accounts on your hub."
                   : op.kind === "thaw"
-                    ? `Lets agents on ${machineName(op.node)} run again. Tokens stay revoked until reissued.`
+                    ? `Lets agents on ${machineName(op.node)} run again. Afterwards, stop and start each workspace so its agents can use your models again.`
                     : op.kind === "clear-pause"
                       ? `Clears the pause for ${visibleText(op.target, true)}. Update pauses remain explicit owner actions.`
                       : op.kind === "restore"
@@ -579,12 +585,6 @@ export function ApprovalScreen({
             </p>
           </div>
         )}
-        {op.kind === "restore" && (
-          <p>
-            Restore brings back the local disk only. It cannot undo pushes, messages or spend. Review any
-            prepared restore in Approvals.
-          </p>
-        )}
       </CardContent>
     </Card>
   );
@@ -679,6 +679,7 @@ function ChangeParameters({
       recipe: "Installs recipe",
       workspace: "In workspace",
       task: "For task",
+      snapshot: "From checkpoint",
     };
     if (key === "runtime" && typeof value === "object" && !Array.isArray(value)) {
       const labels: Record<string, string> = {
@@ -743,6 +744,7 @@ function ChangeParameters({
   const summarised: Record<string, string[]> = {
     egress: ["host", "port", "expiry"],
     "workspace-delete": ["size", "created_at", "identity", "disk_identity", "windows"],
+    restore: ["scope"],
     "return-machine": ["name", "certificate", "model", "disk_serial"],
   };
   Object.entries(parameters).forEach(([key, raw]) => {

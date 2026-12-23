@@ -53,7 +53,7 @@ person: open `/__fixture/use/attention` to pick a scenario.
 | Variable | Meaning |
 | --- | --- |
 | `CANOPY_BASE_URL` | Drive a real hub instead of the fixture. Scenario tests skip; the `real hub` tests run. |
-| `CANOPY_STORAGE_STATE` | Playwright storage-state file holding the owner session for that hub. |
+| `CANOPY_STORAGE_STATE` | Playwright storage-state file holding the owner session for that hub. It is an owner credential: keep it outside the repository and delete it afterwards. |
 | `CANOPY_INSECURE_TLS=1` | Accept a bench hub's private certificate. |
 | `CANOPY_EVIDENCE` | Where screenshots, axe findings and traces go. Default `test-results/`. |
 | `CANOPY_STAGE` | Sub-folder for this run, such as `before` or `after`. Default `current`. |
@@ -65,7 +65,8 @@ Against a real hub, run the built suite directly so it does not rebuild first:
 
 ```sh
 CANOPY_BASE_URL=https://vegos.example.com CANOPY_INSECURE_TLS=1 \
-  CANOPY_STORAGE_STATE=owner.json pnpm --filter ui exec playwright test screens
+  CANOPY_STORAGE_STATE="$XDG_RUNTIME_DIR/canopy-owner.json" \
+  pnpm --filter ui exec playwright test screens
 ```
 
 Every scenario test skips itself, and one walk remains. It reads which machines and workspaces

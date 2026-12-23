@@ -1,11 +1,11 @@
 import { webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import axe from "axe-core";
-import type { Pending } from "@/lib/api";
+import { ApiError, type Pending } from "@/lib/api";
 import { hex, operationDigest, verifiedChallenge } from "@/lib/approval";
-import { ApprovalScreen } from "./approval";
-import { Panic } from "./panic";
+import { affectedResourceLink, ApprovalScreen } from "./approval";
+import { frostReport, Panic } from "./panic";
 
 vi.stubGlobal("crypto", webcrypto);
 const hostile = '<img src=x onerror="alert(1)"><script>alert(1)</script>';
@@ -85,7 +85,9 @@ it("panic is one-way and requires confirmation; cancellation restores focus", as
   fireEvent.click(trigger);
   expect(run).not.toHaveBeenCalled();
   expect(screen.getByRole("alertdialog")).toHaveTextContent("Thawing needs your passkey");
-  expect(screen.getByRole("alertdialog")).toHaveTextContent("no automatic rollback");
+  expect(screen.getByRole("alertdialog")).toHaveTextContent(
+    "After thawing, stop and start each workspace so its agents can use your models again.",
+  );
   await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
   fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Tab", shiftKey: true });
   expect(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!).toHaveFocus();
@@ -96,8 +98,110 @@ it("panic is one-way and requires confirmation; cancellation restores focus", as
   fireEvent.click(trigger);
   fireEvent.click(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!);
   await waitFor(() => expect(run).toHaveBeenCalledOnce());
-  expect(await screen.findByRole("status")).toHaveTextContent("Frost requested");
+  expect(await screen.findByRole("status")).toHaveTextContent("Frost sent");
   expect(screen.getByRole("status")).toHaveFocus();
+});
+
+it("names which machines froze and which did not when one is offline", async () => {
+  // The hub's answer to a frost that did not reach every machine: 503, one row per machine.
+  const body = JSON.stringify([
+    { node: "node-a", result: { status: "frozen", egress: "dropped", tokens: "revoked" } },
+    { node: "node-b", result: { status: "frozen", egress: "dropped", tokens: "revoked" } },
+    { node: "node-c", error: "node is offline" },
+  ]);
+  const names: Record<string, string> = { "node-a": "Carrot", "node-b": "Pumpkin", "node-c": "Garlic" };
+  const run = vi.fn().mockRejectedValue(new ApiError(503, body));
+  render(<Panic run={run} nameOf={(node) => names[node] ?? node} />);
+  fireEvent.click(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!);
+  fireEvent.click(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!);
+  const said = await screen.findByRole("alert");
+  expect(said).toHaveTextContent(
+    "Frosted Carrot and Pumpkin. Garlic did not confirm: it is offline. Frost it again when it answers.",
+  );
+  expect(said).not.toHaveTextContent(/503|node-c|Error/);
+  // It stays until the owner has read it.
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("tells the owner to frost again, not to wait for, a machine that answered without confirming", async () => {
+  // "node refused operation" is how the hub passes on a machine whose frost was incomplete.
+  const report = (rows: unknown[]) =>
+    frostReport(
+      new ApiError(503, JSON.stringify(rows)),
+      (node) => ({ a: "Carrot", b: "Pumpkin", c: "Garlic" })[node]!,
+    );
+  const frozen = { status: "frozen", egress: "dropped", tokens: "revoked" };
+  expect(
+    report([
+      { node: "a", result: frozen },
+      { node: "b", error: "node refused operation" },
+    ]),
+  ).toBe(
+    // The machine calls itself frosted before it has stopped anything: the label proves nothing.
+    "Frosted Carrot. Pumpkin did not confirm that everything stopped. Agents may still be running there, even if it shows Frosted. Frost it again now.",
+  );
+  // One that answered and one that is offline are told apart.
+  expect(
+    report([
+      { node: "a", result: frozen },
+      { node: "b", error: "node refused operation" },
+      { node: "c", error: "node is offline" },
+    ]),
+  ).toBe(
+    "Frosted Carrot. Pumpkin did not confirm that everything stopped. Agents may still be running there, even if it shows Frosted. Frost it again now. Garlic did not confirm: it is offline. Frost it again when it answers.",
+  );
+  expect(
+    report([
+      { node: "a", error: "timeout" },
+      { node: "b", error: "node refused operation" },
+    ]),
+  ).toBe(
+    "No machine confirmed the frost. Carrot and Pumpkin did not confirm that everything stopped. Agents may still be running there, even if they show Frosted. Frost them again now.",
+  );
+});
+
+it("links a delivered approval to a place that exists", () => {
+  const name = (node: string) => ({ "node-a": "Carrot" })[node] ?? node;
+  // One machine: its own sheet, by the owner's name for it.
+  expect(affectedResourceLink(op, name)).toEqual({ href: "/machines#machine-node-a", label: "Open Carrot" });
+  // An update names no single machine, and a removed machine has no sheet left.
+  for (const made of [
+    { ...op, kind: "os-update", node: "batch", target: "fleet" },
+    { ...op, kind: "remove-machine" },
+    { ...op, node: "" },
+  ])
+    expect(affectedResourceLink(made, name)).toEqual({ href: "/machines", label: "Open Machines" });
+});
+
+it("says nothing it does not know when a frost fails without a report", async () => {
+  for (const error of [
+    new ApiError(503),
+    new ApiError(503, "<html>Service unavailable</html>"),
+    new Error("x"),
+  ]) {
+    const view = render(<Panic run={vi.fn().mockRejectedValue(error)} />);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^Canopy could not confirm the frost\. Check every machine\. Dismiss$/,
+    );
+    view.unmount();
+  }
+});
+
+it("lets go of 'Frost sent' once the machines' own labels say it", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    render(<Panic run={vi.fn().mockResolvedValue([])} />);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!);
+    fireEvent.click(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!);
+    expect(await screen.findByRole("status")).toHaveTextContent("Frost sent");
+    await act(() => vi.advanceTimersByTimeAsync(10_100));
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("delivers thaw only after signing its canonical operation", async () => {
@@ -196,7 +300,10 @@ it("shows raw expiry, local time and a refreshing remaining-minute count", async
     expect(expiry).toHaveTextContent("4.0 minutes remaining");
     act(() => vi.advanceTimersByTime(300000));
     expect(screen.getByRole("status")).toHaveTextContent("This request expired");
-    expect(screen.getByRole("link", { name: "Verify machine node-a" })).toHaveAttribute("href", "/machines");
+    expect(screen.getByRole("link", { name: "Open node-a" })).toHaveAttribute(
+      "href",
+      "/machines#machine-node-a",
+    );
     expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
     unmount();
   } finally {
@@ -679,7 +786,7 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
         "Opens clerk.t3.codes, relay.t3.codes, github.com, release-assets.githubusercontent.com and objects.githubusercontent.com on HTTPS 443 while T3 Connect is enabled; for one hour also opens api.github.com, registry.npmjs.org and t3.codes.",
       );
     } else {
-      expect(screen.getByText(/Turn on model routes for agents/)).toBeVisible();
+      expect(screen.getByText(/Turn on models for agents/)).toBeVisible();
       expect(screen.getByText(/All models offered/)).toHaveTextContent("available automatically");
       expect(screen.getByText(/All models offered/)).toHaveTextContent(
         "No per-model approval or broker request limits",
@@ -802,11 +909,11 @@ it("shows the exact local-disk scope wording on a restore approval", async () =>
       submit={vi.fn()}
     />,
   );
+  // Said once, in the sentence that names the workspace.
   expect(
-    screen.getByText(
-      "Restore brings back the local disk only. It cannot undo pushes, messages or spend. Review any prepared restore in Approvals.",
-    ),
+    screen.getByText("Restores workspace demo’s local disk. It cannot undo pushes, messages or spend."),
   ).toBeVisible();
+  expect(screen.getByText("From checkpoint clean-1")).toBeVisible();
 });
 
 it("shows whole-machine sizes and fixed creation mode in approval", async () => {

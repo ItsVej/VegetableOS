@@ -6,7 +6,6 @@ export type Machine = {
   node: string;
   name: string;
   state: string;
-  model?: string;
   role?: string;
   member?: boolean;
   /** Epoch seconds of this machine's last report to the hub. The hub's own row has none. */
@@ -33,7 +32,7 @@ export function approvalTitle(op: Pending["operation"], name: string) {
   const titles: Record<string, string> = {
     "os-update": `Update garden to ${visibleText(op.parameters.version ?? "", true)}`,
     egress: `Allow outgoing traffic from ${visibleText(op.target, true)}`,
-    thaw: `Resume work on ${name}`,
+    thaw: `Thaw ${name}`,
     "clear-pause": `Resume ${visibleText(op.target, true)} on ${name}`,
     restore: `Restore workspace ${visibleText(op.target, true)}`,
     "rotate-owner": "Replace the owner passkey",

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { routerSearch } from "@/lib/router-search";
 import { routeTree } from "@/routeTree.gen";
 
@@ -129,7 +129,8 @@ it("opens Set up with the name, status, machine, summary rail and tab links", as
   for (const value of ["64 GiB", "4", "8 GiB"]) expect(within(rail).getByText(value)).toBeVisible();
   expect(await within(rail).findByText("Local network: allowed")).toBeVisible();
   expect(within(rail).getByText("Internet: off")).toBeVisible();
-  expect(screen.getByText("Registered")).toBeVisible();
+  // Agent tools that are simply working are not announced.
+  expect(screen.queryByText("Registered")).toBeNull();
   expect(screen.getByText(/This workspace is stopped/)).toBeVisible();
   expect(screen.getAllByRole("button", { name: "Start workspace test" })).toHaveLength(1);
   expect(screen.queryByText(/curl -fsSL/)).toBeNull();
@@ -447,4 +448,60 @@ it("lists checkpoints, prepares a restore for approval and links a frosted machi
   const restore = fetcher.mock.calls.find(([url]) => url.endsWith("/restore"));
   expect(restore?.[0]).toBe("/owner/nodes/node-one/workspaces/test/restore");
   expect(JSON.parse(String(restore?.[1]?.body))).toEqual({ snapshot: "tenant-1-0" });
+});
+
+/** A machine the hub is still waiting on for a start of "test", and the page of that workspace. */
+async function starting() {
+  const machine = { state: "Ready", frozen: false };
+  const json = (body: unknown) => new Response(JSON.stringify(body));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url === "/owner/nodes") return json([{ node: "node-one", name: "Carrot", state: machine.state }]);
+      if (!url.endsWith("/start-work")) return json({});
+      return machine.state === "Offline"
+        ? new Response("node is offline", { status: 503 })
+        : json({
+            frozen: machine.frozen,
+            // A frosted machine keeps reporting its VMs as running.
+            workspaces: [{ ...workspace, state: machine.frozen ? "Running" : "Stopped" }],
+            operations: [{ workspace: "test", action: "start", started_at: 1, waited: 5 }],
+          });
+    }),
+  );
+  const client = mount("/workspaces/node-one/test/setup").options.context.queryClient;
+  const title = (await screen.findByRole("heading", { level: 1, name: "test" })).parentElement!;
+  await waitFor(() => expect(title).toHaveTextContent("Starting…"));
+  return {
+    machine,
+    title,
+    again: () =>
+      act(() =>
+        Promise.all([
+          client.invalidateQueries({ queryKey: ["nodes"] }),
+          client.invalidateQueries({ queryKey: ["start-work"] }),
+        ]),
+      ),
+  };
+}
+
+it("says a machine is offline while a start on it is still being followed", async () => {
+  const { machine, title, again } = await starting();
+  // The machine dies under the start.
+  machine.state = "Offline";
+  await again();
+  expect(await screen.findByText(/Carrot is offline\./)).toBeVisible();
+  expect(title).toHaveTextContent("Starting…");
+});
+
+it("says Frosted over a start that a frost overtook, and claims no more than that", async () => {
+  const { machine, title, again } = await starting();
+  machine.frozen = true;
+  await again();
+  await waitFor(() => expect(title).toHaveTextContent("Frosted"));
+  expect(title).not.toHaveTextContent("Starting…");
+  // The machine calls itself frosted before it has stopped anything.
+  expect(screen.getByRole("link", { name: "Thaw this machine" }).closest("p")).toHaveTextContent(
+    /^Carrot is frosted\. Thaw this machine$/,
+  );
 });

@@ -110,3 +110,15 @@ describe("a hub that does not answer", () => {
     expect(hubStale(hubLinkForTests())).toBe(false);
   });
 });
+
+it("calls a redirect to a sign-in page an expired sign-in, not a silent hub", async () => {
+  resetHubLinkForTests();
+  const fetcher = vi.fn().mockResolvedValue({ type: "opaqueredirect", status: 0, ok: false });
+  vi.stubGlobal("fetch", fetcher);
+  const error = await request("GET", "/owner/nodes").catch((e: unknown) => e);
+  expect(error).toBeInstanceOf(HubUnreachable);
+  expect(error).toMatchObject({ reason: "signed-out" });
+  expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ redirect: "manual" });
+  expect(hubLinkForTests()).toMatchObject({ signedOut: true });
+  expect(hubStale(hubLinkForTests())).toBe(true);
+});

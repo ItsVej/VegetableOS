@@ -8,7 +8,7 @@ through the hub.
 - **It is still silent after five minutes.** Every machine that can reach the
   internet, the hub's own included, sends "Your hub is not answering" to your
   phone. Check the hub's power and network cable. If both are fine, turn it off
-  and on. If Canopy still opens, the hub works and another machine has lost its
+  and on. If Canopy still works, the hub works and another machine has lost its
   connection to it.
 - **It answers again.** You get "Your hub is back".
 

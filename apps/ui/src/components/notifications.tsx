@@ -37,7 +37,7 @@ export function NotifySuggestion() {
   return (
     <aside className="notify-suggestion" aria-label="Notifications">
       <p>
-        If your hub goes down, a notification on your phone is the only way you will hear about it.{" "}
+        Get a notification if your hub stops answering.{" "}
         <a href="/settings/safety#notifications">Turn on notifications</a>
       </p>
       <Button
@@ -61,15 +61,22 @@ export function Notifications() {
   const [failures, setFailures] = useState(0);
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [devices, setDevices] = useState<string[]>([]);
+  // Not known until the hub has listed them.
+  const [devices, setDevices] = useState<string[]>();
   const [status, setStatus] = useState("");
+  // This browser's own row in the list, so an owner can tell it from a device they lost.
+  const [own, setOwn] = useState("");
   useEffect(() => {
     let live = true;
     if ("serviceWorker" in navigator)
       void navigator.serviceWorker.ready
         .then((w) => w.pushManager.getSubscription?.())
-        .then((s) => {
-          if (live) setEnabled(!!s);
+        .then(async (s) => {
+          const id = s ? await subscriptionId(s.endpoint) : "";
+          if (live) {
+            setEnabled(!!s);
+            setOwn(id);
+          }
         })
         .catch(() => {});
     return () => {
@@ -86,13 +93,15 @@ export function Notifications() {
     setFailures(data.deliveryFailures ?? 0);
     return data;
   }
-  async function run(action: () => Promise<unknown>) {
+  /** Change something and list the devices again, or only list them. */
+  async function run(action?: () => Promise<unknown>) {
     setBusy(true);
     setStatus("");
     try {
-      await action();
+      await action?.();
       await load();
-      setStatus("Notification settings updated.");
+      // Looking changes nothing, so nothing is reported as updated.
+      if (action) setStatus("Notification settings updated.");
     } catch (e) {
       setStatus(
         e instanceof ApiError && e.status === 503
@@ -101,7 +110,9 @@ export function Notifications() {
             ? "Sign in with your passkey first."
             : e instanceof ApiError && e.status === 404
               ? "Notifications aren’t set up on this hub."
-              : "Could not update notifications. Check browser permission and try again.",
+              : action
+                ? "Could not update notifications. Check browser permission and try again."
+                : "Canopy could not load the device list.",
       );
     } finally {
       setBusy(false);
@@ -115,6 +126,7 @@ export function Notifications() {
       await request("POST", "/owner/push/revoke", { id: await subscriptionId(old.endpoint) });
       await old.unsubscribe();
       setEnabled(false);
+      setOwn("");
       return;
     }
     const permission = await Notification.requestPermission();
@@ -129,6 +141,7 @@ export function Notifications() {
     const json = sub.toJSON();
     await request("POST", "/owner/push", { endpoint: json.endpoint, keys: json.keys });
     setEnabled(true);
+    setOwn(await subscriptionId(sub.endpoint));
   }
   return (
     <section id="notifications" aria-label="Notifications" data-on={enabled}>
@@ -149,14 +162,16 @@ export function Notifications() {
       {failures > 0 && <p>{failures} notifications could not be delivered</p>}
       <details
         onToggle={(event) => {
-          if (event.currentTarget.open) void run(load);
+          if (event.currentTarget.open) void run();
         }}
       >
         <summary>Devices</summary>
-        <ul>
-          {devices.map((id) => (
+        {devices?.length === 0 && <p>No device gets notifications yet.</p>}
+        <ul hidden={!devices?.length}>
+          {devices?.map((id) => (
             <li key={id}>
-              Device {id.slice(0, 8)}{" "}
+              Device {id.slice(0, 8)}
+              {id === own && " (this device)"}{" "}
               <Button
                 variant="outline"
                 disabled={busy}

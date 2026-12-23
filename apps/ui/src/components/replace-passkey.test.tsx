@@ -168,6 +168,16 @@ it("resumes the root-validated candidate after browser storage is cleared", asyn
   expect(JSON.parse(localStorage.getItem("veg-passkey-replacement-v1") || "null").oldId).toBe("old");
   expect(mocks.sign).not.toHaveBeenCalled();
 });
+it("says so when the replacement it offered was finished on another device", async () => {
+  let saved: unknown = { nodes: ["node-a"], oldId: "old" };
+  mocks.request.mockImplementation(async (_m, _p, b) => (b.action === "resume" ? saved : []));
+  render(<ReplacePasskey />);
+  const resume = await screen.findByRole("button", { name: "Resume saved replacement" });
+  saved = null;
+  fireEvent.click(resume);
+  await screen.findByText("That replacement was finished or archived on another device.");
+  expect(screen.queryByRole("button", { name: "Resume saved replacement" })).not.toBeInTheDocument();
+});
 it("refuses a candidate that differs from the browser-created credential", async () => {
   mocks.request.mockImplementation(async (_m, _p, b) =>
     b.action === "inventory"

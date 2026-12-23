@@ -25,5 +25,5 @@ it.each([
     </QueryClientProvider>,
   );
   expect(await screen.findByText(text)).toBeVisible();
-  expect(!!screen.queryByRole("link", { name: "Download a copy" })).toBe(download);
+  expect(!!screen.queryByRole("link", { name: "Download the encrypted copy" })).toBe(download);
 });

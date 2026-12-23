@@ -25,6 +25,27 @@ export const screens: [
   ["workspace-setup", "normal", `${shop}/setup`],
   ["workspace-terminal", "normal", `${shop}/terminal`],
   ["workspace-desktop", "normal", `${shop}/desktop`],
+  [
+    "workspace-terminal-open",
+    "normal",
+    `${shop}/terminal`,
+    async (page) => {
+      await press(/^Connect terminal$/)(page);
+      await page.getByRole("button", { name: /^Disconnect/ }).waitFor();
+      // The terminal draws with WebGL, which a headless browser leaves blank: this screen shows
+      // the connected state around it, not the text inside it.
+      await page.waitForTimeout(600);
+    },
+  ],
+  [
+    "workspace-desktop-open",
+    "normal",
+    `${shop}/desktop`,
+    async (page) => {
+      await press(/^Connect desktop$/)(page);
+      await page.getByRole("button", { name: /^Disconnect/ }).waitFor();
+    },
+  ],
   ["workspace-instructions", "normal", `${shop}/agent-context`],
   ["workspace-network", "normal", `${shop}/network`],
   ["workspace-settings", "normal", `${shop}/settings`],
@@ -45,6 +66,16 @@ export const screens: [
   ["machines", "attention", "/machines"],
   ["machines", "stale", "/machines"],
   ["machines", "many", "/machines"],
+  ["updates", "attention", "/machines#updates"],
+  ["updates", "no-releases", "/machines#updates"],
+  ["updates", "updating", "/machines#updates"],
+  ["updates", "update-failed", "/machines#updates"],
+  ["updates", "update-rolled-back", "/machines#updates"],
+  ["updates", "update-interrupted", "/machines#updates"],
+  ["add-machine", "normal", "/machines", press(/^Add a machine$/)],
+  ["add-machine", "empty", "/machines"],
+  ["add-machine", "joining", "/machines"],
+  ["add-machine", "joining-several", "/machines"],
   ["machine-sheet", "normal", `/machines#machine-${HUB}`],
   ["machine-sheet-frosted", "attention", `/machines#machine-${SECOND}`],
   ["machine-sheet-offline", "attention", `/machines#machine-${THIRD}`],

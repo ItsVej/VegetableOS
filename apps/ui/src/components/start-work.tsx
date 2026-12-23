@@ -1,11 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, request } from "@/lib/api";
-import { startWorkQuery } from "@/lib/machines";
+import { setRefusedCreate, setSent, startWorkQuery, useRefusedCreate, useSent } from "@/lib/machines";
 import { Icon } from "./shell";
 import { Button } from "./ui/button";
-import { useWorkspaceAction } from "./workspace-action";
-import { StatusPill } from "./workspace-status";
 
 type State = "not started" | "in progress" | "done" | "unavailable";
 type Step = { state: State; reason: string; approval_pending?: boolean; update_required?: boolean };
@@ -92,14 +91,28 @@ export function StartWork({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+  const node = machine.node;
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
+  // How the last create failed, whichever form sent it: this one may have been opened since.
+  const refused = useRefusedCreate(node);
+  // The form may be closed, or the owner on another screen, when the machine is done.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  // Shared with the machine's list: a form opened again during a create is still busy.
+  const sent = useSent(node);
+  const making = Object.keys(sent).find((name) => sent[name] === "create") ?? "";
+  const busy = Boolean(making);
   // null follows the default: the whole machine when it is free, otherwise a custom size.
   const [wholeChoice, setWholeChoice] = useState<boolean | null>(null);
-  const [created, setCreated] = useState<{ name: string; kind: "windows" | undefined } | null>(null);
   const [preferWindows, setPreferWindows] = useState(false);
   const [allocation, setAllocation] = useState<Setup["defaults"] | null>(null);
-  const node = machine.node;
+  // Absent only where the form is shown outside the app, as its own tests do.
+  const router = useRouter({ warn: false }) as ReturnType<typeof useRouter> | undefined;
   const status = useQuery(startWorkQuery(node));
   const data = status.data;
   const wholeAvailable = Boolean(
@@ -117,7 +130,6 @@ export function StartWork({
           ),
         }
       : data?.defaults;
-  const setWholeMachine = setWholeChoice;
   const nameInputRef = useRef<HTMLInputElement>(null);
   // Boolean: focus the name when the form first appears, not on every refetch.
   const hasData = Boolean(data);
@@ -139,40 +151,50 @@ export function StartWork({
       setMessage("Review and accept the Windows license terms before creating this workspace.");
       return;
     }
-    setBusy(true);
+    const name = String(fields.get("name") ?? "");
+    // A Windows workspace is listed under the name its machine gives it.
+    const listed = windows ? `win-${name}` : name;
     setMessage("");
+    setRefusedCreate(client, node);
+    setSent(client, node, listed, "create");
     try {
-      {
-        const name = String(fields.get("name") ?? "");
-        const result = (await request("POST", `/owner/nodes/${encodeURIComponent(node)}/workspaces`, {
-          name: fields.get("name"),
-          template: fields.get("template"),
-          size_gib: Number(fields.get("size_gib") ?? defaults?.size_gib),
-          vcpu: Number(fields.get("vcpu") ?? data.defaults.vcpu),
-          memory_gib: Number(fields.get("memory_gib") ?? data.defaults.memory_gib),
-          t3_connect: fields.has("t3_connect"),
-          whole_machine: wholeMachine,
-          ...(windows?.license_review ? { windows_license_reviewed: true } : {}),
-        })) as { operation?: unknown; workspace?: string } | null;
-        if (result && typeof result === "object" && "operation" in result) {
-          // Older machines still ask for a creation passkey.
-          await client.invalidateQueries({ queryKey: ["approvals"] });
-          setMessage("Ready for your approval. The workspace stays off until you start it.");
-        } else {
-          await client.invalidateQueries({ queryKey: ["start-work"] });
-          setCreated({ name: result?.workspace ?? name, kind: windows ? "windows" : undefined });
-          setMessage("Created");
-        }
+      const result = (await request("POST", `/owner/nodes/${encodeURIComponent(node)}/workspaces`, {
+        name: fields.get("name"),
+        template: fields.get("template"),
+        size_gib: Number(fields.get("size_gib") ?? defaults?.size_gib),
+        vcpu: Number(fields.get("vcpu") ?? data.defaults.vcpu),
+        memory_gib: Number(fields.get("memory_gib") ?? data.defaults.memory_gib),
+        t3_connect: fields.has("t3_connect"),
+        whole_machine: wholeMachine,
+        ...(windows?.license_review ? { windows_license_reviewed: true } : {}),
+      })) as { operation?: unknown; workspace?: string } | null;
+      if (result && typeof result === "object" && "operation" in result) {
+        // Older machines still ask for a creation passkey.
+        await client.invalidateQueries({ queryKey: ["approvals"] });
+        setMessage("Ready for your approval. The workspace stays off until you start it.");
+      } else {
+        await client.invalidateQueries({ queryKey: ["start-work"] });
+        // An owner who left meanwhile is not pulled back: the new workspace is in the list.
+        if (!mounted.current) return;
+        // The workspace's own page carries on from here: it has Start and the steps after it.
+        const href = `/workspaces/${encodeURIComponent(node)}/${encodeURIComponent(result?.workspace ?? name)}/setup${windows ? "?kind=windows" : ""}`;
+        onClose?.();
+        if (router) void router.navigate({ href });
+        else location.assign(href);
       }
     } catch (error) {
+      // The list is read again either way: a workspace that was created after all appears in it.
       void client.invalidateQueries({ queryKey: ["start-work"] });
-      setMessage(
-        error instanceof ApiError
+      const refusal = error instanceof ApiError && error.status < 500;
+      setRefusedCreate(client, node, {
+        name: listed,
+        why: refusal
           ? error.message
-          : `${machine.name ?? "This machine"} could not do this. Check the machine and try again.`,
-      );
+          : `No answer yet. ${listed} may still be being created. Check the list before trying again.`,
+        unknown: !refusal,
+      });
     } finally {
-      setBusy(false);
+      setSent(client, node, listed);
     }
   }
   const resources = data?.defaults && !data.availability_error && (
@@ -197,21 +219,9 @@ export function StartWork({
             <label htmlFor={`workspace-${key}`}>
               {label} ({unit})
             </label>
-            <div className="resource-quantity">
-              <strong>{amount || 0}</strong>
-              <span>
-                / {available} {unit} {data.resource_availability ? "available" : "upper bound"}
-              </span>
-            </div>
-            <meter
-              aria-label={`${label} allocation`}
-              min={0}
-              max={Math.max(1, available)}
-              value={Math.max(0, Math.min(amount || 0, available))}
-            />
-            <small>
-              {Math.max(0, available - (amount || 0))} {unit} left after allocation
-            </small>
+            <span className="resource-quantity">
+              of {available} {unit} {data.resource_availability ? "available" : "at most"}
+            </span>
             <input
               id={`workspace-${key}`}
               aria-describedby={`workspace-${key}-help`}
@@ -254,17 +264,7 @@ export function StartWork({
           <Icon name="close" />
         </Button>
       </div>
-      {created ? (
-        <CreatedWorkspace
-          node={node}
-          name={created.name}
-          kind={created.kind}
-          state={
-            (created.kind ? data.windows_pilots : data.workspaces)?.find((row) => row.name === created.name)
-              ?.state ?? "Stopped"
-          }
-        />
-      ) : message.startsWith("Ready") ? (
+      {message.startsWith("Ready") ? (
         <div role="status">
           <p>{message}</p>
           <a className="setup-primary" href="/approvals">
@@ -312,10 +312,10 @@ export function StartWork({
                   checked={wholeMachine}
                   disabled={!wholeAvailable}
                   aria-describedby="single-workspace-help"
-                  onChange={() => setWholeMachine(true)}
+                  onChange={() => setWholeChoice(true)}
                 />
                 <span>
-                  <strong>Whole machine (recommended)</strong>
+                  <strong>Whole machine{wholeAvailable && " (recommended)"}</strong>
                   <small>
                     {data.resource_availability
                       ? `${data.resource_availability.vcpu} vCPU · ${data.resource_availability.memory_gib} GiB memory · ${data.resource_availability.size_gib} GiB disk`
@@ -328,7 +328,7 @@ export function StartWork({
                   type="radio"
                   name="sizing"
                   checked={!wholeMachine}
-                  onChange={() => setWholeMachine(false)}
+                  onChange={() => setWholeChoice(false)}
                 />
                 <span>
                   <strong>Custom size</strong>
@@ -429,10 +429,18 @@ export function StartWork({
             <p className="help">System version: {windows ? "Windows 11 Pro" : data.template}</p>
           </details>
           <input type="hidden" name="template" value={windows?.id ?? data.template} />
-          {status.isError && (
+          {/* A machine that is making the workspace may answer nothing else until it is made. */}
+          {status.isError && !busy && (
             <p role="alert">
-              Could not refresh availability. These figures may be outdated. Check the connection and retry
-              Refresh availability.
+              Could not refresh availability. These figures may be outdated.{" "}
+              <button
+                type="button"
+                className="link-button"
+                disabled={status.isFetching}
+                onClick={() => void status.refetch()}
+              >
+                Try again
+              </button>
             </p>
           )}
           {data.availability_error && (
@@ -469,23 +477,17 @@ export function StartWork({
             >
               {busy ? "Creating…" : "Create workspace"}
             </button>
+            {busy && (
+              <p role="status" className="muted">
+                Creating {making}. This can take a few minutes, and goes on if you leave this page.
+              </p>
+            )}
           </div>
-          <p className="help">
-            The workspace is created stopped. The machine checks capacity again.{" "}
-            <button
-              type="button"
-              className="link-button"
-              disabled={busy || status.isFetching}
-              onClick={() => {
-                void status.refetch();
-              }}
-            >
-              Refresh availability
-            </button>
-          </p>
         </form>
       )}
-      {message && !message.startsWith("Ready") && !created && <p role="alert">{message}</p>}
+      {message
+        ? !message.startsWith("Ready") && <p role="alert">{message}</p>
+        : refused && <p role="alert">{refused.why}</p>}
     </section>
   ) : null;
   if (!open) return null;
@@ -515,59 +517,6 @@ export type LoginState = {
   expires_in?: number;
   expires_at?: number;
 };
-function CreatedWorkspace({
-  node,
-  name,
-  kind,
-  state,
-}: {
-  node: string;
-  name: string;
-  kind: "windows" | undefined;
-  state: string;
-}) {
-  const action = useWorkspaceAction(node, name, state, kind);
-  const starting = state === "Starting" || (action.busy && !action.message);
-  const startable = state === "Stopped" && (action.failed || !action.message);
-  return (
-    <div className="workspace-created">
-      <div className="workspace-created-heading">
-        <h4>{name}</h4>
-        <StatusPill state={state} busy={starting} busyLabel="Starting…" />
-      </div>
-      <p role={action.failed ? "alert" : "status"}>
-        {action.message ||
-          (starting
-            ? "Starting the workspace. You can open it while it starts."
-            : state === "Stopped"
-              ? "Workspace created and ready to start."
-              : "Workspace created. Open it to continue.")}
-      </p>
-      <div className="workspace-created-actions">
-        <Button asChild>
-          <a
-            href={`/workspaces/${encodeURIComponent(node)}/${encodeURIComponent(name)}/setup${kind ? "?kind=windows" : ""}`}
-          >
-            Open {name}
-          </a>
-        </Button>
-        {kind && (startable || starting) && (
-          <Button
-            type="button"
-            variant="outline"
-            aria-label={starting ? `Starting workspace ${name}` : `Start workspace ${name}`}
-            aria-busy={starting}
-            disabled={starting}
-            onClick={() => void action.run()}
-          >
-            {starting ? "Starting…" : "Start"}
-          </Button>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export function LoginView({
   login,
   done,
@@ -853,12 +802,12 @@ export function ChatGPT({
             {approvalReady
               ? "Waiting for your approval"
               : updateRequired
-                ? "Review the route update and approve with your passkey."
+                ? "Review the model update and approve with your passkey."
                 : !routeKnown
-                  ? "Signed in. Model route status is unknown."
+                  ? "Signed in. Whether models are on is unknown."
                   : routeActive
-                    ? "Signed in. Model route is on."
-                    : "Signed in. Turn it on with your passkey."}
+                    ? "Signed in. Models are on."
+                    : "Signed in. Turn models on with your passkey."}
           </p>
         )}
       </div>

@@ -3,12 +3,15 @@ import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-rou
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type * as React from "react";
 import { visibleText } from "@/lib/approval";
-import { startWorkQuery, useMachines } from "@/lib/machines";
+import { useNow } from "@/lib/age";
+import { hubStale, useHubLink } from "@/lib/hub-link";
+import { startWorkQuery, useMachines, useSent, waitingOn } from "@/lib/machines";
 import { spaced } from "@/lib/utils";
 import { Icon } from "./shell";
+import { OfflineNote } from "./nodes";
 import type { Setup } from "./start-work";
 import { Button } from "./ui/button";
-import { useMachineNames } from "./vegetables";
+import { useMachineNames, VegIcon } from "./vegetables";
 import { ActionMessages, useWorkspaceAction } from "./workspace-action";
 import { type NetworkPolicy, useWorkspaceNetwork } from "./workspace-network";
 import { StatusPill, shownState } from "./workspace-status";
@@ -30,14 +33,19 @@ export function useWorkspaceListing(node: string) {
 }
 export function useWorkspace(node: string, name: string) {
   const listing = useWorkspaceListing(node);
+  const sent = useSent(node)[name];
   const workspaces = Array.isArray(listing.data?.workspaces) ? listing.data.workspaces : undefined;
+  const workspace = workspaces?.find((w) => w.name === name);
+  const windows = listing.data?.windows_pilots?.find((w) => w.name === name);
+  const waiting = waitingOn(listing, name, (workspace ?? windows)?.state, useNow());
   return {
     listing,
-    workspace: workspaces?.find((w) => w.name === name),
-    windows: listing.data?.windows_pilots?.find((w) => w.name === name),
+    workspace,
+    windows,
     workspaces,
-    /** A start the hub is still waiting on for this workspace. */
-    starting: listing.data?.operations?.some((o) => o.workspace === name && o.action === "start") === true,
+    /** A start this browser sent, or one its machine is still at. */
+    starting: sent === "start" || waiting === "start",
+    stopping: sent === "stop" || waiting === "stop",
   };
 }
 export function WorkspacePage({
@@ -56,10 +64,27 @@ export function WorkspacePage({
   const { listing, workspace, windows } = useWorkspace(node, name);
   const selected = kind === "windows" ? windows : workspace;
   const machineName = useMachineNames()(node);
-  const shownName = selected || listing.isPending ? visibleText(name, true) : "Workspace";
+  // The hub's own silence is the banner's to report, once, for every machine.
+  const hubSilent = hubStale(useHubLink());
+  const machine = useMachines().data?.find((m) => m.node === node);
+  const offline = machine?.state === "Offline";
+  // An offline machine lists nothing, but the address still names the workspace.
+  const shownName = selected || listing.isPending || offline ? visibleText(name, true) : "Workspace";
   const action = useWorkspaceAction(node, name, selected?.state, kind);
   const navigate = useNavigate();
-  const running = selected?.state === "Running";
+  // A machine lists a workspace as Running as soon as it has booted, long before the start has
+  // ended. Until then it is starting, and nothing here offers what only a running one can do.
+  const running = selected?.state === "Running" && !action.busy;
+  // A phone shows a few tabs at a time: bring the current one into view instead of leaving the
+  // strip where it was.
+  const strip = useRef<HTMLElement>(null);
+  const shown = Boolean(selected);
+  useEffect(() => {
+    if (!shown) return;
+    strip.current
+      ?.querySelector<HTMLElement>(`[data-tab="${tab}"]`)
+      ?.scrollIntoView?.({ inline: "center", block: "nearest" });
+  }, [tab, shown]);
   const sections =
     kind === "windows" && !windows?.context_supported ? tabs.filter(([id]) => id !== "agent-context") : tabs;
   if (windows && kind === "windows" && !sections.some(([id]) => id === tab))
@@ -83,7 +108,7 @@ export function WorkspacePage({
             busyLabel={action.action === "start" ? "Starting…" : "Stopping…"}
           />
           <p className="workspace-meta">
-            <Icon name="machines" />
+            <VegIcon name={machineName} />
             {machineName}
           </p>
         </div>
@@ -116,12 +141,11 @@ export function WorkspacePage({
               <Menu
                 label="More actions"
                 items={[
-                  ...(running && !kind
+                  ...(running && !kind && action.available
                     ? [
                         {
-                          label: action.busy ? "Stopping…" : "Stop workspace",
+                          label: "Stop workspace",
                           ariaLabel: action.accessibleLabel,
-                          disabled: action.busy,
                           onSelect: () => void action.run(),
                         },
                       ]
@@ -147,21 +171,30 @@ export function WorkspacePage({
         </div>
       </header>
       {listing.data?.frozen && (
-        <p className="notice" role="alert">
-          <strong>{machineName} is frosted.</strong> Agents on it are stopped.{" "}
+        <p className="notice notice-frost" role="alert">
+          <strong>{machineName} is frosted.</strong>{" "}
           <a href={`/machines#machine-${encodeURIComponent(node)}`}>Thaw this machine</a>
         </p>
       )}
       {listing.isPending && <p role="status">Checking workspaces…</p>}
-      {(listing.error || (listing.data && !Array.isArray(listing.data.workspaces))) && (
-        <p role="alert">Workspace listing unavailable. Try again when this machine returns.</p>
+      {/* A machine may answer nothing until a start has ended. That is not the machine going away,
+          but one the hub calls offline has gone away, whatever it was asked to do. */}
+      {listing.error &&
+        !hubSilent &&
+        (offline && machine ? (
+          <OfflineNote machine={machine} name={machineName} />
+        ) : (
+          !action.busy && <p role="status">{machineName} is not answering right now. Canopy keeps asking.</p>
+        ))}
+      {listing.data && !Array.isArray(listing.data.workspaces) && (
+        <p role="alert">{machineName} could not list its workspaces. Try again shortly.</p>
       )}
       {listing.isSuccess && Array.isArray(listing.data?.workspaces) && !selected && (
         <p role="status">Workspace not found on this machine. Return to Workspaces to check its name.</p>
       )}
       {selected && (
         <>
-          <nav className="tabs" aria-label="Workspace sections">
+          <nav className="tabs" aria-label="Workspace sections" ref={strip}>
             {sections.map(([id, label]) => (
               <Link
                 key={id}
@@ -169,6 +202,7 @@ export function WorkspacePage({
                 params={{ node, workspace: name }}
                 search={kind ? { kind } : {}}
                 activeProps={{ "aria-current": "page" }}
+                data-tab={id}
               >
                 {label}
               </Link>

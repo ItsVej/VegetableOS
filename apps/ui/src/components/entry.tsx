@@ -69,6 +69,10 @@ export function Entry({ children }: { children: ReactNode }) {
             !(status.error instanceof ApiError && [401, 403].includes(status.error.status)) ? (
             <div role="alert" className="auth-unreachable">
               <h1>Couldn’t reach your garden.</h1>
+              <p>
+                Check this device’s connection first. If that is fine, check your hub’s power and network
+                cable.
+              </p>
               <button type="button" disabled={status.isFetching} onClick={() => void status.refetch()}>
                 {status.isFetching ? "Trying…" : "Try again"}
               </button>

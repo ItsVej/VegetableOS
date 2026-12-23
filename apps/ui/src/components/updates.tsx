@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError, type Assertion, api, type Pending, request } from "@/lib/api";
 import { hex, validateOperation, verifiedChallenge, visibleText } from "@/lib/approval";
-import { useMachines } from "@/lib/machines";
+import { adoptionQuery, useMachines } from "@/lib/machines";
 import { saveCredentialId, signOperation, storedCredentialId } from "@/lib/passkey";
 import { Button } from "./ui/button";
 import { VegIcon } from "./vegetables";
@@ -10,7 +10,8 @@ import { VegIcon } from "./vegetables";
 type LegacyRollout = { state: string; error?: string; undo_failures?: string[] };
 type Blocker = { code: string; workspace?: string };
 export type UpdateRow = {
-  rollout?: LegacyRollout;
+  /** The hub sends null on every row while no rollout exists. */
+  rollout?: LegacyRollout | null;
   node: string;
   name: string;
   error?: string;
@@ -32,7 +33,7 @@ export type UpdateRow = {
       target?: { version: string };
     };
     preflight?: { blockers?: Blocker[]; will_stop?: string[] } | null;
-    rollout?: LegacyRollout;
+    rollout?: LegacyRollout | null;
   };
 };
 type Phase =
@@ -236,6 +237,8 @@ export function friendlyReason(reason: string, machine?: string, source = "The h
   if (/frozen|thaw/.test(text))
     return `${workspace ? visibleText(workspace, true) : "A workspace"} on ${who} is frozen. Thaw it before updating.`;
   if (/older than|not newer/.test(text)) return `${who} already runs this release or a newer one.`;
+  if (/release download failed/.test(text))
+    return `${who} could not fetch the list of releases. Check its internet connection.`;
   return `${source}: ${visibleText(text)}`;
 }
 const RESTARTED = new Set(["ok", "already_running", "not_found"]);
@@ -249,14 +252,13 @@ export function restartText(result: NonNullable<UpdateRow["result"]>) {
       if (status === "upgrade_required")
         return `${name} stayed stopped after the update: it needs a configuration upgrade. On the machine, run sudo veg-node workspace upgrade ${name}, then start it.`;
       if (status === "task_paused")
-        return `${name} stayed stopped after the update: its task is paused. Clear the pause in the machine's Recovery panel, then start it.`;
+        return `${name} stayed stopped after the update: its task is paused. Clear the pause on the machine's sheet, under Frost and thaw, then start it.`;
       return `${name} didn't start again after the update. Start it from Workspaces.`;
     });
 }
 function blockerText(blocker: Blocker, machine: string) {
   if (blocker.code === "workspace_frozen")
     return `${visibleText(blocker.workspace || "A workspace", true)} on ${machine} is frozen. Thaw it before updating.`;
-  if (blocker.code === "frost") return `${machine} is frozen by the safety switch. Thaw it first.`;
   return `${machine} has a workspace that is starting or stopping. Try again in a minute.`;
 }
 
@@ -332,8 +334,19 @@ function stepStates(node: RolloutNode, verified: boolean): StepState[] {
   return after(node.phases?.restarting ? 2 : node.phases?.downloading ? 1 : 0, "failed");
 }
 
+/**
+ * The update check asks every machine, and a machine other than the hub answers one question per
+ * visit, in the order asked. The badge is on every screen and is never what the owner came for,
+ * so it asks after the screen's own questions have had their turn.
+ */
+const BADGE_WAITS_MS = 10_000;
 export function UpdateBadge() {
-  const plan = useQuery(planQuery);
+  const [turn, setTurn] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setTurn(true), BADGE_WAITS_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const plan = useQuery({ ...planQuery, enabled: turn });
   const progress = useUpdateProgress();
   const [dismissed] = useDismissed();
   const rollout = progress.data?.rollout ?? null;
@@ -369,11 +382,7 @@ export function Updates() {
   const client = useQueryClient();
   const plan = useQuery(planQuery);
   const machines = useMachines();
-  const hardware = useQuery({
-    queryKey: ["adoption"],
-    queryFn: () => request("GET", "/owner/adoption") as Promise<{ fingerprint: string; model: string }[]>,
-    retry: false,
-  });
+  const hardware = useQuery(adoptionQuery);
   const [flow, setFlow] = useState<Flow>({ step: "idle" });
   const [summary, setSummary] = useState<Summary | null>(null);
   const [selection, setSelected] = useState<string[] | null>(null);
@@ -387,7 +396,10 @@ export function Updates() {
   const peak = useRef({ key: "", percent: 0 });
 
   const machineList = Array.isArray(machines.data) ? machines.data : [];
-  const planned = Array.isArray(plan.data) ? plan.data.filter(Boolean) : [];
+  // The hub answers for every machine it knows. One that has not joined has nothing to update.
+  const planned = Array.isArray(plan.data)
+    ? plan.data.filter((row) => row && row.error !== "unknown node")
+    : [];
   // Before a rollout the hub is known from the machine list; during one the hub names it.
   const legacy = planned.map((row) => row.result?.rollout ?? row.rollout).find(Boolean) as
     | Rollout
@@ -406,18 +418,17 @@ export function Updates() {
   const selected = (selection ?? available).filter((id) => available.includes(id)).sort();
   const selectedRows = rows.filter((row) => selected.includes(row.node));
   const release = rows.find((row) => row.result?.available)?.result?.target;
-  const current =
-    rows.length > 0 &&
-    rows.every(
-      (row) =>
-        !row.error &&
-        row.result &&
-        !row.result.available &&
-        (!row.result.reason || row.result.reason === "already installed") &&
-        !row.result.progress.error &&
-        ["available", "healthy"].includes(row.result.progress.state),
-    );
+  const upToDate = (row: UpdateRow) =>
+    !row.error &&
+    !!row.result &&
+    !row.result.available &&
+    (!row.result.reason || row.result.reason === "already installed") &&
+    !row.result.progress.error &&
+    ["available", "healthy"].includes(row.result.progress.state);
+  const current = rows.length > 0 && rows.every(upToDate);
   const versions = [...new Set(rows.flatMap((row) => (row.result ? [row.result.current_version] : [])))];
+  // No machine could fetch the list of releases: one cause, said once, not once per machine.
+  const unchecked = rows.length > 0 && rows.every((row) => /release download failed/.test(row.error ?? ""));
 
   const running = !!rollout && !finished(rollout);
   const key = rollout ? rolloutKey(rollout) : "";
@@ -592,7 +603,9 @@ export function Updates() {
     pill = <span className="state-pill pending">Stopped</span>;
     if (rollout?.state === "interrupted") {
       title = "Update interrupted";
-      sentence = "The hub restarted during the update; check each machine.";
+      sentence =
+        "The hub restarted while the update was running and lost track of it. Check again to see where each machine is.";
+      announce = `${title}. ${sentence}`;
     } else if (inspect || rollout?.undo_failures?.length) {
       title = `Update stopped. ${inspect ? nameOf(inspect.node) : "A machine"} needs a look`;
       sentence = "The downloaded version couldn't be removed. It may start at the machine's next restart.";
@@ -638,7 +651,22 @@ export function Updates() {
             count > 1 && hubNode && selected.includes(hubNode) ? " · your hub goes last" : ""
           }`
         : "Choose at least one machine.";
-  } else if (rows.length) title = "Nothing to update right now";
+  } else if (unchecked) {
+    title = "Canopy could not check for updates";
+    sentence =
+      "Your machines could not fetch the list of releases. Check their internet connection, then check again.";
+  } else if (rows.length) {
+    // The title claims only what was checked. A machine that gave no answer may be behind, and
+    // one that answered without a version is not known to be up to date.
+    const silent = (row: UpdateRow) => /offline|unreachable/i.test(row.error ?? "");
+    title = !rows.some((row) => row.result)
+      ? "Canopy could not check for updates"
+      : !rows.every((row) => row.error || upToDate(row))
+        ? "Nothing to update right now"
+        : rows.every((row) => !row.error || silent(row))
+          ? "Every machine that answers is up to date"
+          : "Some machines could not be checked";
+  }
 
   const locked = view !== "idle";
   const stops = selectedRows.flatMap((row) => stopsOf(row).map((name) => visibleText(name, true)));
@@ -658,10 +686,16 @@ export function Updates() {
     <ul className="update-machines">
       {rows.map((row) => {
         const name = visibleText(row.name || row.node, true);
-        const reasons = blockers(row).map((blocker) => blockerText(blocker, name));
+        // A frosted machine says so once: its frozen workspaces are that same frost.
+        const frosted = blockers(row).some((blocker) => blocker.code === "frost");
+        const reasons = frosted ? [] : blockers(row).map((blocker) => blockerText(blocker, name));
         const result = row.result;
         const waiting = result?.progress.pending_health && result.progress.target?.version;
         const reasonId = `update-reason-${row.node}`;
+        // The hub's own machine is not in that list; nothing is said where nothing is known.
+        const model =
+          Array.isArray(hardware.data) &&
+          hardware.data.find((m) => `node-${m.fingerprint?.slice(0, 58)}` === row.node)?.model;
         return (
           <li className="update-machine" key={row.node} data-selected={selected.includes(row.node)}>
             {available.length > 1 && (
@@ -689,22 +723,16 @@ export function Updates() {
                 {name}
                 {row.node === hubNode && <span className="state-pill state-hub">Hub</span>}
               </strong>
-              <p className="muted">
-                {machineList.find((m) => m.node === row.node)?.model ||
-                  (Array.isArray(hardware.data)
-                    ? hardware.data.find((m) => `node-${m.fingerprint?.slice(0, 58)}` === row.node)?.model
-                    : undefined) ||
-                  "Hardware details unavailable"}
-              </p>
+              {model && <p className="muted">{model}</p>}
             </div>
             <div className="update-state" id={reasonId}>
-              {row.error === "unknown node" ? (
-                <>
-                  <span className="state-pill pending">Pending adoption</span>
-                  <p>{name} hasn't joined yet. Finish welcoming it first.</p>
-                </>
-              ) : row.error ? (
-                <p>{friendlyReason(row.error, name, "The machine said")}</p>
+              {row.error ? (
+                <p>
+                  {/* "Update the others" is only said when another machine has an update. */}
+                  {!release && /offline|unreachable/i.test(row.error)
+                    ? `${name} is offline, so its version is not checked.`
+                    : friendlyReason(row.error, name, "The machine said")}
+                </p>
               ) : (
                 result && (
                   <>
@@ -732,6 +760,12 @@ export function Updates() {
                             : `${visibleText(waiting, true)} is downloaded and starts at the next restart.`}
                       </p>
                     )}
+                    {frosted && (
+                      <p>
+                        {name} is frosted. <a href={`#machine-${encodeURIComponent(row.node)}`}>Thaw it</a>{" "}
+                        before updating.
+                      </p>
+                    )}
                     {reasons.map((reason) => (
                       <p key={reason}>{reason}</p>
                     ))}
@@ -754,9 +788,12 @@ export function Updates() {
       {nodes.map((node, index) => {
         const name = nameOf(node.node);
         const elapsed = clockText(hubNow - node.since);
-        const states = stepStates(node, rollout?.state !== "consuming");
         const isHub = node.node === rollout?.hub;
         const over = !running;
+        // A step that was under way when the update stopped is not under way now.
+        const states = stepStates(node, rollout?.state !== "consuming").map((state) =>
+          over && state === "active" ? "pending" : state,
+        );
         const line =
           node.phase === "healthy"
             ? `Healthy on ${version}`
@@ -768,23 +805,25 @@ export function Updates() {
                   ? "Still has the downloaded version. It may start at the next restart."
                   : node.phase === "failed"
                     ? "The update stopped here."
-                    : over
-                      ? `Not updated. Still on ${oldVersion(node.node)}.`
-                      : node.phase === "verifying"
-                        ? "Checking your passkey"
-                        : node.phase === "downloading"
-                          ? `Downloading the update · ${elapsed}`
-                          : node.phase === "restarting"
-                            ? hubNow - node.since < 15
-                              ? "Stopping workspaces, then restarting"
-                              : `Waiting for it to come back · ${elapsed}`
-                            : node.phase === "downloaded"
-                              ? isHub
-                                ? "Ready to restart. Goes last"
-                                : "Ready to restart"
-                              : isHub
-                                ? "Goes last"
-                                : "Waiting its turn";
+                    : over && node.phase === "restarting"
+                      ? `Was restarting into ${version}. Check again to see whether it got there.`
+                      : over
+                        ? `Not updated. Still on ${oldVersion(node.node)}.`
+                        : node.phase === "verifying"
+                          ? "Checking your passkey"
+                          : node.phase === "downloading"
+                            ? `Downloading the update · ${elapsed}`
+                            : node.phase === "restarting"
+                              ? hubNow - node.since < 15
+                                ? "Stopping workspaces, then restarting"
+                                : `Waiting for it to come back · ${elapsed}`
+                              : node.phase === "downloaded"
+                                ? isHub
+                                  ? "Ready to restart. Goes last"
+                                  : "Ready to restart"
+                                : isHub
+                                  ? "Goes last"
+                                  : "Waiting its turn";
         return (
           <li
             className="update-machine"
@@ -857,10 +896,7 @@ export function Updates() {
   return (
     <section id="updates" aria-labelledby="updates-title">
       <div className="section-heading">
-        <div>
-          <h2 id="updates-title">Updates</h2>
-          <p className="muted">Keep your garden growing.</p>
-        </div>
+        <h2 id="updates-title">Updates</h2>
         <Button variant="outline" disabled={plan.isFetching || running} onClick={() => void plan.refetch()}>
           Check now
         </Button>
@@ -922,7 +958,8 @@ export function Updates() {
           <p className="update-line">Lost touch with the hub for a moment. Still trying.</p>
         )}
 
-        {view === "stopped" && (
+        {/* An interrupted update has no reason beyond the one the heading gives. */}
+        {view === "stopped" && rollout?.state !== "interrupted" && (
           <div className="approval-notice update-notice" role="alert">
             {rollout?.failure ? (
               <p>
@@ -943,7 +980,12 @@ export function Updates() {
 
         {(view === "running" || view === "completed" || view === "stopped") && nodes.length > 0
           ? rolloutRows
-          : view !== "unknown" && view !== "submitted" && view !== "submitting" && planRows}
+          : // Up to date, or unchecked for one shared reason: the heading has said it all.
+            view !== "unknown" &&
+            view !== "submitted" &&
+            view !== "submitting" &&
+            !(view === "idle" && (current || unchecked)) &&
+            planRows}
 
         {view === "idle" && available.length > 0 && selected.length > 0 && (
           <div className="update-consequences">

@@ -26,7 +26,8 @@ export default defineConfig({
     ...(process.env.CANOPY_STORAGE_STATE ? { storageState: process.env.CANOPY_STORAGE_STATE } : {}),
     // A bench hub with a private certificate is still worth looking at.
     ignoreHTTPSErrors: process.env.CANOPY_INSECURE_TLS === "1",
-    trace: "retain-on-failure",
+    // A trace records every request, with the owner session of a real hub in it.
+    trace: external ? "off" : "retain-on-failure",
   },
   projects: [
     {

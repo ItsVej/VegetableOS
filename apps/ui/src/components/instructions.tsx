@@ -73,15 +73,23 @@ export function deliveryText(result: Delivery, revision: string) {
 }
 export function DeliveryStatus({ config, node }: { config: Configuration; node?: string | undefined }) {
   const machineName = useMachineNames();
-  const rows = Object.entries(config.machines ?? {}).filter(([id]) => !node || id === node);
+  const rows = Object.entries(config.machines ?? {})
+    .filter(([id]) => !node || id === node)
+    .map(([id, result]) => [id, deliveryText(result, config.revision)] as const);
+  // When every machine says the same, it is said once.
+  const same = rows.length > 1 && rows.every(([, text]) => text === rows[0]?.[1]);
   return (
     <div className="delivery-status">
       <h3>Delivery</h3>
-      {rows.length ? (
+      {same ? (
+        <p>
+          <strong>All {rows.length} machines</strong>: {rows[0]?.[1]}
+        </p>
+      ) : rows.length ? (
         <ul>
-          {rows.map(([id, result]) => (
+          {rows.map(([id, text]) => (
             <li key={id}>
-              <strong>{machineName(id)}</strong>: {deliveryText(result, config.revision)}
+              <strong>{machineName(id)}</strong>: {text}
             </li>
           ))}
         </ul>

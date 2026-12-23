@@ -6,12 +6,15 @@ export function ProviderLogin({
   node,
   provider,
   providerName,
+  modelsOn = false,
   onConnected,
   onLoginBusyChange,
 }: {
   node: string;
   provider: string;
   providerName: string;
+  /** Models are already on: a new account needs nothing more. */
+  modelsOn?: boolean;
   onConnected: () => void;
   onLoginBusyChange?: (busy: boolean) => void;
 }) {
@@ -118,7 +121,7 @@ export function ProviderLogin({
         </div>
       )}
       {login.state === "verified" && (
-        <p>Signed in. Connected models stay available. First-time connection setup requires your passkey.</p>
+        <p>{modelsOn ? "Signed in." : "Signed in. Turn on models under Connected accounts, above."}</p>
       )}
       {["failed", "expired"].includes(login.state) && <p>Sign-in {login.state}. Start again.</p>}
       {message && <p role="status">{message}</p>}
