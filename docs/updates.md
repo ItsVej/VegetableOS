@@ -102,10 +102,10 @@ output collapses to a generic line.
 
 A rollout that stops after a machine staged the release (for example, the apply
 found a frozen workspace or the hub lost the orchestration) leaves that
-deployment waiting with `pending_health`. A fresh owner approval of the same
-release, on the same boot, resumes it without staging again; any other approval
-still refuses until health resolves. Apply waits up to 20 seconds for the node
-lifecycle lock instead of refusing on contention with a periodic job. A machine
+deployment waiting with `pending_health`. A fresh owner approval, of the same release
+or a newer one, removes it and downloads the approved one. Apply waits
+up to 20 seconds for the node lifecycle lock instead of refusing on contention with a
+periodic job. A machine
 left `restarting` because its apply unit never ran is cleared by its next boot's
 health check; the hub gives up on it after its health wait.
 The [fleet drills](dev-bench.md) run staging, health checks and rollback on real
@@ -177,22 +177,13 @@ node whose reply might be lost. Apply failure, failed/rolled-back health and the
 A node whose apply was attempted is excluded because reboot may be in flight.
 Nodes already on the target release are refused before approval consumption.
 
-**Composefs undo limitation (bootc 1.17.1):** no safe discard-only command was
-established for the pinned image. On the development bench, read-only throwaway
-containers of the exact Fedora base from [the Containerfile](../image/Containerfile)
-(`quay.io/fedora/fedora-bootc:44@sha256:fa1bdfabdc0d920f230a70ce40d3cf6d116975e2dd487e1c116a560a9b78771c`)
-reported `bootc 1.17.1`. Evidence: `bootc --help`, `bootc rollback --help`,
-`bootc edit --help` and `bootc loader-entries --help` captured on 2026-11-02.
-Rollback help says it discards staging **and changes boot ordering**; its options
-offer no discard-only mode. Edit changes the host specification, and loader-entries
-only manages kernel options. None documents a safe composefs-only discard.
-The installed image deletes the OSTree sysroot, so `ostree admin cleanup` is
-inapplicable. We do not substitute rollback or manipulate deployment files.
+**Undo after the download.** `bootc delete-deployment <verity>` removes the staged
+version, so the next restart keeps the running one. bootc hides that command from its
+help; `bootc rollback` would also change the boot order. The same command removes a
+version that the machine went back from before that release is downloaded again: its old
+copy would bring back the `/etc` of its first start. `undo_failed` means that bootc could
+not remove the version; it can then still get its one start at the next restart.
 
-Undo therefore clears an approval as long as bootc confirms that nothing is
-staged. Otherwise the new version stays downloaded (`undo_failed`): approving the
-update again finishes it, and an ordinary restart in between gives it the same
-single start and health check. A composefs-native discard requires verified support before enabling it.
 The inbox removes failed requests and drops expired OS-update entries. Only an
 `os-update` operation for node `batch` and target `fleet` is a batch request.
 

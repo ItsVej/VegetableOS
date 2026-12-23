@@ -53,7 +53,8 @@ review against it.
   write owner enrollment/public metadata in this unit. Model login similarly
   starts its own service (state under `/var/lib/vegetableos/cliproxyapi`).
 - Update stage/undo/apply start independent worker services. Bootc writes to the
-  system deployment/boot directories in those workers, never in this sandbox.
+  system deployment/boot directories in those workers, never in this sandbox. An
+  approval that replaces an earlier download removes it through a transient unit.
   Package refresh mutates guests through Incus and snapshot/profile state locally.
 - Egress uses atomic policy-file replacement; the proxy reads those files without
   a service reload. Broker clear-pause/thaw uses its Unix control socket. Panic

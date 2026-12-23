@@ -341,13 +341,35 @@ it("blocks a machine whose workspaces are not ready and says why", async () => {
   expect(screen.queryByText("Update available")).toBeNull();
 });
 
-it("finishes a machine that already downloaded the update", async () => {
-  hub({ rows: [row("node-a", "Carrot", { resumable: true, progress: { state: "undo_failed" } })] });
+it.each(["staged", "undo_failed", "failed"])(
+  "updates a machine that already downloaded one (%s)",
+  async (state) => {
+    const progress = { state, pending_health: true, target: { version: "3.5.1" } };
+    hub({ rows: [row("node-a", "Carrot", { progress })] });
+    mount(true);
+    expect(await screen.findByText("3.5.1 is downloaded and starts at the next restart.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Update Carrot" })).toBeEnabled();
+    expect(screen.getByText("Update available")).toBeVisible();
+  },
+);
+
+it("does not offer an update to a machine that is still downloading one", async () => {
+  const progress = { state: "approved", pending_health: true, target: { version: "3.5.1" } };
+  hub({ rows: [row("node-a", "Carrot", { progress })] });
   mount(true);
-  expect(await screen.findByText("Downloaded, waiting to restart")).toBeVisible();
-  expect(screen.queryByText(/couldn't clear/)).toBeNull();
-  expect(screen.getByRole("button", { name: "Finish update" })).toBeEnabled();
-  expect(screen.getByText("Update available")).toBeVisible();
+  expect(await screen.findByText("3.5.1 is still downloading.")).toBeVisible();
+  expect(screen.queryByText(/starts at the next restart/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Update/ })).toBeNull();
+});
+
+it("does not offer an update that an older machine would refuse", async () => {
+  const progress = { state: "undo_failed", pending_health: true, target: { version: "3.5.1" } };
+  hub({ rows: [row("node-a", "Carrot", { resumable: false, progress })] });
+  mount(true);
+  expect(
+    await screen.findByText("Carrot can only be updated again after a restart, which may start 3.5.1."),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^Update/ })).toBeNull();
 });
 
 it.each([false, true])("distinguishes current machines from a failed check (%s)", async (failed) => {
@@ -373,7 +395,7 @@ it.each([false, true])("distinguishes current machines from a failed check (%s)"
   expect(screen.queryByText("Update available")).toBeNull();
 });
 
-it("keeps a kept staged image unselectable and falls back to the embedded rollout", async () => {
+it("falls back to the embedded rollout of an older hub", async () => {
   // An older hub answers every route with the plan; its rows still carry the rollout.
   vi.stubGlobal(
     "fetch",
@@ -391,7 +413,6 @@ it("keeps a kept staged image unselectable and falls back to the embedded rollou
   expect(await screen.findByText("Update stopped. Nothing changed")).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent("The hub said: UNDO FAILED on Carrot");
   expect(screen.getByText("The machine said: Inspect staged deployment")).toBeVisible();
-  expect(screen.queryByText("Update available")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Update/ })).toBeNull();
 });
 

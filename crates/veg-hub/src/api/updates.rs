@@ -519,9 +519,9 @@ async fn undo_nodes(s: &Shared, nodes: &[String]) -> Vec<String> {
         if let Err((_, e)) = node(s.clone(), id.clone(), vec!["update-undo".into()]).await {
             eprintln!("UPDATE UNDO FAILED on {id}: {e}; health tracking retained");
             failures.push(format!("UNDO FAILED on {id}: {e}"));
-            let reason = node_reason(s, id, "The downloaded update could not be cleared; check this machine before restarting it.").await;
             update(s, |r| {
-                set_phase(r, id, "undo_failed", Some(&reason));
+                let reason = "The downloaded version could not be removed. It may start at the next restart.";
+                set_phase(r, id, "undo_failed", Some(reason));
                 r["undo_failures"] = json!(failures);
             })
             .await;
@@ -599,15 +599,20 @@ async fn rollout(s: &Shared, order: &[String], hub: &str) -> std::result::Result
     }
     Ok(())
 }
-/// Ask a machine to download the update, and wait for that. The connection to it may come and go.
+/// Ask a machine to download the update, and wait for that. The connection to it may come and go,
+/// but one that was switched off must not hold up the others all day.
 async fn download(s: &Shared, id: &str) -> std::result::Result<(), String> {
     let deadline = tokio::time::Instant::now() + DOWNLOAD_WAIT;
+    let mut heard = tokio::time::Instant::now();
     let mut reply = node(s.clone(), id.into(), vec!["update-stage".into()]).await;
     if let Err((StatusCode::SERVICE_UNAVAILABLE, e)) = reply {
         return Err(e);
     }
     loop {
         let mut next = "update-status";
+        if reply.is_ok() {
+            heard = tokio::time::Instant::now();
+        }
         match reply {
             Ok(v) => match v.0["state"].as_str() {
                 Some("staged") => return Ok(()),
@@ -619,7 +624,11 @@ async fn download(s: &Shared, id: &str) -> std::result::Result<(), String> {
                 }
                 _ => return Err(last_error(&v.0).into()),
             },
-            Err((StatusCode::GATEWAY_TIMEOUT | StatusCode::SERVICE_UNAVAILABLE, _)) => {}
+            Err((StatusCode::GATEWAY_TIMEOUT | StatusCode::SERVICE_UNAVAILABLE, _)) => {
+                if heard.elapsed() >= HEALTH_WAIT {
+                    return Err("This machine stopped answering during the download.".into());
+                }
+            }
             Err((_, e)) => return Err(e),
         }
         if tokio::time::Instant::now() >= deadline {
@@ -775,6 +784,18 @@ mod tests {
         assert_eq!(phase, "failed");
         assert!(reason.contains("removed"), "{reason}");
         assert!(started.elapsed() < std::time::Duration::from_secs(60));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_machine_switched_off_during_its_download_does_not_block_the_others_for_hours() {
+        let shared = Shared::default();
+        let seen = crate::rollup::now();
+        shared.lock().await.relay.seen.insert("a".into(), seen);
+        let started = tokio::time::Instant::now();
+        let error = download(&shared, "a").await.unwrap_err();
+        assert!(error.contains("stopped answering"), "{error}");
+        assert_eq!(crate::aggregate::update_reason(&error), error);
+        assert!(started.elapsed() < std::time::Duration::from_hours(1));
     }
 
     async fn orchestration(
