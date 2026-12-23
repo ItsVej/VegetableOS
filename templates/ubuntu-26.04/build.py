@@ -70,6 +70,16 @@ def fetch(cache, artifact):
             parsed.password is not None or not re.fullmatch('[0-9a-f]{64}', expected)):
         raise ValueError('unsafe download lock')
     target = cache / name
+    if 'file' in artifact:
+        # Upstream replaces this file at its URL, so the locked copy is committed.
+        if artifact['file'] != 'assets/' + name:
+            raise ValueError('unsafe download lock')
+        source = DEFINITION / artifact['file']
+        if digest(source) != expected:
+            raise ValueError(f'checksum mismatch in checkout: {name}')
+        shutil.copyfile(source, target)
+        print(f'ASSET VERIFIED {url} sha256={expected}', flush=True)
+        return
     if target.exists():
         if digest(target) != expected:
             raise ValueError(f'checksum mismatch in cache: {name}')
@@ -159,6 +169,8 @@ def guest_source(root):
 
 def main():
     provenance = guest_source(ROOT)
+    # The builds below are offline. Get every crate they need by its locked checksum.
+    subprocess.run(['cargo', 'fetch', '--locked'], cwd=ROOT, check=True)
     # Static GNU target avoids depending on the bench's glibc version. Proc
     # macros still build for the host; only the executable uses crt-static.
     subprocess.run(['cargo', 'build', '--locked', '--offline', '--release',
