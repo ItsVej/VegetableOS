@@ -254,23 +254,14 @@ fn client_config(tls: &veg_common::tls::FleetTls) -> Result<ClientConfig, String
         )
         .map_err(|e| e.to_string())
 }
-static HUB: Mutex<Option<SocketAddr>> = Mutex::new(None);
 /// Other enrolled nodes from the hub, plus the hub itself on spokes.
 fn peers(node: &str) -> Result<Vec<(SocketAddr, String)>, String> {
     let mut result = Vec::new();
-    if !crate::t3_access::is_hub() {
-        let cached = *HUB.lock().map_err(|_| "hub cache")?;
-        let hub = match cached {
-            Some(address) => Some(address),
-            None => crate::telemetry::hub_addresses()
-                .ok()
-                .and_then(|a| a.into_iter().next()),
-        };
-        if let Some(mut address) = hub {
-            *HUB.lock().map_err(|_| "hub cache")? = Some(address);
-            address.set_port(FLEET_SSH_PORT);
-            result.push((address, "veg-hub.local".into()));
-        }
+    if !crate::t3_access::is_hub()
+        && let Some(mut address) = crate::telemetry::hub_address()
+    {
+        address.set_port(FLEET_SSH_PORT);
+        result.push((address, "veg-hub.local".into()));
     }
     let peers: Vec<Peer> = match fs::read(PEERS) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
