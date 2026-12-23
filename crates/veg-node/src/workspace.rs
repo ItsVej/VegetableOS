@@ -418,13 +418,34 @@ pub(crate) fn state(project: &str, action: &str) -> Result<(), String> {
     if let Some(result) = crate::panic::effect(action, json!(project)) {
         return result.map(|_| ());
     }
+    change_state(project, action, 120, false)
+}
+fn change_state(project: &str, action: &str, timeout: u8, force: bool) -> Result<(), String> {
     crate::incus::api(
         "PUT",
         &format!("{}/state", instance_path(project)),
-        Some(&json!({"action":action,"timeout":120,"force":false,"stateful":false})),
+        Some(&json!({"action":action,"timeout":timeout,"force":force,"stateful":false})),
         false,
     )?;
     Ok(())
+}
+/// Only for a workspace that never became ready: it may not hear a request to shut down, and
+/// left alone it would run half prepared. Never cut the power of a workspace that is at work,
+/// unless the owner presses Frost, which cannot wait.
+fn stop_unready(project: &str) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("stop-unready", json!(project)) {
+        return result.map(|_| ());
+    }
+    if crate::panic::allow_narrowing().is_ok() {
+        if change_state(project, "stop", 30, false).is_ok() {
+            return Ok(());
+        }
+        if guest_answers(project, &["/usr/bin/mountpoint", "-q", "/workspace"]) {
+            return state(project, "stop");
+        }
+    }
+    change_state(project, "stop", 0, true)
 }
 pub(crate) fn network_address(project: &str) -> Result<String, String> {
     network_address_with(
@@ -716,7 +737,8 @@ fn configure_network(project: &str) -> Result<(), String> {
         network_script(&address, policy.internet)
     );
     let name = format!("ws-{project}");
-    for _ in 0..120 {
+    let deadline = std::time::Instant::now() + GUEST_BOOT_LIMIT;
+    loop {
         if command(
             "/usr/bin/incus",
             &["exec", &name, "--", "/bin/sh", "-ec", &script],
@@ -739,12 +761,27 @@ fn configure_network(project: &str) -> Result<(), String> {
             )
             .map(|_| ());
         }
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        if !keep_waiting(deadline)? {
+            return Err(
+                "guest hostname or static network provisioning failed; workspace remains fenced"
+                    .into(),
+            );
+        }
     }
-    Err("guest hostname or static network provisioning failed; workspace remains fenced".into())
+}
+/// Frost must not wait for a workspace that boots: without the lock it stops every workspace
+/// instead of freezing them.
+fn keep_waiting(deadline: std::time::Instant) -> Result<bool, String> {
+    crate::panic::allow_narrowing()?;
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    Ok(std::time::Instant::now() < deadline)
 }
 
 pub(crate) fn template_fingerprint() -> Result<String, String> {
+    // Until it is unpacked, the first workspace would take as long as the unpacking.
+    if crate::template::unpacking()? {
+        return Err("versioned template is not imported".into());
+    }
     template_fingerprint_with(|path| crate::incus::api("GET", path, None, true))
 }
 fn template_fingerprint_with(
@@ -831,6 +868,16 @@ fn create(project: &str, size: u64) -> Result<(), String> {
     }
     result
 }
+fn guest_answers(project: &str, args: &[&str]) -> bool {
+    let name = format!("ws-{project}");
+    let mut full = vec!["--signal=KILL", "10", "/usr/bin/incus", "exec", &name, "--"];
+    full.extend_from_slice(args);
+    command_status("/usr/bin/timeout", &full, None).is_ok()
+}
+/// An old hard disk can need minutes to boot a workspace. A start that gives up sooner stops
+/// a machine that was about to be ready.
+const GUEST_BOOT_LIMIT: std::time::Duration = std::time::Duration::from_mins(5);
+
 /// Wait for the Incus agent and the workspace disk before any guest configuration.
 /// Only workspace VMs use this path; runtime instances have no workspace disk.
 pub(crate) fn wait_guest_ready(project: &str) -> Result<(), String> {
@@ -839,49 +886,39 @@ pub(crate) fn wait_guest_ready(project: &str) -> Result<(), String> {
     if let Some(result) = crate::panic::effect("wait-guest-ready", json!(project)) {
         return result.map(|_| ());
     }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    let probe = |args: &[&str]| {
-        let mut full = vec!["--signal=KILL", "2", "/usr/bin/incus", "exec"];
-        let name = format!("ws-{project}");
-        full.push(&name);
-        full.push("--");
-        full.extend_from_slice(args);
-        command_status("/usr/bin/timeout", &full, None).is_ok()
-    };
-    let mut mounted = false;
-    for _ in 0..60 {
-        if std::time::Instant::now() >= deadline {
-            break;
-        }
-        if probe(&["/usr/bin/mountpoint", "-q", "/workspace"]) {
-            mounted = true;
-            break;
-        }
-        #[cfg(not(test))]
-        std::thread::sleep(std::time::Duration::from_secs(1));
-    }
-    if !mounted {
-        return Err("workspace agent or disk not ready after 60 seconds".into());
-    }
+    let deadline = std::time::Instant::now() + GUEST_BOOT_LIMIT;
     // Provisioning scripts call systemctl, which needs the guest's system bus. Wait for
     // the bus only, not the whole boot: slow unrelated units must not refuse a start.
-    for _ in 0..60 {
-        if probe(&["/usr/bin/systemctl", "show-environment"]) {
-            return Ok(());
+    for (args, missing) in [
+        (
+            ["/usr/bin/mountpoint", "-q", "/workspace"].as_slice(),
+            "agent or disk",
+        ),
+        (
+            ["/usr/bin/systemctl", "show-environment"].as_slice(),
+            "system bus",
+        ),
+    ] {
+        while !guest_answers(project, args) {
+            if !keep_waiting(deadline)? {
+                return Err(format!(
+                    "workspace {missing} not ready after {} seconds",
+                    GUEST_BOOT_LIMIT.as_secs()
+                ));
+            }
         }
-        if std::time::Instant::now() >= deadline {
-            break;
-        }
-        #[cfg(not(test))]
-        std::thread::sleep(std::time::Duration::from_secs(1));
     }
-    Err("workspace system bus not ready after 60 seconds".into())
+    Ok(())
 }
 
-fn finish_start(project: &str, result: Result<(), String>) -> Result<(), String> {
+fn finish_start(project: &str, ready: bool, result: Result<(), String>) -> Result<(), String> {
     if let Err(error) = result {
         let cleanup = crate::task_token::failed_start(project);
-        let stopped = state(project, "stop");
+        let stopped = if ready {
+            state(project, "stop")
+        } else {
+            stop_unready(project)
+        };
         return Err(format!(
             "task start refused: {error}; token cleanup: {cleanup:?}; VM stop: {stopped:?}"
         ));
@@ -893,11 +930,13 @@ fn finish_start(project: &str, result: Result<(), String>) -> Result<(), String>
 // finish_start: revoke the delivered binding and stop even an already running VM.
 fn provision_start(project: &str, running: bool) -> Result<(), String> {
     let mut replaced = false;
+    let mut ready = running;
     let result = (|| {
         register_network(project, true)?;
         configure_network(project)?;
         // Guest provisioning calls systemctl; it needs the guest's own boot finished first.
         wait_guest_ready(project)?;
+        ready = true;
         crate::t3_access::provision(project)?;
         if let Err(error) = crate::workspace_ssh::provision(project) {
             eprintln!("Workspace SSH setup unavailable; workspace can still start: {error}");
@@ -909,7 +948,7 @@ fn provision_start(project: &str, running: bool) -> Result<(), String> {
         replaced = crate::task_token::start(project, running)?;
         Ok(())
     })();
-    finish_start(project, result)?;
+    finish_start(project, ready, result)?;
     if running {
         let status = if replaced { "replaced" } else { "unchanged" };
         println!("WORKSPACE-UNCHANGED: {project} already running; token {status}");
@@ -2124,13 +2163,16 @@ mod tests {
             }));
         });
         assert!(
-            finish_start("demo", Err("provision failed".into()))
+            finish_start("demo", true, Err("provision failed".into()))
                 .unwrap_err()
                 .contains("VM stop: Ok")
         );
         assert_eq!(calls.borrow()[0].1["command"], "invalidate_workspace");
         assert_eq!(calls.borrow()[1].0, "token-guest");
         assert_eq!(calls.borrow()[2].0, "stop");
+        calls.borrow_mut().clear();
+        assert!(finish_start("demo", false, Err("never booted".into())).is_err());
+        assert_eq!(calls.borrow()[2].0, "stop-unready");
         calls.borrow_mut().clear();
         assert!(terminate("demo", &json!({"status_code":103})).is_err());
         assert_eq!(calls.borrow()[0].1["command"], "invalidate_workspace");

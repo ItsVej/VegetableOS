@@ -1387,6 +1387,9 @@ fn whole_capacity_for(
     let mut used_cpu = 0_u16;
     let mut used_memory = 0_u64;
     for row in rows.as_array().ok_or("Invalid machine instance listing")? {
+        if row["name"] == "template-unpacker" {
+            continue;
+        }
         let config = &row["expanded_config"];
         // Across every Incus project, including stopped and unmanaged VMs and CI runners.
         used_cpu = used_cpu
