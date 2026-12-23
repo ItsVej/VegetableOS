@@ -551,6 +551,49 @@ def freeze_and_thaw(fleet, node):
 
 
 @drill
+def passkey_used(fleet):
+    """An approval with a passkey that counts its uses, as security keys do. The hub must simply run on."""
+    fleet.allow_owner_api()
+    answering(fleet, time.monotonic())
+    before = hub_pid(fleet)
+    freeze_and_thaw(fleet, node_id(fleet.hub))
+    time.sleep(150)  # A timer compares the hub's setup every minute.
+    if hub_pid(fleet) != before:
+        raise BenchError("the hub restarted because the passkey was used")
+    fleet.request("GET", "/owner/status")  # Still signed in.
+    return {"hub_restarts": 0}
+
+
+@drill
+def quick_answers(fleet):
+    """Making and starting a workspace takes a member minutes. Canopy's questions must not wait for that."""
+    answering(fleet)
+    fleet.allow_owner_api()
+    answering(fleet, time.monotonic())
+    vm = fleet.members[0]
+    path = f"/owner/nodes/{node_id(vm)}"
+
+    def make():
+        wait("the machine to be ready for a workspace", 600, lambda: fleet.request("POST", f"{path}/workspaces", {
+            "name": "carrot", "vcpu": 2, "memory_gib": 2, "size_gib": 10, "t3_connect": False}, 600), 10)
+        fleet.request("POST", f"{path}/workspaces/carrot/start", None, 600)
+    seconds = []
+    with ThreadPoolExecutor(1) as pool:
+        making = pool.submit(make)
+        while not making.done():
+            asked = time.monotonic()
+            fleet.request("GET", f"{path}/start-work", None, 120)
+            seconds.append(time.monotonic() - asked)
+            time.sleep(3)
+        making.result()
+    log(f"{len(seconds)} answers, the slowest after {max(seconds):.1f}s")
+    if len(seconds) < 10 or max(seconds) > 10:
+        raise BenchError(f"{len(seconds)} answers while it worked, the slowest after {max(seconds):.0f}s")
+    return {"answers": len(seconds), "median_seconds": round(sorted(seconds)[len(seconds) // 2], 1),
+            "slowest_seconds": round(max(seconds), 1)}
+
+
+@drill
 def lost_passkey(fleet):
     """The owner lost the passkey while one member is off. Their SSH key makes a new one."""
     work = Workspace(fleet)

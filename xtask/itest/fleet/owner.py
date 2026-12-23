@@ -49,7 +49,7 @@ class Owner:
         self.issuer = key(directory / "access.pem", lambda: rsa.generate_private_key(65537, 2048))
         self.public = self.key.public_key().public_bytes(
             serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-        self.id = sha256(self.public)
+        self.id, self.used = sha256(self.public), 0
         self.release_public = self.release.public_key().public_bytes(
             serialization.Encoding.Raw, serialization.PublicFormat.Raw).hex()
 
@@ -71,7 +71,9 @@ class Owner:
         return {"endpoint": f"https://{PUSH_SERVICE}/wpush/v2/bench", "keys": {"p256dh": b64(key), "auth": b64(bytes(16))}}
 
     def _authenticator(self, flags):
-        return sha256(RP.encode()) + bytes([flags]) + bytes(4)
+        # Like a security key, count every use. Each new fleet copies this key, so never start again.
+        self.used = max(self.used + 1, int(time.time()))
+        return sha256(RP.encode()) + bytes([flags]) + self.used.to_bytes(4, "big")
 
     def register(self, options):
         client = json.dumps({"type": "webauthn.create", "challenge": options["publicKey"]["challenge"],
