@@ -232,6 +232,10 @@ fn command(name: &str, value: Value) -> Result<(Option<String>, Vec<String>), &'
                 && a.prompt.is_none() => {}
         _ => return Err("unexpected arguments"),
     }
+    if name == "panic" {
+        // The hub and its machines let this exact command past everything that is waiting.
+        args.remove(0);
+    }
     Ok((Some(a.node), args))
 }
 fn inventory() -> Value {

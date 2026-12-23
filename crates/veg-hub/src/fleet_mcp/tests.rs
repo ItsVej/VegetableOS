@@ -71,7 +71,7 @@ fn inventory_and_arguments_are_closed() {
     );
     assert_eq!(
         command("panic", json!({"node":"local"})).unwrap().1,
-        ["fleet", "panic"]
+        ["panic"]
     );
 }
 #[tokio::test]
@@ -335,6 +335,10 @@ async fn real_calls_relay_bound_errors_audit_and_missing_id() {
         relay: Box::new(|node, args| {
             Box::pin(async move {
                 assert_eq!(node, "local");
+                // Frost goes in the form that nothing may delay.
+                if args == ["panic"] {
+                    return Ok(Json(json!({"relayed":true})));
+                }
                 assert_eq!(args[0], "fleet");
                 match args[1].as_str() {
                     "nodes" => Ok(Json(json!("x".repeat(65536)))),
@@ -457,6 +461,9 @@ async fn panic_bypasses_held_ordinary_call_budget_and_failed_audit() {
                 let entered = entered.clone();
                 let release = release.clone();
                 Box::pin(async move {
+                    if args == ["panic"] {
+                        return Ok(Json(json!({"relayed":"panic"})));
+                    }
                     if args[1] == "checkpoint" {
                         entered.notify_one();
                         release.notified().await;
