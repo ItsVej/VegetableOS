@@ -1,12 +1,61 @@
 import { useEffect, useState } from "react";
 import { ApiError, request } from "@/lib/api";
 import { decode } from "@/lib/passkey";
+import { Icon } from "./shell";
 import { Button } from "./ui/button";
 async function subscriptionId(endpoint: string) {
   return Array.from(
     new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(endpoint))),
     (b) => b.toString(16).padStart(2, "0"),
   ).join("");
+}
+const SUGGESTION_DISMISSED = "veg-notify-suggestion-dismissed";
+/**
+ * One quiet line where a first run ends: a device that can be notified and is not yet. It goes
+ * away for good when dismissed, and is never shown where notifications cannot be turned on.
+ */
+export function NotifySuggestion() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    let live = true;
+    try {
+      if (localStorage.getItem(SUGGESTION_DISMISSED) || !("serviceWorker" in navigator)) return;
+    } catch {
+      return;
+    }
+    void navigator.serviceWorker.ready
+      .then((w) => w.pushManager?.getSubscription?.())
+      .then((s) => {
+        if (live && s === null) setShow(true);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (!show) return null;
+  return (
+    <aside className="notify-suggestion" aria-label="Notifications">
+      <p>
+        If your hub goes down, a notification on your phone is the only way you will hear about it.{" "}
+        <a href="/settings/safety#notifications">Turn on notifications</a>
+      </p>
+      <Button
+        variant="ghost"
+        size="xs"
+        onClick={() => {
+          try {
+            localStorage.setItem(SUGGESTION_DISMISSED, "1");
+          } catch {
+            // Without storage it is only gone until the next visit.
+          }
+          setShow(false);
+        }}
+      >
+        Not now
+      </Button>
+    </aside>
+  );
 }
 export function Notifications() {
   const [failures, setFailures] = useState(0);
@@ -82,17 +131,20 @@ export function Notifications() {
     setEnabled(true);
   }
   return (
-    <section aria-label="Notifications">
+    <section id="notifications" aria-label="Notifications" data-on={enabled}>
       <h2>Notifications</h2>
-      <p>Get a notification when something needs your attention. Notifications contain no secrets.</p>
-      <Button
-        role="switch"
-        aria-label="Notify this device"
-        aria-checked={enabled}
-        disabled={busy}
-        onClick={() => void run(toggle)}
-      >
-        Notify this device <span aria-hidden="true">{enabled ? "On" : "Off"}</span>
+      <p>
+        Canopy only knows what your hub tells it. If the hub goes down, a notification on your phone is the
+        only way you will hear about it. Notifications contain no secrets.
+      </p>
+      {enabled && (
+        <p className="notify-on">
+          <Icon name="check" />
+          This device gets notifications.
+        </p>
+      )}
+      <Button variant={enabled ? "outline" : "default"} disabled={busy} onClick={() => void run(toggle)}>
+        {enabled ? "Turn off for this device" : "Turn on notifications"}
       </Button>
       {failures > 0 && <p>{failures} notifications could not be delivered</p>}
       <details

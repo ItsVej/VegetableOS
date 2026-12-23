@@ -7,6 +7,7 @@ export function statusTone(state: string | undefined, busy = false) {
     case "Stopped":
       return "stopped";
     case "Frozen":
+    case "Frosted":
       return "frozen";
     case "Starting":
     case "Stopping":
@@ -15,6 +16,9 @@ export function statusTone(state: string | undefined, busy = false) {
       return "unknown";
   }
 }
+/** A frosted machine has stopped every agent: its workspaces are not running, whatever the VM says. */
+export const shownState = (state: string | undefined, frosted: boolean | null | undefined) =>
+  frosted && state === "Running" ? "Frosted" : state;
 export function StatusPill({
   state,
   busy = false,

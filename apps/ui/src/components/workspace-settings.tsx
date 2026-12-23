@@ -1,3 +1,4 @@
+import { when } from "@/lib/age";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -87,7 +88,7 @@ export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; 
             <dt>Created</dt>
             <dd>
               {workspace.created_at ? (
-                <time dateTime={workspace.created_at}>{new Date(workspace.created_at).toLocaleString()}</time>
+                <time dateTime={workspace.created_at}>{when(Date.parse(workspace.created_at))}</time>
               ) : (
                 "Unavailable"
               )}

@@ -598,10 +598,10 @@ export function Updates() {
       sentence = "The downloaded version couldn't be removed. It may start at the machine's next restart.";
     } else if (healthy > 0) {
       title = "Update stopped partway";
-      sentence = `${healthy} of ${plural(nodes.length, "machine")} ${healthy === 1 ? "is" : "are"} on ${version}. The rest are safely on their previous version.`;
+      sentence = `${healthy} of ${plural(nodes.length, "machine")} ${healthy === 1 ? "is" : "are"} on ${version}. The rest are safely on their previous version. Approve the update again when you're ready.`;
     } else {
       title = "Update stopped. Nothing changed";
-      sentence = "Your machines are still on their previous version.";
+      sentence = "Your machines are still on their previous version. You can approve the update again.";
     }
   } else if (view === "awaiting" || view === "gesture") {
     pill = <span className="state-pill state-awaiting">Needs your passkey</span>;
@@ -665,18 +665,23 @@ export function Updates() {
         return (
           <li className="update-machine" key={row.node} data-selected={selected.includes(row.node)}>
             {available.length > 1 && (
-              <input
-                type="checkbox"
-                aria-label={name}
-                aria-describedby={reasonId}
-                disabled={!available.includes(row.node) || locked}
-                checked={selected.includes(row.node)}
-                onChange={(event) =>
-                  setSelected(
-                    event.target.checked ? [...selected, row.node] : selected.filter((id) => id !== row.node),
-                  )
-                }
-              />
+              // The label is the part a finger presses; the box inside it carries the name.
+              <label className="update-pick">
+                <input
+                  type="checkbox"
+                  aria-label={name}
+                  aria-describedby={reasonId}
+                  disabled={!available.includes(row.node) || locked}
+                  checked={selected.includes(row.node)}
+                  onChange={(event) =>
+                    setSelected(
+                      event.target.checked
+                        ? [...selected, row.node]
+                        : selected.filter((id) => id !== row.node),
+                    )
+                  }
+                />
+              </label>
             )}
             <VegIcon name={row.name} />
             <div className="update-identity">
@@ -756,7 +761,7 @@ export function Updates() {
           node.phase === "healthy"
             ? `Healthy on ${version}`
             : node.phase === "rolled_back"
-              ? `Went back to ${oldVersion(node.node)}. It's safe.`
+              ? `Went back to ${oldVersion(node.node)}. It's safe, and you can approve the update again.`
               : node.phase === "undone"
                 ? `Downloaded update removed. Still on ${oldVersion(node.node)}.`
                 : node.phase === "undo_failed"

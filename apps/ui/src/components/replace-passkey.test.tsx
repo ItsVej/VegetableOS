@@ -55,7 +55,7 @@ it("warns before creation and never replaces on an owner session alone", async (
             : pending(["node-a", "node-b"]),
   );
   render(<ReplacePasskey />);
-  expect(screen.getByText(/lost current passkey requires trusted console/)).toBeInTheDocument();
+  expect(screen.getByText(/A signed-in browser cannot replace it/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Create replacement passkey" }));
   await screen.findByRole("heading", { name: "Replace the owner passkey" });
   expect(mocks.sign).not.toHaveBeenCalled();
@@ -162,7 +162,8 @@ it("resumes the root-validated candidate after browser storage is cleared", asyn
     throw new Error("unexpected action");
   });
   render(<ReplacePasskey />);
-  fireEvent.click(screen.getByRole("button", { name: "Resume saved replacement" }));
+  // Offered because the hub says there is one to resume.
+  fireEvent.click(await screen.findByRole("button", { name: "Resume saved replacement" }));
   await screen.findByRole("heading", { name: "Replace the owner passkey" });
   expect(JSON.parse(localStorage.getItem("veg-passkey-replacement-v1") || "null").oldId).toBe("old");
   expect(mocks.sign).not.toHaveBeenCalled();
@@ -239,4 +240,30 @@ it("archives only after an explicit current-hub-key approval and retains machine
   expect(mocks.request.mock.calls.some((c) => c[2].action === "cancel")).toBe(true);
   expect(mocks.request.mock.calls.some((c) => c[2].action === "finish")).toBe(false);
   expect(localStorage.getItem("veg-passkey-replacement-v1")).toBeNull();
+});
+
+it("offers nothing to resume when the hub holds no earlier replacement", async () => {
+  mocks.request.mockImplementation(async (_m, _p, b) => {
+    if (b.action === "archives") return [];
+    throw new Error("no replacement");
+  });
+  render(<ReplacePasskey />);
+  await waitFor(() => expect(mocks.request.mock.calls.some((c) => c[2].action === "archives")).toBe(true));
+  expect(screen.getByRole("button", { name: "Create replacement passkey" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Resume/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Archived/ })).toBeNull();
+});
+it("offers an archived replacement only when the hub lists one", async () => {
+  mocks.request.mockImplementation(async (_m, _p, b) => {
+    if (b.action === "archives")
+      return [
+        {
+          id: "a1",
+          record: { candidate, candidate_json: JSON.stringify(candidate), nodes: ["node-a"], oldId: "old" },
+        },
+      ];
+    throw new Error("no replacement");
+  });
+  render(<ReplacePasskey />);
+  expect(await screen.findByRole("button", { name: "Resume archived passkey new" })).toBeVisible();
 });

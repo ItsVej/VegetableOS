@@ -43,7 +43,9 @@ it("keeps thaw off an online machine and names the Frost scope", async () => {
     </QueryClientProvider>,
   );
   await waitFor(() => expect(screen.queryByRole("button", { name: /Thaw/ })).toBeNull());
-  expect(screen.getByRole("button", { name: "Frost Basil" })).toHaveTextContent("Stops every agent on Basil");
+  expect(screen.getByRole("button", { name: /^Frost Basil/ })).toHaveTextContent(
+    "Stops every agent on Basil",
+  );
   expect(screen.queryByRole("button", { name: /clear pause/ })).toBeNull();
 });
 
@@ -107,8 +109,8 @@ it("shows thaw after Frost even though the machine identity remains Ready", asyn
     </QueryClientProvider>,
   );
   await waitFor(() => expect(screen.queryByRole("button", { name: /Thaw/ })).toBeNull());
-  fireEvent.click(screen.getByRole("button", { name: "Frost Basil" }));
-  fireEvent.click(screen.getAllByRole("button", { name: "Frost Basil" }).at(-1)!);
+  fireEvent.click(screen.getByRole("button", { name: /^Frost Basil/ }));
+  fireEvent.click(screen.getAllByRole("button", { name: /^Frost Basil/ }).at(-1)!);
   expect(await screen.findByRole("button", { name: "Thaw Basil (needs passkey)" })).toBeEnabled();
   expect(client.getQueryData(["start-work", "one"])).toEqual({ frozen: true });
 });

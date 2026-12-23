@@ -13,6 +13,10 @@ it("saves native affinity preferences without a passkey and keeps fields configu
       onSaved={saved}
     />,
   );
+  // Folded away until asked for, with the current setting said in one line.
+  expect(screen.getByText("Each conversation stays on one account for 60 min")).toBeVisible();
+  expect(screen.getByText("Save routing settings")).not.toBeVisible();
+  fireEvent.click(screen.getByRole("heading", { name: "Account routing" }));
   expect(screen.getByLabelText("Keep conversations on the same account")).toBeChecked();
   fireEvent.change(screen.getByLabelText("Keep account binding (minutes)"), { target: { value: "120" } });
   fireEvent.click(screen.getByLabelText("Subagents use their parent’s account"));

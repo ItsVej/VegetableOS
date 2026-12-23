@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { request } from "@/lib/api";
 import { DesktopConnectionGuide, WindowsConnectionGuide } from "./desktop-connection-guide";
+import { NotifySuggestion } from "./notifications";
 import { useMachineNames } from "./vegetables";
 import { useWorkspace } from "./workspace-page";
 
@@ -198,6 +199,7 @@ function UbuntuSetup({ node, name }: { node: string; name: string }) {
           enabled={Boolean(workspace.t3_connect)}
         />
       </section>
+      {!stopped && <NotifySuggestion />}
       <section className="panel" aria-labelledby="agent-title">
         <div className="panel-head">
           <h2 id="agent-title">Agent</h2>

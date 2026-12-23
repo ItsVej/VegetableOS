@@ -176,7 +176,7 @@ it("counts stopped workspaces from the listing even when telemetry is empty", as
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <Nodes fleetView />
+      <Nodes />
     </QueryClientProvider>,
   );
   expect(await screen.findByText("1 workspace")).toBeVisible();
@@ -225,7 +225,7 @@ it("shows paused work on the card before opening machine recovery", async () => 
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <Nodes fleetView />
+      <Nodes />
     </QueryClientProvider>,
   );
   expect(await screen.findByText("1 paused")).toBeVisible();

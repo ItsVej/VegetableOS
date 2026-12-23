@@ -173,28 +173,51 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
 
   return (
     <main className="settings-page">
+      <header className="page-head">
+        <div>
+          <h1
+            id={area === "approvals" ? "approvals-title" : undefined}
+            tabIndex={area === "approvals" ? -1 : undefined}
+          >
+            {area === "approvals"
+              ? "Approvals"
+              : area === "machines"
+                ? "Machines"
+                : area === "agents"
+                  ? "Global instructions"
+                  : "Safety & account"}
+          </h1>
+          <p className="subtitle">
+            {area === "approvals"
+              ? "Changes that need your passkey, and past requests."
+              : area === "machines"
+                ? "The computers in your garden, and their updates."
+                : area === "agents"
+                  ? "What every agent in every workspace is told."
+                  : "Notifications, your passkey, and the stop for everything."}
+          </p>
+        </div>
+        {area === "machines" && (
+          <Button
+            variant="outline"
+            aria-expanded={showWelcome}
+            aria-controls="welcome-machine"
+            onClick={() => {
+              if (welcomeOpen) {
+                welcomeRef.current?.scrollIntoView({ behavior: "smooth" });
+                welcomeRef.current?.focus();
+              } else setWelcomeOpen(true);
+            }}
+          >
+            <Icon name="plus" />
+            Welcome a machine
+          </Button>
+        )}
+      </header>
       <SettingsNavigation area={area} />
       {area === "machines" && (
         <>
-          <header className="fleet-header">
-            <h1>Machines</h1>
-            <Button
-              variant="outline"
-              aria-expanded={showWelcome}
-              aria-controls="welcome-machine"
-              onClick={() => {
-                if (welcomeOpen) {
-                  welcomeRef.current?.scrollIntoView({ behavior: "smooth" });
-                  welcomeRef.current?.focus();
-                } else setWelcomeOpen(true);
-              }}
-            >
-              <Icon name="plus" />
-              Welcome a machine
-            </Button>
-          </header>
           <Nodes
-            fleetView
             welcome={
               showWelcome && (
                 <section id="welcome-machine" className="card welcome-machine" ref={welcomeRef} tabIndex={-1}>
@@ -208,12 +231,6 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
       )}
       {area === "approvals" && (
         <section id="approvals" aria-labelledby="approvals-title">
-          <div className="section-heading">
-            <h1 id="approvals-title" tabIndex={-1}>
-              Approvals
-            </h1>
-          </div>
-          <p>Review changes that need your passkey and follow up on past requests.</p>
           {queue.isPending && <p role="status">Loading approvals…</p>}
           {queue.error && (
             <p role="alert">
@@ -350,9 +367,8 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
       )}
       {area === "safety" && (
         <>
-          <h1 className="safety-heading">Safety &amp; account</h1>
-          <ReplacePasskey />
           <Notifications />
+          <ReplacePasskey />
           <RecoveryCopy />
           <section>
             <h2>Stop all work</h2>

@@ -161,8 +161,7 @@ export function Instructions() {
     }
   }
   return (
-    <section aria-labelledby="instructions-title">
-      <h1 id="instructions-title">Global instructions</h1>
+    <section className="bare" aria-label="Global instructions">
       <p>
         Every agent in every workspace reads these, after VegetableOS’s built-in guidance. A workspace can add
         its own text in its Instructions tab. AGENTS.md and CLAUDE.md files in your repositories stay as they

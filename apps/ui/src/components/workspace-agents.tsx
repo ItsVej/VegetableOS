@@ -57,7 +57,7 @@ export function WorkspaceAgents({
   }
   return (
     <section aria-labelledby={`${id}-title`}>
-      <h3 id={`${id}-title`}>Instructions</h3>
+      <h2 id={`${id}-title`}>Instructions</h2>
       <p>
         Agents here read the <a href={GLOBAL_INSTRUCTIONS_HREF}>Global instructions</a> for every workspace,
         then this workspace’s optional addition. AGENTS.md and CLAUDE.md files in your repositories are left

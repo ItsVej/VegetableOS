@@ -165,6 +165,13 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
     );
     return json({ ok: true });
   }
+  if (method === "POST" && path === "/owner/passkey") {
+    // Safety asks once whether a passkey replacement was left unfinished. Here none was: the hub
+    // refuses "resume" when nothing is saved and lists no archives.
+    const wanted = (await body(req)) as { action?: string };
+    if (wanted?.action === "archives") return json([]);
+    if (wanted?.action === "resume") return send(res, 400, "Query returned no rows");
+  }
 
   const match = /^\/owner\/nodes\/([^/]+)(\/.*)?$/.exec(path);
   const machine = match
