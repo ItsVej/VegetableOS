@@ -33,17 +33,26 @@ Verification against the pinned key is identical for every source.
 **No downgrades:** the target digest must differ from the booted digest. When a verified signed release exactly matches the booted image, the node saves `{tag, image_digest, created}` in root-owned, mode-0600, atomically written and fsynced `/var/lib/vegetableos/installed-release.json`. It also records a verified matching release after a healthy update. Guests and the hub cannot supply this record. Checks retry recording on the next idle check if a workspace or update operation holds the node lock. A recording failure after a healthy update is recorded as a warning without leaving health pending. A valid signed tag for the same booted image can repair a malformed recorded tag; otherwise malformed tags refuse. For that booted digest, only a strictly greater signed `v`-prefixed SemVer 2.0 tag is an update (numeric prerelease identifiers compare numerically; build metadata has no precedence). Invalid tags refuse. A republished tag for the same image cannot lower its recorded version. Without a matching record, manually deployed bench images retain the fallback: signed manifest `created` must be later than the booted image build timestamp; missing or malformed times refuse. Offer, approval consumption (before spending the assertion), and stage all enforce the same rule. Canopy shows the refusal reason, including unavailable image time, instead of silently claiming the machine is up to date (#VOBP9T88).
 
 **From 0.1.0-beta.23 or older:** the hub of those releases can hang in the middle of an
-update. Update the hub itself once over SSH, with the 64 characters after `sha256:` in
-`image.digest` of the signed manifest.
-The new hub then updates the other machines from Canopy as usual:
+update. Update the hub itself once over SSH. The new hub then updates the other machines from
+Canopy as usual. First:
+
+- Thaw the hub if it is frosted. The commands below would let its workspaces go.
+- Stop Windows workspaces on the hub in Canopy, again if it is refused, and start them afterwards.
+  Windows can need longer to shut down than the 30 seconds it gets here.
+- Run `sudo jq .pending_health /var/lib/vegetableos/update.json`. If it says `true`, an earlier
+  update of the hub stopped half way. Install the version it names in `.target.image_digest`: the
+  health check goes back from any other.
+
+Then, with the 64 characters after `sha256:` in `image.digest` of the signed manifest:
 
 ```sh
 sudo bootc switch ghcr.io/itsvej/vegetableos@sha256:DIGEST
-sudo systemctl reboot
+sudo incus admin shutdown --force && sudo systemctl reboot
 ```
 
-This one start has no automatic way back. `sudo bootc rollback` and another restart return
-to the old version.
+Those releases cut their workspaces off at a restart. The second line lets the hub's own
+workspaces shut down first; the new version starts them again. This one start
+has no automatic way back. `sudo bootc rollback` and another restart return to the old version.
 
 Only the manifest's registry reference with `@sha256:…` is passed to `bootc switch`.
 Tags are never upgrade inputs. Stage persists a durable pending-health marker before bootc can create a deployment, and does not reboot. Apply stops workspace task

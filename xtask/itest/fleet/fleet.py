@@ -29,6 +29,7 @@ class Fleet:
         self.dhcp = lan_up()
         self.files = Files("/work/files", "/work/images")
         self.running = "base"  # The image the machines were given before the drill.
+        self.unplugged = 0  # Members whose cable is out on purpose.
         self.target = None  # The image that update drills offer.
 
     def move(self, directory, members=2):
@@ -55,7 +56,8 @@ class Fleet:
     def copy_disks(self, source):
         for vm in self.vms:
             vm.disk.unlink(missing_ok=True)
-            run("qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
+            # Windows changes data while it is being written. A btrfs checksum of that is wrong, so do without.
+            run("qemu-img", "create", "-q", "-f", "qcow2", "-o", "nocow=on", "-F", "qcow2",
                 "-b", str(pathlib.Path(source) / vm.disk.name), str(vm.disk))
             shutil.copy(pathlib.Path(source) / vm.vars.name, vm.vars)
 
@@ -69,8 +71,8 @@ class Fleet:
             else:
                 vm.wait_shell()
 
-    def update(self, image, vms=None):
-        """Install an image from the bench registry with bootc and reboot into it."""
+    def update(self, image, vms=None, first="true"):
+        """Install an image from the bench registry with bootc and reboot into it, once `first` has worked."""
         self.running = image
         vms = vms or self.vms
         for vm in vms:
@@ -78,7 +80,7 @@ class Fleet:
             vm.sh(f"""printf '[[registry]]\\nlocation = "{self.files.address}"\\ninsecure = true\\n' >/etc/containers/registries.conf.d/bench.conf
 bootc switch --transport registry {self.files.address}/{image}:candidate""", 900)
         for vm in vms:
-            self.reboot(vm)
+            self.reboot(vm, first)
         if any(version != self.files.digest(image) for name, version in self.versions().items()
                if name in [vm.name for vm in vms]):
             raise BenchError(f"the fleet does not run {image}: {self.versions()}")
@@ -156,11 +158,11 @@ systemctl restart vegetableos-fleet-agent.service""", 120)
     def update_states(self):
         return {vm.name: json.loads(vm.sh("cat /var/lib/vegetableos/update.json", 20)).get("state") for vm in self.vms}
 
-    def reboot(self, vm):
+    def reboot(self, vm, first="true"):
         before = vm.boot_id()
         if vm is self.hub:
             self.cookie = None  # It returns as the release hub; see allow_owner_api().
-        vm.sh("systemd-run -q --on-active=1 systemctl reboot", 10)
+        vm.sh(f"systemd-run -q --on-active=1 sh -c {shlex.quote(first + ' && systemctl reboot')}", 10)
         wait(f"{vm.name} to reboot", 300, lambda: vm.boot_id() != before)
         log(f"{vm.name}: {vm.wait_boot()}, running {vm.sh('. /etc/os-release; bootc status --json | jq -r .status.booted.image.version').strip()}")
 
@@ -309,6 +311,12 @@ systemctl restart vegetableos-hub.service""", 120)
 
     def all_fresh(self, age=90):
         ages = self.report_ages()
-        return ages if len(ages) == len(self.vms) and max(ages.values()) < age else None
+        fresh = [node for node, seconds in ages.items() if seconds < age]
+        return ages if len(ages) == len(self.vms) and len(fresh) >= len(self.vms) - self.unplugged else None
+
+    def plug_members(self, up):
+        for vm in self.members:
+            vm.link(up)
+        self.unplugged = 0 if up else len(self.members)
 
 

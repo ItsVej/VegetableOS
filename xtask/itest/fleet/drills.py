@@ -1,6 +1,7 @@
 """Faults a real fleet meets. Each drill breaks something, then only watches."""
 import json
 import os
+import pathlib
 import random
 import re
 import shlex
@@ -69,6 +70,16 @@ class Workspace:
     def boot_id(self):
         return self.sh("cat /proc/sys/kernel/random/boot_id").strip()
 
+    def needs_closing(self):
+        """Ends as a database does: it needs a few seconds, then writes that it closed properly."""
+        self.sh("mkdir -p /etc/systemd/system/work.service.d; printf '[Service]\nExecStop=/bin/sh -c "
+                "\"sleep 5; cat /proc/sys/kernel/random/boot_id >>/workspace/closed; sync\"\n' "
+                ">/etc/systemd/system/work.service.d/close.conf; systemctl daemon-reload")
+
+    def closed(self):
+        """The starts of this workspace that ended properly."""
+        return self.sh("cat /workspace/closed 2>/dev/null || true").split()
+
     def intact(self, restarted=False):
         """It runs and works on, by itself, and everything that was written is still there."""
         def lines():
@@ -130,8 +141,7 @@ def flaky_wifi(fleet):
 
 def reporting_since(fleet, moment):
     """Every machine has reported to the hub since a moment of time.monotonic()."""
-    ages = fleet.report_ages()
-    return len(ages) == len(fleet.vms) and max(ages.values()) < time.monotonic() - moment
+    return fleet.all_fresh(time.monotonic() - moment)
 
 
 @drill
@@ -190,7 +200,8 @@ count() { lvs --noheadings -o lv_name veg-workspaces | grep -c carrot; }
 before=$(count)
 export -f count; export before
 nohup bash -c 'until [ "$(count)" -gt "$before" ]; do :; done; echo b >/proc/sysrq-trigger' >/dev/null 2>&1 &
-systemctl start --no-block vegetableos-snapshots.service""", check=False)
+# A snapshot skips its turn while the workspace is busy with something else.
+nohup sh -c 'while :; do systemctl start vegetableos-snapshots.service; sleep 5; done' >/dev/null 2>&1 &""", check=False)
     before = work.boot
     wait("the machine to lose power during the snapshot", 180, lambda: work.boot_id() != before, 3)
     work.intact(restarted=True)
@@ -268,7 +279,36 @@ def update(fleet):
 def update_hub_first(fleet):
     """From a release whose hub hangs: the owner updates the hub over SSH once, then the others from Canopy.
     A version that cannot work goes back by itself first, to the old release and its older system."""
-    fleet.update(fleet.target, [fleet.hub])  # From here on, a hub that hangs is a failure.
+    fleet.hub.shutdown()
+    fleet.hub.memory = 8704  # A hub keeps 5 GiB for itself.
+    fleet.hub.start()
+    fleet.hub.wait_boot()
+    # A hub starts workspaces once the owner turned models on, which needs a real subscription.
+    # A member has the same broker from the start. As with a real subscription, the model route
+    # starts it, and late: the hub's workspaces have to wait for it.
+    config = fleet.members[0].sh("cat /etc/vegetableos/broker/config.json")
+    fleet.hub.sh(f"""umask 077; printf %s {shlex.quote(config)} >/etc/vegetableos/broker/config.json
+mkdir -p /etc/systemd/system/vegetableos-model-route.service.d
+cat >/etc/systemd/system/vegetableos-model-route.service.d/bench.conf <<'EOF'
+[Unit]
+ConditionPathExists=
+[Service]
+ExecCondition=
+ExecStart=
+ExecStart=/usr/bin/sleep 90
+ExecStart=/usr/bin/systemctl start veg-broker.service
+EOF
+systemctl daemon-reload; systemctl start vegetableos-model-route.service""", 180)
+    # One machine is quiet enough for the old hub to stay up while its own workspace is made.
+    fleet.plug_members(False)
+    own = Workspace(fleet, fleet.hub, old=True)
+    own.needs_closing()
+    before = own.boot
+    fleet.plug_members(True)
+    fleet.update(fleet.target, [fleet.hub], first="incus admin shutdown --force")  # As in docs/updates.md.
+    own.intact(restarted=True)  # From here on, a hub that hangs is a failure.
+    if own.closed() != [before]:
+        raise BenchError("the update cut the hub's workspace off")
     first = first_to_update(fleet)
     work = Workspace(fleet, first, old=True)
     old = fleet.versions()[first.name]
@@ -293,6 +333,114 @@ def update_hub_first(fleet):
     moment = time.monotonic()
     wait("every machine to report", 300, lambda: reporting_since(fleet, moment), 3)
     return {"returned_after_seconds": round(returned), "others_updated_seconds": round(seconds)}
+
+
+class WindowsWorkspace:
+    """A Windows workspace on a member, from the owner's private image, with something writing in it."""
+
+    def __init__(self, fleet, vm, old):
+        self.fleet, self.vm, self.old = fleet, vm, old
+        vm.shutdown()
+        vm.memory = 10240
+        vm.start()
+        vm.wait_boot()
+        log("importing the Windows image")
+        vm.sh(f"curl -fsS -o /var/tmp/windows.tar.zst {fleet.files.url}/windows-11 && "
+              "incus image import /var/tmp/windows.tar.zst --alias windows-11-pro -q; rm /var/tmp/windows.tar.zst", 3600)
+        fleet.allow_owner_api()
+        answering(fleet, time.monotonic())
+        self.path = f"/owner/nodes/{node_id(vm)}/workspaces"
+        fleet.request("POST", self.path, {"name": "desk", "template": "windows-11-pro", "vcpu": 2, "memory_gib": 4,
+                                          "size_gib": 1, "windows_license_reviewed": True}, 880)
+        # The image already runs one command while Windows sets itself up; this adds another.
+        # All else is the owner's way.
+        disk, windows = "/dev/veg-workspaces/virtual-machines_win--desk.block", "/var/tmp/windows"
+        answers = f"{windows}/Windows/Panther/unattend.xml"
+        text = vm.sh(f"mkdir -p {windows}; lvchange -ay -K {disk} && losetup -fP {disk} && sleep 1 && "
+                     f"mount.ntfs-3g $(losetup -j {disk} -O name -n)p3 {windows} && cat {answers}", 120)
+        end = "</RunSynchronous>"
+        if text.count(end) != 1:
+            raise BenchError(f"the Windows image runs no command of its own: {text}")
+        text = text.replace(end, '<RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>powershell.exe '
+                            f'-NoProfile -ExecutionPolicy Bypass -File C:\\work.ps1</Path></RunSynchronousCommand>{end}')
+        work = pathlib.Path(__file__).with_name("windows-work.ps1").read_text()
+        vm.sh(f"printf %s {shlex.quote(text)} >{answers} && printf %s {shlex.quote(work)} >{windows}/work.ps1 && "
+              f"umount {windows} && losetup -d $(losetup -j {disk} -O name -n) && lvchange -an {disk}", 120)
+        fleet.request("POST", f"{self.path}/win-desk/start?kind=windows", None, 880)
+        log("Windows sets itself up")
+        wait("Windows to finish its setup", 2400, lambda: "SETUP_COMPLETE:" in self.console() and vm.sh(
+            "systemctl is-active vegetableos-windows-setup@win-desk || true").strip() == "inactive", 10)
+        began = time.monotonic()
+        wait("Windows to shut down", 900, self.stopped, 10)
+        log(f"Windows shut down in {time.monotonic() - began:.0f}s")
+        fleet.request("POST", f"{self.path}/win-desk/start?kind=windows", None, 880)
+        self.seen, self.started = {"lines": 0}, None
+        self.intact()
+        fleet.forbid_owner_api()
+        log("a Windows workspace is at work")
+
+    def stopped(self):
+        """Press Stop. Old releases give Windows a minute, and it needs more just after its setup: press again."""
+        try:
+            self.fleet.request("POST", f"{self.path}/win-desk/stop?kind=windows", None, 880)
+        except BenchError as refused:
+            if not self.old:
+                raise RuntimeError(f"Stop: {refused}") from refused  # Which wait() does not try again.
+            log(f"Stop: {refused}")
+        return self.vm.sh("incus list win-desk -f csv -c s").strip() == "STOPPED"
+
+    def console(self):
+        return self.vm.sh("incus console win-desk --show-log 2>/dev/null || true")
+
+    def reports(self):
+        return re.findall(r"VEG_DRILL (\{.*?\})", self.console())
+
+    def note(self):
+        """What it has written by now has to be there later."""
+        self.seen = json.loads(self.reports()[-1])
+
+    def intact(self, timeout=600):
+        """It started again, was shut down properly before that, and has everything that it wrote."""
+        def told():
+            started = json.loads(self.vm.sh("incus query /1.0/instances/win-desk"))
+            if started["status"] != "Running" or started["last_used_at"] == self.started:
+                return None
+            report = self.reports()
+            return (json.loads(report[-1]), started["last_used_at"]) if report else None
+        (now, self.started), _ = wait("the Windows workspace to work on", timeout, told, 5)
+        log(f"Windows: {now}")
+        if not now["intact"] or now["lines"] <= self.seen["lines"]:
+            raise BenchError(f"the Windows workspace lost or damaged work: {now} after {self.seen}")
+        if now["cut"]:
+            raise BenchError("Windows was cut off instead of shut down")
+        self.seen = now
+
+
+@drill
+def update_windows(fleet):
+    """The owner updates the hub over SSH, then the others from Canopy. A Windows workspace works on after it,
+    and after an ordinary restart of its machine."""
+    if not pathlib.Path("/work/files/windows-11").exists():
+        raise BenchError("put an exported private Windows image at files/windows-11; see docs/dev-bench.md")
+    old = fleet.running == "base"
+    fleet.update(fleet.target, [fleet.hub])  # First, because the old hub hangs over and over.
+    work = WindowsWorkspace(fleet, fleet.members[0], old)
+    fleet.release(fleet.target, f"v0.2.0-bench.{int(time.time())}")
+    fleet.trust_bench_releases()
+    fleet.allow_owner_api()
+    answering(fleet, time.monotonic())
+    work.note()
+    new, started = fleet.files.digest(fleet.target), time.monotonic()
+    fleet.approve_update(new)
+    wait("the others to run and keep the new version", 45 * 60, lambda: set(fleet.versions().values()) == {new}
+         and {fleet_state(vm) for vm in fleet.members} == {"healthy"}, 10)
+    seconds = time.monotonic() - started
+    work.intact()
+    time.sleep(60)
+    work.note()
+    fleet.reboot(work.vm)
+    work.intact()
+    return {"others_updated_seconds": round(seconds)}
 
 
 @drill
@@ -602,7 +750,7 @@ def slow_disk(fleet):
     # Minutes of work on such a disk. It must be done before the owner asks for a workspace.
     wait("the workspace template to be unpacked", 300,
          lambda: "images_" in vm.sh("lvs --noheadings -o lv_name veg-workspaces"), 10)
-    if json.loads(vm.sh("incus query /1.0/instances")):
+    if vm.sh("incus list -f csv -c n 2>/dev/null").strip():  # Its first use greets on stderr.
         raise BenchError("the template unpacker is still there")
     # What a worn 2.5-inch disk reaches: 100 MB/s, and 250 reads and writes a second.
     vm.qmp("block_set_io_throttle", device="root", bps=100_000_000, bps_rd=0, bps_wr=0, iops=250, iops_rd=0, iops_wr=0)
@@ -631,6 +779,37 @@ def workspace_crash(fleet):
     if work.sh("cat /proc/sys/kernel/panic").strip() != "10":
         raise BenchError("a second crash would stop the workspace for good")
     return {"works_again_after_seconds": round(time.monotonic() - crashed)}
+
+
+@drill
+def clean_restart(fleet):
+    """The machine restarts. Programs in its workspace may finish first, but not when it is frosted."""
+    work = Workspace(fleet)
+    vm, node = work.vm, node_id(work.vm)
+    work.needs_closing()
+    # An open terminal must not use up the time that the workspace has.
+    vm.sh("systemd-run -q incus exec ws-carrot -- sleep 3600")
+    began = time.monotonic()
+    fleet.reboot(vm)
+    took = time.monotonic() - began
+    first = work.boot
+    work.intact(restarted=True)
+    if work.closed() != [first]:
+        raise BenchError("the restart cut the workspace off")
+    second = work.boot
+    fleet.allow_owner_api()
+    wait("the machine to freeze", 90, lambda: [fleet.request("POST", f"/owner/nodes/{node}/panic")], 3)
+    vm.sh("sync")
+    fleet.reboot(vm)
+    if state := vm.sh("incus list status=running -f csv -c n").strip():
+        raise BenchError(f"{state} runs on a frosted machine")
+    wait("the machine to thaw", 120, lambda: fleet.approve(
+        fleet.request("POST", f"/owner/nodes/{node}/thaw")) or [True], 5)
+    fleet.request("POST", f"/owner/nodes/{node}/workspaces/carrot/start", None, 880)
+    work.intact(restarted=True)
+    if second in work.closed():
+        raise BenchError("frost let go of the workspace while the machine restarted")
+    return {"machine_restart_seconds": round(took)}
 
 
 @drill

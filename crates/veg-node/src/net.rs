@@ -929,11 +929,54 @@ pub fn incus_boot() -> Result<(), String> {
         return Err("Incus boot fence requires root".into());
     }
     incus_boot_with(
-        &mut crate::workspace::command,
+        &mut |program, args, input| match program {
+            "/usr/bin/systemctl" => unhurried(program, args).map(|()| String::new()),
+            _ => crate::workspace::command(program, args, input),
+        },
         bridge_filtering,
         || Ok(operator_objects()),
         ensure,
     )
+}
+
+/// Incus may take minutes on a slow disk; its unit and ours say how long is too long.
+fn unhurried(program: &str, args: &[&str]) -> Result<(), String> {
+    let status = std::process::Command::new(program).args(args).status();
+    match status {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("{program} failed ({status})")),
+        Err(e) => Err(format!("{program}: {e}")),
+    }
+}
+
+/// The machine is going down: let the workspaces shut down first. Incus asks all of them at once,
+/// cuts off one that takes longer than 30 seconds, and remembers that they ran.
+pub fn incus_stop() -> Result<(), String> {
+    if crate::init::effective_uid()?.trim() != "0" {
+        return Err("stopping Incus requires root".into());
+    }
+    incus_stop_with(&mut unhurried, crate::panic::contained)
+}
+
+fn incus_stop_with(
+    run: &mut impl FnMut(&str, &[&str]) -> Result<(), String>,
+    frosted: impl FnOnce() -> bool,
+) -> Result<(), String> {
+    if run(
+        "/usr/bin/systemctl",
+        &["--quiet", "is-active", "incus.service"],
+    )
+    .is_err()
+    {
+        return Ok(());
+    }
+    // Asked last. Incus resumes a paused workspace to shut it down, and Frost must never let go.
+    if frosted() {
+        eprintln!("veg-node: frosted: workspaces are not resumed to shut them down");
+        return Ok(());
+    }
+    // Forced: it does not first wait for an open terminal. Workspaces still get their time.
+    run("/usr/libexec/incus/incusd", &["shutdown", "--force"])
 }
 
 fn incus_boot_with(
@@ -972,8 +1015,32 @@ mod boot_tests {
         ] {
             assert!(before.split_whitespace().any(|name| name == consumer));
         }
+        // Stopped before Incus, and only when the machine goes down.
+        assert!(unit.contains("After=incus.service "));
+        assert!(unit.contains("ExecStop=/usr/bin/veg-node incus-stop\n"));
+        assert!(unit.contains("RemainAfterExit=yes\n"));
         // Only asks whether services run. Waiting for one that hangs would delay the verdict.
         assert!(!before.contains("vegetableos-update-health.service"));
+    }
+    #[test]
+    fn a_restart_shuts_workspaces_down_but_never_resumes_a_frosted_one() {
+        let (systemctl, incusd) = ("/usr/bin/systemctl", "/usr/libexec/incus/incusd");
+        for (active, frosted, expected) in [
+            (true, false, &[systemctl, incusd][..]),
+            (true, true, &[systemctl]),
+            (false, false, &[systemctl]),
+        ] {
+            let mut ran = Vec::new();
+            super::incus_stop_with(
+                &mut |program, _| {
+                    ran.push(program.to_owned());
+                    active.then_some(()).ok_or_else(|| "inactive".into())
+                },
+                || frosted,
+            )
+            .unwrap();
+            assert_eq!(ran, expected);
+        }
     }
     #[test]
     fn boot_validates_every_fence_before_start_and_ensure() {

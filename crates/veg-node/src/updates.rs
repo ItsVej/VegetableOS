@@ -1012,21 +1012,30 @@ fn resume_running() -> Result<(), String> {
         return Ok(());
     }
     let instances = crate::incus::api("GET", "/instances?recursion=1", None, false)?;
-    for instance in instances.iter().filter_map(Value::as_array).flatten() {
-        let Some(name) = instance["name"].as_str().filter(|_| {
+    let mut waiting: Vec<_> = instances
+        .iter()
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter(|instance| {
             instance["status_code"] == 102
                 && instance["config"]["volatile.last_state.power"] == "RUNNING"
-        }) else {
-            continue;
-        };
-        let status = if crate::windows_workspace::is_pilot(instance) {
-            start_patiently(&|| crate::windows_workspace::lifecycle(true, name))
-        } else if let Some(name) = name.strip_prefix("ws-") {
-            start_patiently(&|| ws::owner_lifecycle("start", name))
-        } else {
-            continue;
-        };
-        eprintln!("veg-node: {name} was running before the restart: start {status}");
+        })
+        .collect();
+    // Once more after the others: a computer that slept meanwhile, or was very busy, can use up
+    // the time of a start that has nothing wrong with it.
+    for _ in 0..2 {
+        waiting.retain(|instance| {
+            let name = instance["name"].as_str().unwrap_or_default();
+            let status = if crate::windows_workspace::is_pilot(instance) {
+                start_patiently(&|| crate::windows_workspace::lifecycle(true, name))
+            } else if let Some(name) = name.strip_prefix("ws-") {
+                start_patiently(&|| ws::owner_lifecycle("start", name))
+            } else {
+                return false;
+            };
+            eprintln!("veg-node: {name} was running before the restart: start {status}");
+            ["busy", "refused", "failed"].iter().any(|s| status == *s)
+        });
     }
     Ok(())
 }
@@ -1643,6 +1652,35 @@ mod tests {
         save(&json!({"state":"rollback_requested","pending_health":true})).unwrap();
         resume().unwrap();
         assert!(asked.borrow().is_empty());
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        crate::incus::TEST_API.with(|slot| *slot.borrow_mut() = None);
+    }
+    #[test]
+    fn a_start_that_ran_out_of_time_is_tried_again_after_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        fs::create_dir_all(dir.path().join("var/lib/incus/storage-pools/workspaces")).unwrap();
+        let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = asked.clone();
+        crate::incus::TEST_API.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |_, path| {
+                if path == "/instances?recursion=1" {
+                    return Ok(Some(json!(["ws-slow", "ws-next"].map(|name| {
+                        json!({"name":name,"status_code":102,"config":{"volatile.last_state.power":"RUNNING"}})
+                    }))));
+                }
+                let slow = path.contains("ws-slow");
+                let mut seen = seen.borrow_mut();
+                // Out of time as long as the other one has not been asked for.
+                let next = seen.contains(&false);
+                if seen.last() != Some(&slow) {
+                    seen.push(slow);
+                }
+                if slow && !next { Err("asleep".into()) } else { Ok(None) }
+            }));
+        });
+        resume().unwrap();
+        assert_eq!(*asked.borrow(), [true, false, true]);
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
         crate::incus::TEST_API.with(|slot| *slot.borrow_mut() = None);
     }

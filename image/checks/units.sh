@@ -292,7 +292,7 @@ fi
 
 # Incus remains disabled; only the explicit fenced boot gate starts it.
 boot_unit=/usr/lib/systemd/system/vegetableos-incus-boot.service
-for setting in 'ExecStart=/usr/bin/veg-node incus-boot' 'User=root' 'Type=oneshot' 'ConditionPathIsDirectory=/var/lib/incus/storage-pools/workspaces'; do
+for setting in 'ExecStart=/usr/bin/veg-node incus-boot' 'ExecStop=/usr/bin/veg-node incus-stop' 'RemainAfterExit=yes' 'User=root' 'Type=oneshot' 'ConditionPathIsDirectory=/var/lib/incus/storage-pools/workspaces'; do
   grep -qxF "$setting" "$boot_unit" || fail=1
 done
 for consumer in vegetableos-monitoring.service vegetableos-snapshots.service veg-broker.service vegetableos-update-apply.service vegetableos-update-resume.service; do

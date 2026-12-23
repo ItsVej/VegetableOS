@@ -65,6 +65,10 @@ pub(crate) fn frozen_status() -> Option<bool> {
         _ => None,
     }
 }
+/// Whether anything on this machine says that it is frosted. Not knowing counts as yes.
+pub(crate) fn contained() -> bool {
+    allow_narrowing().is_err() || drop_tables_present().unwrap_or(true)
+}
 pub(crate) fn allow_narrowing() -> Result<(), String> {
     if fallback().try_exists().map_err(|e| e.to_string())?
         || marker().try_exists().map_err(|e| e.to_string())?
