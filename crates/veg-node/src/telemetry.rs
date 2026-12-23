@@ -456,8 +456,9 @@ fn workers(
     }
     sender
 }
-/// What Canopy asks to show its screens. These change nothing and wait for no lock, so they need not
-/// wait behind a workspace that takes minutes to start.
+/// What Canopy asks to show its screens. These change nothing for the owner and wait for no lock, so
+/// they need not wait behind a workspace that takes minutes to start. `update-status` must: the hub
+/// asks for it after `update-apply`, and an early answer would say that the update never began.
 fn is_question(args: &[String]) -> bool {
     let verb = |index: usize| args.get(index).map(String::as_str);
     match verb(0) {
@@ -467,7 +468,6 @@ fn is_question(args: &[String]) -> bool {
             "start-work-status"
                 | "paused-tasks"
                 | "update-check"
-                | "update-status"
                 | "workspace-snapshots"
                 | "workspace-network-show"
                 | "windows-network-show"
@@ -897,6 +897,7 @@ mod tests {
             assert_eq!(execute(args)["error"], "control verb is local only");
         }
         assert!(!relay_refused(&["update-status".into()]));
+        assert!(!is_question(&["update-status".into()])); // Stays behind update-apply.
         assert!(relay_refused(&["unknown-command".into()]));
         assert!(relay_refused(&["update-status".into(), "extra".into()]));
     }

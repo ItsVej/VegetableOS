@@ -33,11 +33,12 @@ Verification against the pinned key is identical for every source.
 **No downgrades:** the target digest must differ from the booted digest. When a verified signed release exactly matches the booted image, the node saves `{tag, image_digest, created}` in root-owned, mode-0600, atomically written and fsynced `/var/lib/vegetableos/installed-release.json`. It also records a verified matching release after a healthy update. Guests and the hub cannot supply this record. Checks retry recording on the next idle check if a workspace or update operation holds the node lock. A recording failure after a healthy update is recorded as a warning without leaving health pending. A valid signed tag for the same booted image can repair a malformed recorded tag; otherwise malformed tags refuse. For that booted digest, only a strictly greater signed `v`-prefixed SemVer 2.0 tag is an update (numeric prerelease identifiers compare numerically; build metadata has no precedence). Invalid tags refuse. A republished tag for the same image cannot lower its recorded version. Without a matching record, manually deployed bench images retain the fallback: signed manifest `created` must be later than the booted image build timestamp; missing or malformed times refuse. Offer, approval consumption (before spending the assertion), and stage all enforce the same rule. Canopy shows the refusal reason, including unavailable image time, instead of silently claiming the machine is up to date (#VOBP9T88).
 
 **From 0.1.0-beta.23 or older:** the hub of those releases can hang in the middle of an
-update. Update the hub itself once over SSH, with the image that the signed manifest names.
+update. Update the hub itself once over SSH, with the 64 characters after `sha256:` in
+`image.digest` of the signed manifest.
 The new hub then updates the other machines from Canopy as usual:
 
 ```sh
-sudo bootc switch IMAGE@sha256:DIGEST
+sudo bootc switch ghcr.io/itsvej/vegetableos@sha256:DIGEST
 sudo systemctl reboot
 ```
 

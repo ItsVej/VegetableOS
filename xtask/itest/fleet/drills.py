@@ -194,6 +194,8 @@ systemctl start --no-block vegetableos-snapshots.service""", check=False)
     before = work.boot
     wait("the machine to lose power during the snapshot", 180, lambda: work.boot_id() != before, 3)
     work.intact(restarted=True)
+    if work.vm.sh("journalctl -b --no-pager -g 'unfinished snapshot removed'", check=False)[0]:
+        raise BenchError("the power did not fail in the middle of the snapshot, so nothing was tested")
     work.vm.sh("systemctl start vegetableos-snapshots.service", 180)
     return {"rounds": rounds, "slowest_recovery_seconds": round(worst)}
 
@@ -405,10 +407,12 @@ def update_retried(fleet):
     old, started = fleet.versions()[first.name], time.monotonic()
     new = updated(fleet, {"usr/share/bench-next": "next"})
     wait(f"{first.name} to start the update", 30 * 60, lambda: fleet_state(first) == "restarting", 2)
-    fleet.hub.sh("systemctl stop vegetableos-adoption.socket vegetableos-hub.service", 120)
+    # A timer would start the hub again.
+    units = "vegetableos-adoption-config.timer vegetableos-adoption.socket vegetableos-hub.service"
+    fleet.hub.sh(f"systemctl stop {units} vegetableos-adoption-config.service", 120)
     went_back(fleet, first, old, new, 25)
     first.sh("echo today >/etc/bench-settings; sync")
-    fleet.hub.sh("systemctl start vegetableos-hub.service vegetableos-adoption.socket", 120)
+    fleet.hub.sh(f"systemctl start {units}", 120)
     fleet.trust_bench_releases()
     answering(fleet, time.monotonic())
     fleet.approve_update(new)
@@ -566,26 +570,24 @@ def passkey_used(fleet):
 
 @drill
 def quick_answers(fleet):
-    """Making and starting a workspace takes a member minutes. Canopy's questions must not wait for that."""
+    """Starting a new workspace takes a member minutes. Canopy's questions must not wait for that."""
     answering(fleet)
     fleet.allow_owner_api()
     answering(fleet, time.monotonic())
     vm = fleet.members[0]
     path = f"/owner/nodes/{node_id(vm)}"
 
-    def make():
-        wait("the machine to be ready for a workspace", 600, lambda: fleet.request("POST", f"{path}/workspaces", {
-            "name": "carrot", "vcpu": 2, "memory_gib": 2, "size_gib": 10, "t3_connect": False}, 600), 10)
-        fleet.request("POST", f"{path}/workspaces/carrot/start", None, 600)
+    wait("the machine to be ready for a workspace", 600, lambda: fleet.request("POST", f"{path}/workspaces", {
+        "name": "carrot", "vcpu": 2, "memory_gib": 2, "size_gib": 10, "t3_connect": False}, 600), 10)
     seconds = []
     with ThreadPoolExecutor(1) as pool:
-        making = pool.submit(make)
-        while not making.done():
+        starting = pool.submit(fleet.request, "POST", f"{path}/workspaces/carrot/start", None, 600)
+        while not starting.done():
             asked = time.monotonic()
             fleet.request("GET", f"{path}/start-work", None, 120)
             seconds.append(time.monotonic() - asked)
             time.sleep(3)
-        making.result()
+        starting.result()
     log(f"{len(seconds)} answers, the slowest after {max(seconds):.1f}s")
     if len(seconds) < 10 or max(seconds) > 10:
         raise BenchError(f"{len(seconds)} answers while it worked, the slowest after {max(seconds):.0f}s")

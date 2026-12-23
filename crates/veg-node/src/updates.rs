@@ -178,13 +178,16 @@ fn installed_release() -> Result<Option<InstalledRelease>, String> {
     }
 }
 // Only called with a locally verified target and an observed matching booted digest.
-fn remember_release(target: &Target) -> Result<(), String> {
+fn remembered(target: &Target) -> Result<bool, String> {
     // A republished tag for the same image must never lower the known version floor.
-    if let Some(old) = installed_release()?
-        && old.image_digest == target.image_digest
-        && !(semver(&old.tag).is_none() && semver(&target.version).is_some())
-        && version_cmp(&target.version, &old.tag) != Some(std::cmp::Ordering::Greater)
-    {
+    Ok(installed_release()?.is_some_and(|old| {
+        old.image_digest == target.image_digest
+            && !(semver(&old.tag).is_none() && semver(&target.version).is_some())
+            && version_cmp(&target.version, &old.tag) != Some(std::cmp::Ordering::Greater)
+    }))
+}
+fn remember_release(target: &Target) -> Result<(), String> {
+    if remembered(target)? {
         return Ok(());
     }
     save_at(
@@ -267,7 +270,7 @@ pub(crate) fn check() -> Result<Value, String> {
         .pointer("/status/booted/image/version")
         .and_then(Value::as_str)
         .unwrap_or("unknown");
-    if current == target.image_digest {
+    if current == target.image_digest && !remembered(&target)? {
         match ws::operation_lock() {
             Ok(_lock) => remember_release(&target)?,
             Err(e) if e == ws::BUSY => {} // Retry recording on the next idle check.
