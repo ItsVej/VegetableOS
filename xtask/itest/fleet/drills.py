@@ -186,7 +186,7 @@ def power_cuts(fleet):
     log("now in the middle of a snapshot of the workspace")
     # The first half of the pair exists, the second half and the end of the record do not.
     work.vm.sh(r"""echo 1 >/proc/sys/kernel/sysrq
-count() { incus query "/1.0/instances/ws-carrot/snapshots" | jq length; }
+count() { lvs --noheadings -o lv_name veg-workspaces | grep -c carrot; }
 before=$(count)
 export -f count; export before
 nohup bash -c 'until [ "$(count)" -gt "$before" ]; do :; done; echo b >/proc/sysrq-trigger' >/dev/null 2>&1 &
@@ -404,9 +404,46 @@ def update_broken_boot(fleet):
     return measured
 
 
+def cut_first_boot(vm):
+    """Pull the plug ever later in a new machine's setup, until setup is done first. Returns the cuts."""
+    cuts, resumed = 0, False
+
+    def console():
+        text = (vm.dir / f"{vm.name}.serial.log").read_text(errors="replace")
+        return re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+    def finished():
+        if failed := re.search(r"firstboot: (failed\S*)", console()):
+            raise BenchError(f"setup did not survive {cuts} power cuts: {failed[1]}")
+        return "firstboot: ok" in console()
+
+    def start():
+        # QEMU empties it only a moment later.
+        (vm.dir / f"{vm.name}.serial.log").unlink(missing_ok=True)
+        vm.start()
+    for delay in (0.3, 1.5, 3, 5, 7, 9):
+        start()
+        wait("setup to start", 240, lambda: "Starting vegetableos-firstboot" in console() or finished(), 0.05)
+        time.sleep(delay)
+        resumed = resumed or "setup was cut short" in console()
+        if finished():
+            break
+        vm.cut_power()
+        cuts += 1
+    else:
+        start()
+        wait("setup to finish", 300, finished)
+        resumed = resumed or "setup was cut short" in console()
+    if not resumed:
+        raise BenchError(f"none of {cuts} power cuts hit the setup")
+    log(f"setup finished after {cuts} power cuts")
+    return cuts
+
+
 @drill
 def hub_rebuilt(fleet):
-    """The hub's disk is gone. A member's copy and the owner's code make a blank machine the same hub."""
+    """The hub's disk is gone. A member's copy and the owner's code make a blank machine the same hub,
+    even when the power fails while it sets itself up."""
     answering(fleet)
     work = Workspace(fleet)
     owner = fleet.owner_computer()
@@ -428,7 +465,7 @@ def hub_rebuilt(fleet):
     (fleet.dir / "hub.install.log").unlink(missing_ok=True)
     install(fleet.hub, stick)
     stick.unlink()
-    fleet.hub.start()
+    cuts = cut_first_boot(fleet.hub)
     moment = time.monotonic()
     wait("every machine to report to the rebuilt hub", 900, lambda: reporting_since(fleet, moment), 3)
     seconds = time.monotonic() - started
@@ -442,7 +479,7 @@ def hub_rebuilt(fleet):
         raise BenchError("a member restarted; workspaces must keep running without the hub")
     work.intact()
     copied(time.time() - seconds)  # The new hub can be lost as well.
-    return {"hub_back_after_seconds": round(seconds)}
+    return {"hub_back_after_seconds": round(seconds), "power_cuts_during_setup": cuts}
 
 
 def node_id(vm):
