@@ -11,6 +11,16 @@ pub struct Relay {
     pub sequence: u64,
     pub pending: BTreeMap<u64, (String, Vec<String>, oneshot::Sender<Value>)>,
 }
+impl Relay {
+    /// Numbers continue above those of an earlier run. A member can still bring that run's last answer,
+    /// and it must not pass for the answer to a new command.
+    pub fn starting(now: i64) -> Self {
+        Self {
+            sequence: u64::try_from(now).unwrap_or(0) * 1000,
+            ..Self::default()
+        }
+    }
+}
 pub async fn dispatch(
     inbox: Arc<Mutex<Inbox>>,
     node: String,
@@ -381,4 +391,22 @@ async fn multinode_commands_are_fifo_with_panic_priority_and_no_replay() {
     }
     assert!(exchange(&mut inbox, "node", &Value::Null).is_null());
     assert_eq!(receivers.len(), 3);
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn an_answer_to_an_earlier_hub_is_not_taken_for_a_new_one() {
+    let before = Relay::starting(1_800_000_000).sequence + 1;
+    let mut inbox = Inbox {
+        relay: Relay::starting(1_800_000_001),
+        ..Inbox::default()
+    };
+    let (tx, mut rx) = oneshot::channel();
+    let id = inbox.relay.sequence + 1;
+    let command = ("node".into(), vec!["workspace-start".into()], tx);
+    inbox.relay.pending.insert(id, command);
+    exchange(&mut inbox, "node", &json!({"id":before,"result":"old"}));
+    assert!(rx.try_recv().is_err());
+    exchange(&mut inbox, "node", &json!({"id":id,"result":"new"}));
+    assert_eq!(rx.try_recv().unwrap(), "new");
 }

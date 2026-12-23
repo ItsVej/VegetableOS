@@ -82,6 +82,18 @@ impl Owner {
             origin: self.origin.clone(),
         })
     }
+    /// Whether both name the same passkey. Its use counter and backup flag change as it is used.
+    #[must_use]
+    pub fn same_passkey(&self, other: &Self) -> bool {
+        let identity = |pin: &Self| {
+            let mut value = serde_json::to_value(pin).ok()?;
+            let credential = value["credential"].as_object_mut()?;
+            credential.remove("counter");
+            credential.remove("backup_state");
+            Some(value)
+        };
+        identity(self).is_some_and(|this| Some(this) == identity(other))
+    }
     fn cose_key(&self) -> Result<serde_cbor_2::Value> {
         use serde_cbor_2::Value::{Bytes as B, Integer as I, Map};
         use webauthn_rs_core::proto::{COSEKeyType, ECDSACurve};
@@ -330,16 +342,7 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         // The root copy is authoritative on every ceremony. Preserve this store's
         // counter only while key, credential ID, RP and origin are unchanged.
-        let identity = |p: &Owner| -> Result<serde_json::Value> {
-            let mut v = serde_json::to_value(p)?;
-            if let Some(c) = v["credential"].as_object_mut() {
-                c.remove("counter");
-                c.remove("backup_state");
-            }
-            Ok(v)
-        };
-        let same = owner(&tx).is_ok_and(|old| identity(&old).ok() == identity(pin).ok());
-        if !same {
+        if !owner(&tx).is_ok_and(|old| old.same_passkey(pin)) {
             tx.execute(
                 "INSERT OR REPLACE INTO owner(id,value) VALUES(1,?1)",
                 [serde_json::to_string(&pin)?],

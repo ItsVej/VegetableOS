@@ -194,6 +194,8 @@ systemctl start --no-block vegetableos-snapshots.service""", check=False)
     before = work.boot
     wait("the machine to lose power during the snapshot", 180, lambda: work.boot_id() != before, 3)
     work.intact(restarted=True)
+    if work.vm.sh("journalctl -b --no-pager -g 'unfinished snapshot removed'", check=False)[0]:
+        raise BenchError("the power did not fail in the middle of the snapshot, so nothing was tested")
     work.vm.sh("systemctl start vegetableos-snapshots.service", 180)
     return {"rounds": rounds, "slowest_recovery_seconds": round(worst)}
 
@@ -405,10 +407,12 @@ def update_retried(fleet):
     old, started = fleet.versions()[first.name], time.monotonic()
     new = updated(fleet, {"usr/share/bench-next": "next"})
     wait(f"{first.name} to start the update", 30 * 60, lambda: fleet_state(first) == "restarting", 2)
-    fleet.hub.sh("systemctl stop vegetableos-adoption.socket vegetableos-hub.service", 120)
+    # A timer would start the hub again.
+    units = "vegetableos-adoption-config.timer vegetableos-adoption.socket vegetableos-hub.service"
+    fleet.hub.sh(f"systemctl stop {units} vegetableos-adoption-config.service", 120)
     went_back(fleet, first, old, new, 25)
     first.sh("echo today >/etc/bench-settings; sync")
-    fleet.hub.sh("systemctl start vegetableos-hub.service vegetableos-adoption.socket", 120)
+    fleet.hub.sh(f"systemctl start {units}", 120)
     fleet.trust_bench_releases()
     answering(fleet, time.monotonic())
     fleet.approve_update(new)
@@ -548,6 +552,47 @@ def freeze_and_thaw(fleet, node):
     # After a hub restart, a machine is offline until it connects again.
     wait("the machine to take the order", 90, lambda: [fleet.request("POST", f"/owner/nodes/{node}/panic")], 3)
     fleet.approve(fleet.request("POST", f"/owner/nodes/{node}/thaw"))
+
+
+@drill
+def passkey_used(fleet):
+    """An approval with a passkey that counts its uses, as security keys do. The hub must simply run on."""
+    fleet.allow_owner_api()
+    answering(fleet, time.monotonic())
+    before = hub_pid(fleet)
+    freeze_and_thaw(fleet, node_id(fleet.hub))
+    time.sleep(150)  # A timer compares the hub's setup every minute.
+    if hub_pid(fleet) != before:
+        raise BenchError("the hub restarted because the passkey was used")
+    fleet.request("GET", "/owner/status")  # Still signed in.
+    return {"hub_restarts": 0}
+
+
+@drill
+def quick_answers(fleet):
+    """Starting a new workspace takes a member minutes. Canopy's questions must not wait for that."""
+    answering(fleet)
+    fleet.allow_owner_api()
+    answering(fleet, time.monotonic())
+    vm = fleet.members[0]
+    path = f"/owner/nodes/{node_id(vm)}"
+
+    wait("the machine to be ready for a workspace", 600, lambda: fleet.request("POST", f"{path}/workspaces", {
+        "name": "carrot", "vcpu": 2, "memory_gib": 2, "size_gib": 10, "t3_connect": False}, 600), 10)
+    seconds = []
+    with ThreadPoolExecutor(1) as pool:
+        starting = pool.submit(fleet.request, "POST", f"{path}/workspaces/carrot/start", None, 600)
+        while not starting.done():
+            asked = time.monotonic()
+            fleet.request("GET", f"{path}/start-work", None, 120)
+            seconds.append(time.monotonic() - asked)
+            time.sleep(3)
+        starting.result()
+    log(f"{len(seconds)} answers, the slowest after {max(seconds):.1f}s")
+    if len(seconds) < 3 or max(seconds) > 10:
+        raise BenchError(f"{len(seconds)} answers while it worked, the slowest after {max(seconds):.0f}s")
+    return {"answers": len(seconds), "median_seconds": round(sorted(seconds)[len(seconds) // 2], 1),
+            "slowest_seconds": round(max(seconds), 1)}
 
 
 @drill
@@ -838,8 +883,15 @@ def soak(fleet):
         work.intact(restarted=work.vm.boot_id() != started_before)
         faults[what] = faults.get(what, 0) + 1
         slowest = max(slowest, waited)
-        samples = {vm.name: json.loads(vm.python(SAMPLE)) for vm in fleet.vms}
-        if failed := {name: sample["failed"] for name, sample in samples.items() if sample["failed"]}:
+
+        def healthy():
+            samples = {vm.name: json.loads(vm.python(SAMPLE)) for vm in fleet.vms}
+            failed.update({name: sample["failed"] for name, sample in samples.items()})
+            return None if any(failed.values()) else samples
+        failed = {}
+        try:  # A timer's job that failed during the fault runs again within minutes.
+            samples, _ = wait("every service to work", 300, healthy, 10)
+        except BenchError:
             raise BenchError(f"services failed after {what}: {failed}")
         record.write(json.dumps({"hour": round(hour, 2), "fault": what, "machine": name, "seconds": round(waited),
                                  "samples": samples}) + "\n")

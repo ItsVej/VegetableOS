@@ -133,6 +133,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         push: Some(push.clone()),
         monitoring: Some(Arc::new(std::sync::Mutex::new(store))),
         update_rollout: tokio::task::spawn_blocking(api::updates::load).await?,
+        relay: aggregate::Relay::starting(rollup::now()),
         ..Default::default()
     }));
     api::machines::forget_removed(&inbox).await;

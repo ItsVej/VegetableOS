@@ -72,7 +72,7 @@ def sign_in(owner, hub_path):
 
 
 def passkey(owner):
-    return {"credentialId": b64(owner.id), "rpId": RP, "isResidentCredential": False, "signCount": 0,
+    return {"credentialId": b64(owner.id), "rpId": RP, "isResidentCredential": False, "signCount": int(time.time()),
             "privateKey": b64(owner.key.private_bytes(
                 serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))}
 
