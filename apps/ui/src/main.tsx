@@ -14,6 +14,8 @@ const router = createRouter({
   context: { queryClient },
   // Pages cross-fade where the browser supports view transitions; reduced motion turns it off in CSS.
   defaultViewTransition: true,
+  // Going back returns to where the owner was on the list, not to its top.
+  scrollRestoration: true,
 });
 
 declare module "@tanstack/react-router" {

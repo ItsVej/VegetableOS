@@ -1,5 +1,61 @@
-import { useId, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useRef, useState } from "react";
+import { ApiError, api } from "@/lib/api";
+import { useMachines } from "@/lib/machines";
 import { Button } from "./ui/button";
+
+const listed = (names: string[]) =>
+  names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+/**
+ * What the hub says when a frost did not reach every machine: one row per machine, with its
+ * result or the reason it gave none. Anything else is not a report.
+ */
+export function frostReport(error: unknown, nameOf: (node: string) => string): string | undefined {
+  if (!(error instanceof ApiError) || error.status !== 503) return undefined;
+  let rows: unknown;
+  try {
+    rows = JSON.parse(error.message);
+  } catch {
+    return undefined;
+  }
+  if (
+    !Array.isArray(rows) ||
+    !rows.length ||
+    !rows.every((row) => row && typeof row.node === "string" && ("result" in row || "error" in row))
+  )
+    return undefined;
+  const names = (of: { node: string }[]) => listed(of.map((row) => nameOf(row.node)));
+  const frosted = rows.filter((row) => "result" in row);
+  const missed = rows.filter((row) => !("result" in row));
+  // A machine that is offline frosts when it is asked again. One that answered and still did not
+  // confirm may have agents running: that is for now, not for later. It calls itself frosted
+  // before it has stopped anything, so its Frosted labels are no proof either.
+  const offline = missed.filter((row) => row.error === "node is offline");
+  const unsure = missed.filter((row) => row.error !== "node is offline");
+  return [
+    frosted.length ? `Frosted ${names(frosted)}.` : "No machine confirmed the frost.",
+    unsure.length &&
+      `${names(unsure)} did not confirm that everything stopped. Agents may still be running there, even if ${unsure.length > 1 ? "they show" : "it shows"} Frosted. Frost ${unsure.length > 1 ? "them" : "it"} again now.`,
+    offline.length &&
+      `${names(offline)} did not confirm: ${offline.length > 1 ? "they are" : "it is"} offline. Frost ${offline.length > 1 ? "them" : "it"} again when ${offline.length > 1 ? "they answer" : "it answers"}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Frost for the whole garden, the same from the sidebar, the top bar and Safety. */
+export function FrostEverything({ compact = false }: { compact?: boolean }) {
+  const client = useQueryClient();
+  const machines = useMachines();
+  return (
+    <Panic
+      compact={compact}
+      nameOf={(node) => machines.data?.find((machine) => machine.node === node)?.name || node}
+      run={() => api.post("/owner/panic")}
+      onSettled={() => void client.invalidateQueries({ queryKey: ["start-work"] })}
+    />
+  );
+}
 
 // Native dialog avoids Radix's injected scroll-lock styles under style-src 'self'.
 export function Panic({
@@ -7,15 +63,24 @@ export function Panic({
   run,
   compact = false,
   machineName,
+  nameOf = (id) => id,
   onSettled,
 }: {
   node?: string;
   run: () => Promise<unknown>;
   compact?: boolean;
   machineName?: string;
+  nameOf?: (node: string) => string;
   onSettled?: () => void;
 }) {
   const [message, setMessage] = useState("");
+  // The Frosted labels carry the state from then on; a failure stays until the owner has read it.
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!message || failed) return;
+    const timer = setTimeout(() => setMessage(""), 10_000);
+    return () => clearTimeout(timer);
+  }, [message, failed]);
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -79,7 +144,9 @@ export function Panic({
         </div>
         <h3 id={title}>Frost {scope}?</h3>
         <p id={description}>Frost stops every agent immediately. Thawing needs your passkey.</p>
-        <p className="muted">There is no automatic rollback. Thaw does not restore revoked tokens.</p>
+        <p className="muted">
+          After thawing, stop and start each workspace so its agents can use your models again.
+        </p>
         <div className="actions">
           {/* Native dialog focuses the first enabled control on opening. */}
           <Button variant="outline" onClick={close}>
@@ -93,13 +160,16 @@ export function Panic({
               status.current?.focus();
               try {
                 await run();
-                setMessage(
-                  node
-                    ? `Frost requested. Check ${machineName ?? node} before assuming its work has stopped.`
-                    : "Frost requested. Check each machine before assuming work has stopped.",
-                );
+                setFailed(false);
+                setMessage(node ? `${machineName ?? node} is frosted.` : "Every machine is frosted.");
               } catch (e) {
-                setMessage(`Containment may be incomplete. Inspect every machine: ${String(e)}`);
+                setFailed(true);
+                setMessage(
+                  frostReport(e, nameOf) ??
+                    (node
+                      ? `Canopy could not confirm that ${machineName ?? node} is frosted. Agents may still be running there, even if it shows Frosted. Frost it again now.`
+                      : "Canopy could not confirm the frost. Agents may still be running, even on machines that show Frosted. Frost everything again now."),
+                );
               } finally {
                 onSettled?.();
                 setBusy(false);
@@ -110,8 +180,23 @@ export function Panic({
           </Button>
         </div>
       </dialog>
-      <p role="status" ref={status} tabIndex={-1}>
+      <p role={failed && !busy ? "alert" : "status"} ref={status} tabIndex={-1}>
         {busy ? "Applying frost…" : message}
+        {failed && !busy && message && (
+          <>
+            {" "}
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => {
+                setFailed(false);
+                setMessage("");
+              }}
+            >
+              Dismiss
+            </Button>
+          </>
+        )}
       </p>
     </div>
   );

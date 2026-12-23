@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
+import { crc32, deflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import * as garden from "./garden.ts";
 
@@ -37,6 +38,36 @@ async function session(scenario: garden.Scenario): Promise<Session> {
 }
 sessions.set("default", await session("normal"));
 
+/**
+ * How the hub reaches a machine other than itself. The machine visits the hub every two seconds;
+ * each visit brings back the answer to the one command it took last time and takes the next,
+ * oldest first. So one question takes two visits, and every question asked meanwhile waits its turn.
+ */
+type Relay = { waiting: (() => void)[]; visiting: boolean };
+const relays = new WeakMap<garden.Machine, Relay>();
+function relayed(world: garden.World, machine: garden.Machine): Promise<void> {
+  if (machine.role === "hub") return Promise.resolve();
+  const relay = relays.get(machine) ?? { waiting: [], visiting: false };
+  relays.set(machine, relay);
+  return new Promise((answered) => {
+    relay.waiting.push(answered);
+    if (relay.visiting) return;
+    relay.visiting = true;
+    void (async () => {
+      let carried: (() => void) | undefined;
+      do {
+        await sleep(world.relayMs);
+        carried?.();
+        carried = relay.waiting.shift();
+      } while (carried);
+      relay.visiting = false;
+    })();
+  });
+}
+
+/** Machines that are making a workspace right now. */
+const making = new WeakSet<garden.Machine>();
+
 const isScenario = (value: unknown): value is garden.Scenario =>
   typeof value === "string" && Object.hasOwn(garden.scenarios, value);
 
@@ -49,6 +80,48 @@ function send(res: ServerResponse, status: number, body: unknown, headers: Recor
   });
   res.end(text);
 }
+/** What a shell prints when it opens, and one command an owner might have typed. */
+const shellGreeting = (workspace: string) =>
+  [
+    "Welcome to Ubuntu 26.04 LTS",
+    "",
+    `veg@${workspace}:~$ git -C project status --short --branch`,
+    "## main...origin/main",
+    " M README.md",
+    `veg@${workspace}:~$ `,
+  ].join("\r\n");
+
+/** A desktop to look at: a plain PNG with a panel along the top, made here so that no image is borrowed. */
+const desktopFrame = (() => {
+  const [width, height] = [1280, 720];
+  const row = (y: number) => {
+    const line = Buffer.alloc(1 + width * 3);
+    for (let x = 0; x < width; x++) {
+      const [r, g, b] = y < 32 ? [38, 44, 40] : [70 + ((x + y) >> 5), 104 + (y >> 4), 92 + (x >> 6)];
+      line.set([r, g, b], 1 + x * 3);
+    }
+    return line;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(8 + data.length + 4);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), 8 + data.length);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: height }, (_, y) => row(y))))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]).toString("base64");
+})();
+
 async function body(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
@@ -103,13 +176,16 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
   const path = url.pathname;
   const json = (value: unknown) => send(res, 200, value);
   const troubled = !world.only || path.includes(world.only);
-  if (troubled && world.hub === "hang") {
-    // Accept the request and say nothing, as the hung hub did.
+  // Accept the request and say nothing.
+  const hold = () => {
     current.held.add(res);
     res.on("close", () => current.held.delete(res));
-    return;
-  }
+  };
+  if (troubled && world.hub === "hang") return hold();
   if (troubled && world.hub === "down") return void res.destroy();
+  // The access service's session ended: it sends every request to its own sign-in page.
+  if (troubled && world.hub === "sign-in-expired")
+    return send(res, 302, "", { location: "https://access.invalid/login" });
   if (troubled && world.hub === "bad-gateway")
     return send(res, 502, "<html><body>Bad gateway</body></html>", { "content-type": "text/html" });
 
@@ -130,17 +206,22 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
     "GET /owner/metrics": () => garden.metricNodes(world),
     "GET /owner/tasks": () => garden.tasks(world),
     "GET /owner/approvals": () => world.approvals,
-    "GET /owner/adoption": () => [],
+    "GET /owner/adoption": () => garden.adoption(world),
     "GET /owner/adoption/credentials": () => [],
     "GET /owner/models": () => ({
       accounts: world.accounts,
       // A hub offers the models of the accounts it has: a Claude account brings no GPT model.
       models: [...new Set(world.accounts.flatMap((account) => MODELS[account.provider] ?? []))],
       models_available: world.accounts.length > 0,
-      routing: { enabled: false, subagents: false, ttl_minutes: 60, rebind_on: "quota" },
+      providers: [...new Set(world.accounts.map((account) => account.provider))],
+      // A new hub keeps one account per workspace until its quota runs out, subagents included.
+      routing: { enabled: true, subagents: true, ttl_minutes: 60, rebind_on: "quota" },
     }),
-    "GET /owner/updates": () => garden.updates(world),
-    "GET /owner/updates/progress": () => ({ rollout: null, pending: false, now: Date.now() / 1000 }),
+    "GET /owner/updates/progress": () => ({
+      rollout: garden.rollout(world),
+      pending: false,
+      now: Math.floor(Date.now() / 1000),
+    }),
     "GET /owner/push": () => ({ publicKey: Buffer.alloc(65, 4).toString("base64url"), devices: [] }),
     "GET /owner/instructions": () => garden.instructions(world),
     // The other machines keep the hub's recovery copy; a hub on its own has none yet.
@@ -156,11 +237,24 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
       public_key:
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixtureFixtureFixtureFixtureFi workspaces",
     }),
-    "POST /owner/panic": () => {
-      for (const m of world.machines) m.frozen = true;
-      return world.machines.map((m) => ({ node: m.node, result: { status: "frozen" } }));
-    },
   };
+  // Frost reaches the machines that answer. When one does not, the hub says 503 and still lists
+  // what each machine said, as text.
+  if (method === "POST" && path === "/owner/panic") {
+    const rows = world.machines.map((m) => {
+      if (garden.offline(m) || m.silent) return { node: m.node, error: "node is offline" };
+      garden.frost(m);
+      return { node: m.node, result: { status: "frozen", egress: "dropped", tokens: "revoked" } };
+    });
+    return rows.some((row) => "error" in row) ? send(res, 503, JSON.stringify(rows)) : json(rows);
+  }
+  // The update list asks every machine at once and answers when the last one has. A machine that
+  // went quiet a moment ago holds it up; one the hub already calls offline is an error row at once.
+  if (method === "GET" && path === "/owner/updates") {
+    if (world.machines.some((m) => m.silent && !garden.offline(m))) return hold();
+    await Promise.all(world.machines.filter((m) => !garden.offline(m)).map((m) => relayed(world, m)));
+    return json(garden.updates(world));
+  }
   const handler = exact[`${method} ${path}`];
   if (handler) return json(handler());
   if (method === "POST" && path === "/owner/approvals/dismiss") {
@@ -169,6 +263,23 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
       (row) => Buffer.from(row.canonical.operation.id).toString("hex") !== wanted?.id,
     );
     return json({ ok: true });
+  }
+  if (method === "POST" && path === "/owner/adoption/prepare") {
+    const answer = garden.prepareJoin(
+      world,
+      ((await body(req)) as { machines?: Record<string, string> })?.machines,
+    );
+    return typeof answer === "number" ? send(res, answer, "") : json(answer);
+  }
+  // The fixture has no passkey to check an approval with, so it refuses one as the hub refuses a bad one.
+  if (method === "POST" && path === "/owner/adoption/deliver") return send(res, 400, "");
+  if (method === "POST" && path === "/owner/adoption/forget") {
+    const wanted = (await body(req)) as { fingerprint?: string };
+    const row = world.joining.find((m) => m.fingerprint === wanted?.fingerprint);
+    if (!row) return send(res, 404, "");
+    if (!["Discovered", "Awaiting approval"].includes(row.state)) return send(res, 409, "");
+    world.joining = world.joining.filter((m) => m !== row);
+    return json({ forgotten: true });
   }
   if (method === "POST" && path === "/owner/passkey") {
     // Safety asks once whether a passkey replacement was left unfinished. Here none was: the hub
@@ -190,10 +301,59 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
   // Metrics come from the hub's own store; everything else needs the machine to answer.
   if (method === "GET" && rest === "/metrics") return json(garden.nodeMetrics(machine));
   if (machine.role !== "hub" && (machine.seenAgo === null || machine.seenAgo >= 120))
-    return send(res, 503, "no enrolled transport for node");
+    return send(res, 503, "node is offline");
+  if (machine.silent) return hold();
+  // The hub talks to itself directly. Every other machine fetches its work and brings the answer.
+  await relayed(world, machine);
+  // A machine makes one change at a time, and a start can take minutes. Meanwhile it answers only
+  // what it can read without waiting for that change; everything else waits its turn. The hub's
+  // own machine gives up after twenty seconds, the others answer when the start has ended.
+  // A machine on an older release reads nothing alongside: it does one thing at a time, and only
+  // a sign-in code is answered from the visit itself.
+  const waits = !(world.oldRelease && machine.role !== "hub"
+    ? rest === "/model-login" || /^\/workspaces\/[^/]+\/t3-login$/.test(rest)
+    : ["/start-work", "/paused-tasks", "/model-login"].includes(rest) ||
+      /^\/workspaces\/[^/]+\/(?:network|skills|t3-login)$/.test(rest));
+  const busy = () =>
+    making.has(machine) || Object.keys(world.starting).some((k) => k.startsWith(`${machine.node}/`));
+  if (method === "GET" && waits && busy()) {
+    const asked = Date.now();
+    while (busy() && !res.destroyed) {
+      if (machine.role === "hub" && Date.now() - asked > 20_000)
+        return send(res, 409, "node refused operation");
+      await sleep(50);
+    }
+    if (res.destroyed) return;
+  }
   if (method === "GET" && rest === "/start-work") return json(garden.startWork(world, machine));
+  // Paused work is the model broker's to report, and a hub that has no account yet runs none:
+  // the hub's own machine then answers with the error of the file it could not open.
+  if (method === "GET" && rest === "/paused-tasks" && machine.role === "hub" && !world.accounts.length)
+    return send(res, 409, "No such file or directory (os error 2)");
   if (method === "GET" && rest === "/paused-tasks") return json(machine.paused);
   if (method === "GET" && rest === "/model-login") return json({ state: "idle" });
+  // Turning models on is prepared here and approved with the owner's passkey.
+  if (method === "POST" && rest === "/model-route" && machine.role === "hub")
+    return json(await garden.modelRoute(world));
+  // A terminal or a desktop inside a workspace: the page opens a session and then polls it.
+  const inside = /^\/workspaces\/([^/]+)\/(shell|desktop)$/.exec(rest);
+  if (method === "POST" && inside) {
+    const asked = (await body(req)) as { action: string };
+    const workspace = machine.workspaces.find((w) => w.name === decodeURIComponent(inside[1] ?? ""));
+    if (!workspace) return send(res, 404, "not found");
+    if (asked.action === "close" || workspace.state !== "Running")
+      return json({ state: "closed", ...(inside[2] === "desktop" ? { reason: "stopped" } : {}) });
+    const first = asked.action === "open";
+    return json(
+      inside[2] === "shell"
+        ? {
+            session: "fixture-shell",
+            state: "open",
+            ...(first ? { output: Buffer.from(shellGreeting(workspace.name)).toString("hex") } : {}),
+          }
+        : { session: "fixture-desktop", state: "open", ...(first ? { frame: desktopFrame } : {}) },
+    );
+  }
   if (method === "POST" && rest === "/workspaces") {
     const wanted = (await body(req)) as {
       name: string;
@@ -204,7 +364,12 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
       t3_connect?: boolean;
     };
     if (machine.workspaces.some((w) => w.name === wanted.name))
-      return send(res, 409, "A workspace with this name already exists on this machine.");
+      return send(res, 409, `Workspace '${wanted.name}' already exists. Find it under Workspaces.`);
+    // The machine goes on making it whether or not the browser is still listening.
+    making.add(machine);
+    const asked = Date.now();
+    while (Date.now() - asked < (world.createSeconds ?? 0) * 1000) await sleep(50);
+    making.delete(machine);
     machine.workspaces.push({
       name: wanted.name,
       state: "Stopped",
@@ -236,8 +401,14 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
       world.starting[key] = Math.floor(began / 1000);
       // The start goes on whether or not the browser is still listening. A test ends it early by
       // clearing `starting`.
+      // The machine boots the workspace first and prepares it afterwards: it is listed as Running
+      // for most of the start. A start that fails here fails before the boot.
+      const booted = Math.min(world.startSeconds * 300, 1000);
       const done = (async () => {
-        while (key in world.starting && Date.now() - began < world.startSeconds * 1000) await sleep(50);
+        while (key in world.starting && Date.now() - began < world.startSeconds * 1000) {
+          if (!world.failStarts && Date.now() - began >= booted) workspace.state = "Running";
+          await sleep(50);
+        }
         delete world.starting[key];
         if (world.failStarts) return;
         workspace.state = "Running";
@@ -254,7 +425,7 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
         ? send(
             res,
             409,
-            "Workspace operation refused. Check this machine and its approved workspace configuration.",
+            "This machine reported a problem with the operation. Check the workspace's state before trying again.",
           )
         : json({ status: "ok", workspace: workspace.name });
     }
@@ -319,7 +490,12 @@ const server = createServer((req, res) => {
     ? control(req, res, url.pathname)
     : url.pathname.startsWith("/owner/") || url.pathname.startsWith("/auth/")
       ? owner(req, res, url, current)
-      : asset(res, url.pathname);
+      : // A proxy in front of a hub that is off answers for the page as well.
+        current.world.hub === "bad-gateway" && req.headers["sec-fetch-mode"] === "navigate"
+        ? Promise.resolve(
+            send(res, 502, "<html><body>Bad gateway</body></html>", { "content-type": "text/html" }),
+          )
+        : asset(res, url.pathname);
   run.catch((error) => {
     console.error(error);
     if (!res.headersSent) send(res, 500, "fixture error");

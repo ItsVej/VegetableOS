@@ -1,7 +1,7 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api";
-import { startWorkQuery, useMachines } from "@/lib/machines";
+import { useFirstRun, useMachines } from "@/lib/machines";
 import { Workspaces } from "./nodes";
 import { Icon } from "./shell";
 
@@ -9,15 +9,8 @@ export function WorkspacesOverview() {
   const nodes = useMachines();
   // One create form open at a time: the node id of the machine whose form is open.
   const [openForm, setOpenForm] = useState<string | null>(null);
-  // The same listings the machines below read. With every machine heard from and nothing
-  // created anywhere, this is a first run.
-  const listings = useQueries({ queries: (nodes.data ?? []).map((machine) => startWorkQuery(machine.node)) });
-  const firstRun =
-    listings.length > 0 &&
-    listings.every(
-      ({ data }) =>
-        Array.isArray(data?.workspaces) && !data.workspaces.length && !data.windows_pilots?.length,
-    );
+  // Read from the same listings the machines below read.
+  const firstRun = useFirstRun();
   return (
     <main className="workspaces-overview">
       <header className="page-head">
@@ -31,7 +24,9 @@ export function WorkspacesOverview() {
       {nodes.error && !nodes.data && (
         <p role="alert">Machines unavailable. Try again when the hub returns.</p>
       )}
-      {nodes.data?.length === 0 && <p>No machines or workspaces yet. Add a machine in Settings to begin.</p>}
+      {nodes.data?.length === 0 && (
+        <p>No machines or workspaces yet. Add a machine under Machines to begin.</p>
+      )}
       {nodes.data?.map((machine) => (
         <Workspaces
           key={machine.node}

@@ -25,7 +25,10 @@ const smallTargets = (page: Page) =>
       // A checkbox or radio is pressed through its label.
       const target = control.matches('input[type="checkbox"], input[type="radio"]')
         ? (control.closest("label") ?? (control as HTMLInputElement).labels?.[0] ?? control)
-        : control;
+        : // The terminal keeps its text input as a sliver under the cursor; a finger presses the terminal.
+          control.matches(".xterm-helper-textarea")
+          ? (control.closest<HTMLElement>(".xterm") ?? control)
+          : control;
       const box = target.getBoundingClientRect();
       if (!box.width || !box.height) continue;
       if (box.width < 43.5 || box.height < 43.5)

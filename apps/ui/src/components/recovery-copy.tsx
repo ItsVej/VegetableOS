@@ -39,12 +39,19 @@ export function RecoveryCopy() {
           <p>
             {heldBy.length > 0
               ? `If this hub’s disk dies, your recovery code brings it back. ${keepers} an encrypted copy, last saved ${ago(saved * 1000, Date.now())}.`
-              : "No other machine keeps this hub’s recovery copy yet. Download one and store it away from this hub. Only your recovery code opens it."}
+              : "No other machine keeps this hub’s recovery copy yet. Download one and store it away from this hub. Only your recovery code opens it."}{" "}
+            <a
+              href="https://github.com/ItsVej/VegetableOS/blob/master/docs/when-the-hub-is-down.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              What to do if the hub’s disk dies
+            </a>
           </p>
           {problem && <p role="alert">The hub couldn’t save a newer copy: {problem}. It keeps trying.</p>}
           <p>
             <a href="/owner/recovery/copy" download>
-              Download a copy
+              Download the encrypted copy
             </a>
           </p>
         </>

@@ -29,7 +29,14 @@ self.addEventListener("fetch", (event) => {
   )
     return;
   if (event.request.mode === "navigate") {
-    event.respondWith(fetch(event.request).catch(() => caches.match("/index.html")));
+    // A proxy in front of a hub that is off answers 502 or above. Canopy then opens and says so.
+    event.respondWith(
+      fetch(event.request).then(
+        (response) =>
+          response.status >= 502 ? caches.match("/index.html").then((shell) => shell || response) : response,
+        () => caches.match("/index.html"),
+      ),
+    );
   } else if (SHELL.includes(url.pathname) || url.pathname.startsWith("/assets/")) {
     event.respondWith(caches.match(event.request).then((cached) => cached || fetch(event.request)));
   }
@@ -45,7 +52,7 @@ function pushLink(value) {
 const HUB = {
   down: [
     "Your hub is not answering",
-    "Check its power and network. If Canopy still opens, check your other machines.",
+    "Check its power and network. If Canopy still works, check your other machines.",
   ],
   back: ["Your hub is back", "It is answering again."],
 };

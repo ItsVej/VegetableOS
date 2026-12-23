@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, request } from "@/lib/api";
-import { startWorkQuery } from "@/lib/machines";
+import { useNow } from "@/lib/age";
+import { setSent, startWorkQuery, useSent, waitingOn } from "@/lib/machines";
 import { Button } from "./ui/button";
 
 type Action = "start" | "stop";
@@ -9,70 +10,103 @@ type Action = "start" | "stop";
 /**
  * Start or stop a workspace, and follow it to its end. The hub lists what it is still waiting
  * on, so the wait is shown from any screen, after a reload, and after a proxy has given up on
- * the request that began it.
+ * the request that began it. What this browser sent is shared too, so every part of the page
+ * agrees while a machine is too busy to answer.
  */
 export function useWorkspaceAction(node: string, name: string, state?: string, kind?: "windows") {
-  const client = useQueryClient();
   const listing = useQuery(startWorkQuery(node));
-  const waiting = listing.data?.operations?.find((operation) => operation.workspace === name)?.action;
-  const [sent, setSent] = useState<Action>();
-  const [message, setMessage] = useState("");
-  const [failed, setFailed] = useState(false);
+  const frozen = listing.data?.frozen === true;
+  // A frosted machine starts and stops nothing: it refuses until it is thawed.
+  const available = ["Running", "Stopped"].includes(state ?? "") && !frozen;
+  const waiting = waitingOn(listing, name, state, useNow());
+  const client = useQueryClient();
+  const doing = useSent(node)[name];
+  const sent = doing === "create" ? undefined : doing;
+  // A failure stays until the next try.
+  const [alert, setAlert] = useState("");
+  // A success is news, not state: it goes by itself, and is not said of a workspace that a
+  // frost, or anyone else, has since left otherwise.
+  const [finished, setFinished] = useState<Action>();
+  useEffect(() => {
+    if (!finished) return;
+    const timer = setTimeout(() => setFinished(undefined), 10_000);
+    return () => clearTimeout(timer);
+  }, [finished]);
+  const news =
+    finished && !frozen && state === (finished === "start" ? "Running" : "Stopped")
+      ? `Workspace ${name} ${finished === "start" ? "started" : "stopped"}.`
+      : "";
   // The wait whose outcome is still owed to the owner.
   const following = useRef<Action>(undefined);
-  const available = ["Running", "Stopped"].includes(state ?? "");
-  const busy = !!sent || !!waiting;
+  // What this browser sent, as last seen from this part of the page.
+  const mine = useRef<Action>(undefined);
+  // An outcome Canopy could not confirm. The machine may still get there.
+  const doubted = useRef<Action>(undefined);
+  const working = !!sent || !!waiting;
+  // Frosted is the state to show, also of a workspace that was being started when the frost came.
+  const busy = working && !frozen;
   const action: Action = sent ?? waiting ?? (state === "Running" ? "stop" : "start");
 
   useEffect(() => {
     if (waiting) following.current = waiting;
-    if (waiting || sent || !following.current) return;
-    const ended = following.current;
-    following.current = undefined;
+    if (sent) mine.current = sent;
+    if (waiting || sent) {
+      doubted.current = undefined;
+      return;
+    }
+    const ended = following.current ?? mine.current ?? doubted.current;
+    // What this browser sent is answered where it was sent; elsewhere only its success is news.
+    const answered = !following.current;
+    following.current = mine.current = undefined;
+    if (!ended) return;
     const done = state === (ended === "start" ? "Running" : "Stopped");
-    setFailed(!done);
-    setMessage(
+    // A doubt is said once, and taken back when the machine gets there after all.
+    if (!done && (answered || doubted.current)) return;
+    doubted.current = done ? undefined : ended;
+    setFinished(done ? ended : undefined);
+    // Not done may be a failure, a hub that restarted and forgot the wait, or a wait that ran out.
+    setAlert(
       done
-        ? `Workspace ${name} ${ended === "start" ? "started" : "stopped"}.`
-        : `${name} did not ${ended}. Check its machine before trying again.`,
+        ? ""
+        : `Canopy could not confirm that ${name} ${ended === "start" ? "started" : "stopped"}. Check its machine before trying again.`,
     );
   }, [waiting, sent, state, name]);
 
   async function run() {
-    if (busy) return;
+    if (working) return;
     const asked = action;
-    setSent(asked);
-    setMessage("");
-    setFailed(false);
+    let answered = false;
+    setSent(client, node, name, asked);
+    setAlert("");
+    setFinished(undefined);
     try {
       await request(
         "POST",
         `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(name)}/${asked}${kind === "windows" ? "?kind=windows" : ""}`,
       );
       following.current = undefined;
-      setMessage(`Workspace ${name} ${asked === "start" ? "started" : "stopped"}.`);
+      answered = true;
     } catch (error) {
       if (error instanceof ApiError && error.status < 500) {
         // 4xx carry the hub's closed message.
         following.current = undefined;
-        setFailed(true);
-        setMessage(error.message);
+        setAlert(error.message);
       } else {
         // No answer (a proxy gives up long before a slow start ends). The machine's own report
         // settles it: still listed means still working, otherwise its state is the outcome.
         following.current = asked;
       }
     }
-    await client.invalidateQueries({ queryKey: ["tasks"] });
     const report = await listing.refetch();
     if (report.isError && following.current) {
       following.current = undefined;
-      setFailed(true);
-      setMessage(
+      setAlert(
         `Workspace result unknown: it may still be ${asked === "start" ? "starting" : "stopping"}. Refresh in a minute before trying again.`,
       );
     }
-    setSent(undefined);
+    // Said once the machine's own report agrees, so the page never says "stopped" under "Stopping…".
+    if (answered) setFinished(asked);
+    setSent(client, node, name);
   }
   const verb = busy ? (action === "start" ? "Starting" : "Stopping") : action === "start" ? "Start" : "Stop";
   return {
@@ -80,8 +114,8 @@ export function useWorkspaceAction(node: string, name: string, state?: string, k
     available,
     busy,
     run,
-    message,
-    failed,
+    message: alert || news,
+    failed: !!alert,
     label: busy ? `${verb}…` : verb,
     accessibleLabel: `${verb} workspace ${name}`,
   };

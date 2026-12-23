@@ -51,7 +51,7 @@ export function explainT3Failure(state: string, reason?: string | null, windows 
   if (r.startsWith("node panic"))
     return {
       title: "This machine is frosted",
-      body: "Frost stopped every agent on this machine. Thaw it with your passkey under Settings, then try again.",
+      body: "Thaw it with your passkey under Machines, then try again.",
     };
   if (r.startsWith("Invalid T3 verification URL") || r.startsWith("Invalid T3 device code"))
     return {
@@ -180,7 +180,7 @@ export function T3Login({
                 ? status.url && status.code
                   ? "Approve in T3"
                   : "Preparing T3 Connect…"
-                : "Sign in with a dedicated T3 account for the fleet. Canopy installs T3 and starts its service. If T3 ever shows this workspace as offline, sign in here again."}
+                : "Use a separate T3 account for your garden, because its sign-in is kept inside the workspace. If T3 ever shows this workspace as offline, sign in here again."}
       </p>
       {notice && <p role="status">{notice}</p>}
       {waiting && status.url && status.code && (

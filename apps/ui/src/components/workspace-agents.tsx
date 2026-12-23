@@ -63,9 +63,6 @@ export function WorkspaceAgents({
         then this workspace’s optional addition. AGENTS.md and CLAUDE.md files in your repositories are left
         untouched. Saving needs no passkey.
       </p>
-      <a className="rail-link" href={GLOBAL_INSTRUCTIONS_HREF}>
-        Edit Global instructions
-      </a>
       {query.isError && <p role="alert">Could not load instructions.</p>}
       {config && (
         <fieldset disabled={saving}>

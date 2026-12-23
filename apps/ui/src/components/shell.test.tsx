@@ -59,18 +59,16 @@ it("keeps emergency controls reachable during a hub outage", async () => {
   expect(screen.getByRole("navigation", { name: "Main" })).toBeVisible();
   expect(screen.getAllByRole("button", { name: /^Frost everything/ }).length).toBeGreaterThan(0);
 });
-it("offers root-console registration without a session", async () => {
+it("offers a signed-out owner the passkey and the way back from a lost one, not first-time setup", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 403 }));
   mount("/", false);
-  const fallback = await screen.findByText("Set up without a code");
-  expect(fallback.closest("details")).not.toHaveAttribute("open");
-  fireEvent.click(fallback);
-  expect(screen.getByRole("button", { name: "Register passkey" })).toBeVisible();
-  fireEvent.change(screen.getByLabelText("Public credential ID (the hub must still verify Step 4)"), {
-    target: { value: "AQID" },
-  });
-  expect(localStorage.getItem("veg-public-credential-id")).toBe("AQID");
-  localStorage.removeItem("veg-public-credential-id");
+  expect(await screen.findByRole("button", { name: "Sign in with your passkey" })).toBeVisible();
+  // First-time setup belongs to a hub without an owner. Here it read as "nothing can be recovered".
+  expect(screen.queryByText("Set up without a code")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Register passkey" })).toBeNull();
+  fireEvent.click(screen.getByText("Lost your passkey?"));
+  expect(screen.getByText(/Your machines and workspaces stay as they are\./)).toBeVisible();
+  expect(screen.getByText("veg owner recover")).toBeVisible();
 });
 
 it("uses the real setup-code flow on protected deep links before any dashboard request", async () => {

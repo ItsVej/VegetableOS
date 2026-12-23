@@ -7,6 +7,8 @@ export type HubLink = {
   answeredAt: number;
   /** When requests began failing with no answer since. 0: the last request was answered. */
   failingSince: number;
+  /** A sign-in page answered in the hub's place: the session in front of the hub has ended. */
+  signedOut?: boolean;
 };
 let link: HubLink = { answeredAt: 0, failingSince: 0 };
 const listeners = new Set<() => void>();
@@ -18,6 +20,9 @@ const publish = (next: HubLink) => {
 export const hubAnswered = (now = Date.now()) => publish({ answeredAt: now, failingSince: 0 });
 export const hubSilent = (now = Date.now()) => {
   if (!link.failingSince) publish({ ...link, failingSince: now });
+};
+export const hubSignedOut = (now = Date.now()) => {
+  if (!link.signedOut) publish({ ...link, failingSince: link.failingSince || now, signedOut: true });
 };
 export const resetHubLinkForTests = () => publish({ answeredAt: 0, failingSince: 0 });
 export const hubLinkForTests = () => link;

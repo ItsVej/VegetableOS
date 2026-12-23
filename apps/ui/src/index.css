@@ -147,44 +147,7 @@
   --fs-2xl: 34px;
   --r-panel: 14px;
 }
-/* Dark: forced, or following the system unless light is forced. */
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #141412;
-  --card: #1c1b18;
-  --card-2: #23221e;
-  --border: #35332e;
-  --border-strong: #78756c;
-  --text: #ece8df;
-  --text-2: #b8b4a9;
-  --text-3: #a29e93;
-  --primary: #7cbe8e; /* pod light */
-  --primary-hover: #8fcb9f;
-  --primary-soft: #1c2a22;
-  --primary-text: #7cbe8e;
-  --on-primary: #141412;
-  --amber: #d0a054;
-  --amber-soft: #2a2419;
-  --amber-text: #d0a054;
-  --panic: #8db5cc;
-  --panic-soft: #1a242a;
-  --panic-text: #a6c7da;
-  --danger: #e8907f;
-  --danger-action: #b8412f;
-  --danger-soft: #2e1b18;
-  --ok: #7cbe8e;
-  --ok-soft: #1c2a22;
-  --ok-text: #7cbe8e;
-  --info: #a6c7da;
-  --info-soft: #1a242a;
-  --track: #2b2a26;
-  --ring: #aaa69b;
-  --shadow-color: 0 0 0;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.25);
-  --shadow-hover: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 30px -14px rgb(0 0 0 / 0.6);
-  --shadow-pop: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 1px 2px rgb(0 0 0 / 0.4);
-  --scrim: rgb(0 0 0 / 0.6);
-}
+/* Dark follows the system. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
@@ -338,15 +301,6 @@ pre,
   stroke-linejoin: round;
   flex: none;
 }
-.ic.sm {
-  width: 16px;
-  height: 16px;
-}
-.ic.lg {
-  width: 28px;
-  height: 28px;
-  stroke-width: 1.5;
-}
 .small {
   font-size: 13px;
 }
@@ -461,9 +415,6 @@ nav a[aria-current="page"] {
   margin-top: auto;
   padding-top: 16px;
   border-top: 1px solid var(--border);
-}
-.sidebar-foot button {
-  width: 100%;
 }
 .page {
   padding: 40px 48px 56px;
@@ -630,33 +581,6 @@ dd {
   color: var(--ok);
   animation: breathe 2.4s var(--ease-out) infinite;
 }
-.state-pill.state-awaiting .state-dot {
-  background: #f59e0b;
-}
-meter {
-  width: 100%;
-  accent-color: var(--primary);
-  appearance: none;
-  background: var(--card-2);
-  border: 0;
-  border-radius: 4px;
-  height: 6px;
-}
-#monitoring article + article {
-  border-top: 1px solid var(--border);
-  padding-top: 24px;
-  margin-top: 24px;
-}
-table {
-  width: 100%;
-  font-size: 13px;
-  text-align: left;
-}
-td,
-th {
-  padding: 8px;
-  border-bottom: 1px solid var(--border);
-}
 .auth {
   display: grid;
   place-items: center;
@@ -696,6 +620,8 @@ dialog {
   border-radius: 12px;
   background: var(--card);
   color: var(--text);
+  /* A dialog reads the same wherever its button sits. */
+  font-size: var(--fs-md);
   box-shadow: var(--shadow);
 }
 dialog::backdrop {
@@ -743,6 +669,18 @@ footer {
   }
   .topbar [role="status"]:empty {
     display: none;
+  }
+  /* What a frost did is a line of its own under the bar, not words squeezed beside the logo. */
+  .topbar {
+    flex-wrap: wrap;
+  }
+  .topbar > div {
+    display: contents;
+  }
+  .topbar :is([role="status"], [role="alert"]):not(:empty) {
+    flex: 1 0 100%;
+    margin: 8px 0 4px;
+    font-size: var(--fs-sm);
   }
   .page {
     padding: 24px 16px 96px;
@@ -825,13 +763,7 @@ button[data-variant="danger"] {
 }
 button[data-variant="destructive"] {
   background: var(--destructive);
-  color: white;
-}
-.sidebar-foot button[data-variant="destructive"],
-.topbar button[data-variant="destructive"] {
-  background: var(--panic-soft);
-  color: var(--panic-text);
-  border: 1px solid var(--border);
+  color: var(--destructive-foreground);
 }
 #nodes {
   background: none;
@@ -903,6 +835,20 @@ button[data-variant="destructive"] {
   color: var(--panic-text);
   border-radius: 8px;
 }
+/* A frost that did not reach every machine is said in the same place, as a problem. */
+:is(.sidebar-foot, .topbar) [role="alert"]:not(:empty) {
+  padding: 12px;
+  background: var(--danger-soft);
+  border-radius: 8px;
+  line-height: 1.5;
+}
+:is(.sidebar-foot, .topbar) [role="alert"] button {
+  display: flex;
+  margin: 4px -6px -6px auto;
+}
+.sidebar-foot :is([role="status"], [role="alert"]):not(:empty) {
+  margin-top: 10px;
+}
 #bot button + button {
   margin-left: 8px;
 }
@@ -944,23 +890,9 @@ header {
   border-radius: 999px;
   font-weight: 500;
 }
-meter::-webkit-meter-bar {
-  background: var(--card-2);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-meter::-webkit-meter-optimum-value,
-meter::-webkit-meter-suboptimum-value,
-meter::-webkit-meter-even-less-good-value {
-  background: var(--meter-color);
-  border-radius: 4px;
-}
-meter::-moz-meter-bar {
-  background: var(--meter-color);
-}
 .drawer-approval-notice {
-  background: color-mix(in srgb, #f59e0b 8%, var(--card));
-  border: 1px solid color-mix(in srgb, #f59e0b 25%, transparent);
+  background: var(--amber-soft);
+  border: 1px solid color-mix(in srgb, var(--amber) 25%, transparent);
   border-radius: 8px;
   padding: 14px;
   margin: 16px 0;
@@ -968,7 +900,7 @@ meter::-moz-meter-bar {
 .drawer-approval-notice strong {
   display: block;
   font-size: 13px;
-  color: #b45309;
+  color: var(--amber-text);
   margin-bottom: 4px;
 }
 .drawer-approval-notice p {
@@ -1110,13 +1042,13 @@ meter::-moz-meter-bar {
 .settings-page {
   max-width: 800px;
 }
-.state-pill::before {
+/* A dot is a state's colour. A pill with no state of its own draws none. */
+.state-pill:is(.state-awaiting, .pending, .state-frost, .update-pill-busy)::before {
   content: "";
   border-radius: 50%;
   flex: none;
   width: 7px;
   height: 7px;
-  background: var(--text-3);
 }
 summary::-webkit-details-marker {
   display: none;
@@ -1254,6 +1186,7 @@ button[data-variant="default"]:disabled {
 .count {
   display: inline-flex;
   padding: 2px 7px;
+  font-family: var(--font-sans);
   border-radius: 12px;
   background: var(--amber-soft);
   color: var(--amber-text);
@@ -1315,27 +1248,6 @@ button[data-variant="default"]:disabled {
 .approval-facts > div {
   margin: 0;
 }
-#adopt > fieldset {
-  background: var(--card);
-  padding: 20px;
-  border-radius: 12px;
-}
-#adopt > fieldset legend {
-  padding: 0 8px;
-  font-weight: 600;
-}
-#adopt > fieldset legend .veg-icon {
-  display: inline-block;
-  width: 28px;
-  height: 28px;
-  margin-right: 8px;
-  vertical-align: middle;
-}
-#adopt > fieldset > button {
-  background: transparent;
-  color: var(--text-2);
-  font-size: 13px;
-}
 
 .deletion-warning {
   margin: 4px 0;
@@ -1350,257 +1262,154 @@ button[data-variant="default"]:disabled {
 .parameter-summary li:has(.ic path[d="M5 12h14"]) > .ic {
   color: var(--amber-text);
 }
-.adoption-card {
-  padding: 24px;
-  background: var(--card);
-  border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border));
-  border-radius: 12px;
-  margin: 16px 0;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.03);
-  min-width: 0;
-}
-.adoption-card-head {
-  display: flex;
-  align-items: center;
+/* One machine that asks to join: what it is, the fingerprint to compare, a name, one approval. */
+.settings-page .join-card {
+  display: grid;
   gap: 14px;
-  margin-bottom: 16px;
+  margin: 12px 0 0;
+  padding: 20px;
+  box-shadow: none;
 }
-.adoption-card-head .state-pill {
-  margin-left: auto;
-}
-.machine-tile {
-  padding: 10px;
-  background: var(--primary-soft);
-  color: var(--primary-text);
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.machine-tile .ic {
-  width: 24px;
-  height: 24px;
-}
-.fingerprint-guidance {
-  font-size: 13px;
-  color: var(--text-2);
-}
-.adoption-card label {
-  margin-top: 14px;
-  font-size: 13px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.adoption-card select {
-  max-width: 280px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background: var(--card);
-  color: var(--text);
-}
-.adoption-card > button {
-  margin-top: 14px;
-}
-@media (max-width: 640px) {
-  .adoption-card-head {
-    flex-wrap: wrap;
-  }
-  .adoption-card-head .state-pill {
-    margin-left: 0;
-  }
-}
-
-.adoption-name-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 16px;
-  flex-wrap: wrap;
-  margin: 16px 0;
-}
-.adoption-name-row label {
+.join-card label {
   margin: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
 }
-.adoption-name-row label select {
-  display: block;
-  width: 100%;
-}
-.adoption-name-row button {
-  margin-left: auto;
-}
-
-/* Batch review card - Sovereign Passkey Verification Dock */
-.batch-review-card {
-  background: color-mix(in srgb, var(--primary) 3%, var(--card));
-  border: 1px solid color-mix(in srgb, var(--primary) 25%, var(--border));
-  border-radius: 12px;
-  padding: 24px;
-  margin: 24px 0;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.03);
-}
-.batch-review-header {
-  margin-bottom: 16px;
-}
-.batch-review-header h3 {
+.join-card h3 {
+  margin: 0;
   font-size: 17px;
-  font-weight: 600;
-  color: var(--text);
-  margin: 0 0 4px;
-  letter-spacing: -0.015em;
+  font-weight: 500;
 }
-.batch-machine-entry {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 18px;
-  margin: 16px 0;
+.join-card h3 strong {
+  font-weight: 650;
 }
-.batch-machine-header {
+.join-card > p {
+  margin: 0;
+}
+/* Groups of four that wrap where the card ends, so the fingerprint fits any width and any zoom. */
+.fingerprint {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: 14px;
+  gap: 6px 14px;
+  padding: 12px 14px;
+  background: var(--card-2);
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.4;
 }
-.batch-title-group {
+.join-failed {
+  color: var(--danger);
+}
+.join-check {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 44px;
+  font-size: 15px;
 }
-.batch-title-group h4 {
-  font-size: 16px;
-  font-weight: 600;
-  margin: 0;
-  color: var(--text);
+.join-check input {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
 }
-.hostname-pill {
-  font-family: var(--font-mono, monospace);
-  font-size: 11.5px;
-  background: var(--card-2);
-  color: var(--text-2);
-  padding: 2px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-}
-.batch-specs-strip {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.spec-badge {
-  display: inline-flex;
-  align-items: center;
+.join-name {
+  display: grid;
   gap: 6px;
-  font-size: 12px;
-  background: var(--card-2);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 2px 8px;
-}
-.spec-key {
-  color: var(--text-3);
-  font-weight: 500;
-}
-.spec-val {
-  color: var(--text);
-  font-weight: 500;
-}
-.batch-crypto-details {
-  background: color-mix(in srgb, var(--primary) 2%, var(--card-2));
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.crypto-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.crypto-label {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--text-3);
-}
-.crypto-code {
-  font-family: var(--font-mono, monospace);
-  font-size: 12px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 8px 10px;
-  color: var(--text);
-  line-height: 1.4;
-}
-.key-details {
-  margin: 4px 0;
-}
-.key-details summary {
-  cursor: pointer;
-  font-size: 12.5px;
-  color: var(--primary-text);
-  font-weight: 500;
-  user-select: none;
-  padding: 4px 0;
-}
-.key-details summary:hover {
-  text-decoration: underline;
-}
-.key-block {
-  font-family: var(--font-mono, monospace);
-  font-size: 11px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 10px;
-  margin: 6px 0 0;
-  white-space: pre-wrap;
-  word-break: break-all;
-  max-height: 140px;
-  overflow-y: auto;
-  line-height: 1.45;
-}
-.digest-item {
-  border-top: 1px dashed var(--border);
-  padding-top: 10px;
-}
-.payload-approval-text {
-  font-size: 12.5px;
+  max-width: 280px;
+  font-size: 13px;
   color: var(--text-2);
-  margin: 0 0 6px;
-  line-height: 1.45;
 }
-.digest-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.approve-passkey-button {
-  width: 100%;
-  margin-top: 18px;
-  padding: 12px 20px;
-  font-size: 14px;
-  font-weight: 600;
+.join-name select,
+.join-card details input,
+.join-code input {
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
-  background: var(--primary);
-  color: var(--on-primary, #ffffff);
-  box-shadow: 0 2px 8px rgba(31, 77, 58, 0.25);
-  transition: all 0.15s ease;
+  background: var(--card);
+  color: var(--text);
+  font-size: 15px;
 }
-.approve-passkey-button:hover:not(:disabled) {
-  background: var(--primary-hover);
-  box-shadow: 0 4px 12px rgba(31, 77, 58, 0.35);
+.join-code {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.join-code label,
+.join-card details label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.join-code p {
+  margin: 0;
+  font-size: 13px;
+}
+.join-approve {
+  justify-self: start;
+  min-height: 44px;
+  padding-inline: 20px;
+}
+.join-card details {
+  font-size: 13px;
+}
+.join-card details[open] {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.join-card details dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0;
+}
+.join-card details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.join-done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+}
+.join-done .ic {
+  width: 20px;
+  height: 20px;
+  color: var(--primary-text);
+}
+.join-done a {
+  margin-left: auto;
+}
+.join-steps {
+  display: grid;
+  gap: 14px;
+  margin: 16px 0;
+  padding-left: 1.4em;
+  list-style: decimal;
+  max-width: 60ch;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.join-steps .copy-block {
+  margin-top: 8px;
+}
+#adopt > .join-approve {
+  margin-block: 16px;
+}
+@media (max-width: 640px) {
+  .fingerprint {
+    font-size: 15px;
+  }
+  .join-approve,
+  .join-name {
+    justify-self: stretch;
+    max-width: none;
+    width: 100%;
+  }
+  .join-done a {
+    margin-left: 0;
+  }
 }
 
 /* Programmatic focus moves into the drawer for screen readers; no ring around the whole panel. */
@@ -1705,10 +1514,14 @@ button[data-variant="default"]:disabled {
     flex-wrap: wrap;
     gap: 0.75rem;
   }
+  /* Under the name: past the icon, and past the checkbox when there is one. */
   .update-state {
     flex-basis: 100%;
     justify-content: flex-start;
-    padding-left: 4.5rem;
+    padding-left: calc(28px + 0.75rem);
+  }
+  .update-pick ~ .update-state {
+    padding-left: calc(46px + 1.5rem);
   }
   .update-state p {
     text-align: left;
@@ -1840,11 +1653,16 @@ button[data-variant="default"]:disabled {
 }
 .update-flow .update-machine {
   padding: 0.875rem 0.5rem;
-  border-radius: var(--r-ctl);
   transition: background-color var(--dur-base) var(--ease-out);
 }
+/* Only the machine at work is a rounded block; a radius on the others curls their dividers. */
 .update-flow .update-machine[data-active="true"] {
+  border-radius: var(--r-ctl);
+  border-top-color: transparent;
   background: var(--primary-soft);
+}
+.update-flow .update-machine[data-active="true"] + .update-machine {
+  border-top-color: transparent;
 }
 .update-flow .update-machine[data-active="true"] > .veg-icon {
   border-radius: 50%;
@@ -1958,7 +1776,7 @@ button[data-variant="default"]:disabled {
   display: grid;
   gap: 4px;
   margin: 0;
-  padding-left: 1.1rem;
+  padding: 0;
 }
 .update-consequences dl {
   display: grid;
@@ -2062,6 +1880,20 @@ button[data-variant="default"]:disabled {
     margin-inline: -8px;
     padding-inline: 8px;
   }
+  .update-flow .update-actions > [data-slot="button"] {
+    flex: 1 1 100%;
+  }
+}
+/* The card is narrow on a phone, and also beside the sidebar at 200% zoom: by its own width,
+   the steps go under the name and only the step at work keeps its label. */
+.update-flow {
+  container: update-flow / inline-size;
+}
+@container update-flow (max-width: 600px) {
+  .update-machine {
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
   .update-steps {
     flex-basis: 100%;
     padding-left: calc(28px + 0.75rem);
@@ -2072,9 +1904,6 @@ button[data-variant="default"]:disabled {
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
-  }
-  .update-flow .update-actions > [data-slot="button"] {
-    flex: 1 1 100%;
   }
 }
 /* A spinner frozen on its first frame reads as broken; hold a calm static state instead. */
@@ -2116,15 +1945,6 @@ button[data-variant="default"]:disabled {
 .approval-list button > span {
   min-width: 0;
   max-width: 100%;
-}
-.workspace-delete input {
-  max-width: 100%;
-}
-
-.workspace-delete fieldset {
-  min-width: 0;
-  margin: 12px 0;
-  padding: 12px;
 }
 
 /* Recovery shares the sign-in card, but its commands need room to wrap. */
@@ -2373,11 +2193,10 @@ button[data-slot="button"][data-size="icon-lg"] {
   align-items: center;
   gap: 8px;
   margin-top: 2px;
-  font-family: var(--font-mono);
   font-size: 12.5px;
   color: var(--text-3);
 }
-.workspace-meta .ic {
+.workspace-meta .veg-icon {
   width: 16px;
   height: 16px;
   color: var(--primary-text);
@@ -2455,6 +2274,9 @@ button[data-slot="button"][data-size="icon-lg"] {
   margin: 0;
   color: var(--text-2);
   font-size: var(--fs-sm);
+}
+.workspace-display + .terminal-status {
+  margin-top: 10px;
 }
 .terminal-setup {
   margin-bottom: 8px;
@@ -2725,9 +2547,9 @@ button[data-slot="button"][data-size="icon-lg"] {
 .panel fieldset > ul > li {
   padding: 8px 0;
 }
-.panel fieldset > button + button,
-.panel fieldset > details + button {
-  margin-left: 8px;
+/* The gap belongs to the first of a pair, so the second is not indented when it wraps under it. */
+.panel fieldset > button:has(+ button) {
+  margin-right: 8px;
 }
 .panel fieldset > button {
   margin-top: 12px;
@@ -2781,6 +2603,12 @@ button[data-slot="button"][data-size="icon-lg"] {
   color: var(--amber-text);
   font-size: 13.5px;
   line-height: 1.5;
+}
+/* Frost is blue wherever it is named: its notice matches its pill. */
+.notice-frost {
+  border-color: color-mix(in srgb, var(--panic) 22%, transparent);
+  background: var(--panic-soft);
+  color: var(--panic-text);
 }
 .notice strong {
   color: inherit;
@@ -3018,9 +2846,6 @@ button[data-slot="button"][data-size="icon-lg"] {
   height: 7px;
   background: var(--border-strong);
 }
-.net-badges li[data-on="true"] .status-pill-dot {
-  background: #10b981;
-}
 .rail-link {
   min-height: 44px;
   margin-top: 6px;
@@ -3060,26 +2885,6 @@ button[data-slot="button"][data-size="icon-lg"] {
 .settings-row code {
   color: var(--text);
 }
-.confirm {
-  margin: 16px 0 0;
-  padding: 18px 20px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--card-2);
-  display: grid;
-  gap: 12px;
-}
-.confirm > h3 {
-  font-size: var(--fs-md);
-  font-weight: 600;
-}
-.confirm > p {
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-}
-.confirm > label {
-  margin: 0;
-}
 .confirm-actions {
   display: flex;
   flex-wrap: wrap;
@@ -3111,10 +2916,6 @@ button[data-slot="button"][data-size="icon-lg"] {
 .danger-zone .panel-head h2 {
   color: var(--danger);
 }
-.danger-zone .workspace-delete fieldset {
-  margin-top: 16px;
-  padding: 16px;
-}
 
 /* Workspace cards on the list page */
 
@@ -3132,14 +2933,6 @@ button[data-slot="button"][data-size="icon-lg"] {
   }
   .workspace-title h1 {
     font-size: 26px;
-  }
-  .workspace-actions {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 44px;
-  }
-  .workspace-actions > a,
-  .workspace-actions > button {
-    width: 100%;
   }
   .net-badges {
     display: flex;
@@ -3693,6 +3486,11 @@ a[data-slot="button"][data-variant="outline"] {
   margin-left: auto;
   white-space: nowrap;
 }
+/* The words are wider than a count: give them the room the row's own spacing would take. */
+.sidebar nav a:has(.update-badge) {
+  gap: 8px;
+  padding-right: 6px;
+}
 @media (max-width: 640px) {
   .bottom-bar .update-badge {
     position: absolute;
@@ -3840,26 +3638,34 @@ dialog[open] {
   background: none;
   box-shadow: none;
 }
+/* One row where it fits. A name that can wrap does so beside its button. A name that is one word
+   is never split to make room: the row is measured at the name's narrowest, and when even that
+   does not fit, the button goes under it. */
 .machine-work-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 6px 10px;
 }
-.machine-work-head > button {
-  align-self: center;
+.machine-work-name {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex: 1 1 auto;
+  flex-basis: min-content;
+  min-width: 0;
+}
+.machine-work-head :is(button, .state-pill) {
+  flex: none;
 }
 /* A badge sits on its name's baseline, so small capitals do not ride high. */
-:is(.name-line, .machine-work-head) > .state-pill {
+:is(.name-line, .machine-work-name) > .state-pill {
   align-self: baseline;
-}
-@media (max-width: 640px) {
-  .machine-work-head .machine-head-meta {
-    display: none;
-  }
 }
 .machine-work-head :is(h2, h3) {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: break-word;
   font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -3873,11 +3679,6 @@ dialog[open] {
   width: 22px;
   height: 22px;
   color: var(--primary-text);
-}
-.machine-work-head .machine-head-meta {
-  color: var(--text-3);
-  font-family: var(--font-mono);
-  font-size: 12px;
 }
 .machine-work-head > button {
   margin-left: auto;
@@ -3898,6 +3699,8 @@ dialog[open] {
 .workspace-card {
   position: relative;
   display: grid;
+  /* Neighbours of unequal height keep their lines level: the spare room goes to the middle. */
+  grid-template-rows: auto 1fr auto;
   gap: 10px;
   padding: 16px 18px;
   border: 1px solid var(--border);
@@ -3977,6 +3780,16 @@ dialog[open] {
   align-items: center;
   justify-content: flex-end;
   gap: 8px 12px;
+  /* As tall as its button, so a card that only opens is the height of one that starts. */
+  min-height: 36px;
+}
+@media (max-width: 640px) {
+  .workspace-card-foot {
+    min-height: 44px;
+  }
+}
+.join-hint {
+  margin: 16px 0 0;
 }
 .workspace-card-foot > button,
 .workspace-card-foot [role="status"],
@@ -4199,6 +4012,7 @@ dialog[open] {
 
 /* ---- Section titles carry the brand serif ------------------------- */
 .panel-head h2,
+.panel > section > h2:first-child,
 .models-card > h2,
 main > section > h2:first-child,
 .settings-page h2 {
@@ -4348,7 +4162,7 @@ main > section > h2:first-child,
 .workspace-resource {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 104px;
-  gap: 4px 16px;
+  gap: 2px 16px;
   align-items: center;
 }
 .workspace-resource > label {
@@ -4365,20 +4179,6 @@ main > section > h2:first-child,
   color: var(--text-2);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
-}
-.resource-quantity strong {
-  color: var(--text);
-  font-weight: 600;
-}
-.workspace-resource > meter {
-  grid-column: 1 / -1;
-  width: 100%;
-  height: 8px;
-  accent-color: var(--primary);
-}
-.workspace-resource > small {
-  grid-column: 1 / -1;
-  font-size: 12px;
 }
 /* Read to assistive technology as the field's description; the figures beside it say the same. */
 .workspace-resource > small[id$="-help"] {
@@ -4433,24 +4233,6 @@ button[data-slot="button"][data-variant="ghost"] {
   text-decoration: underline;
   text-underline-offset: 3px;
   text-decoration-color: var(--border-strong);
-}
-.workspace-created {
-  display: grid;
-  gap: 12px;
-}
-.workspace-created-heading,
-.workspace-created-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-.workspace-created-heading h4 {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.workspace-created p {
-  margin: 0;
 }
 .setup-status-note {
   display: flex;
@@ -4554,6 +4336,18 @@ button[data-slot="button"][data-variant="ghost"] {
   margin: 4px 0 28px;
   align-items: center;
 }
+/* A phone has no room to spare above the first thing to press. */
+@media (max-width: 640px) {
+  .workspace-page {
+    margin-top: -12px;
+  }
+  .workspace-header {
+    margin: 0 0 12px;
+  }
+  .notify-suggestion button {
+    margin-left: -8px;
+  }
+}
 .crumbs a:hover .ic {
   transform: translateX(-3px);
 }
@@ -4587,9 +4381,6 @@ button[data-slot="button"][data-variant="ghost"] {
   box-shadow: none;
 }
 /* Disabled outline buttons stay legible in dark mode. */
-:root[data-theme="dark"] button[data-slot="button"][data-variant="outline"]:disabled {
-  opacity: 0.6;
-}
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) button[data-slot="button"][data-variant="outline"]:disabled {
     opacity: 0.6;
@@ -4800,7 +4591,7 @@ details[open] > summary .ic {
   justify-content: space-between;
   gap: 12px;
   padding: 9px 0;
-  border-bottom: 1px dashed var(--border);
+  border-bottom: 1px solid var(--border);
 }
 .workspace-rail .facts > div:last-child {
   border-bottom: 0;
@@ -4832,8 +4623,9 @@ details[open] > summary .ic {
   font-size: 13.5px;
   color: var(--text-2);
 }
+/* Open network access is a fact, not a health signal. */
 .net-badges li[data-on="true"] .status-pill-dot {
-  background: var(--ok);
+  background: var(--text-2);
 }
 .net-badges li[data-on="false"] .status-pill-dot {
   background: var(--text-3);
@@ -4885,10 +4677,6 @@ details[open] > summary .ic {
 }
 .workspace-body:not([data-tab="setup"]) > .workspace-main > * {
   max-width: none;
-}
-/* Open network access is a fact, not a health signal. */
-.net-badges li[data-on="true"] .status-pill-dot {
-  background: var(--text-2);
 }
 @media (max-width: 640px) {
   .workspace-title h1 {
@@ -4959,6 +4747,7 @@ details[open] > summary .ic {
   color: var(--amber-text);
 }
 .state-pill.state-awaiting .state-dot,
+.state-pill.state-awaiting::before,
 .state-pill.pending::before {
   background: var(--amber);
 }
@@ -5021,6 +4810,8 @@ details[open] > summary .ic {
   display: flex;
   align-items: center;
   gap: 12px;
+  /* A name with a model line under it: a card without one keeps its bars level with the rest. */
+  min-height: 42px;
 }
 .machine-card-head .veg-icon {
   flex: none;
@@ -5043,13 +4834,16 @@ details[open] > summary .ic {
   gap: 8px;
   min-width: 0;
 }
+/* A host name is one long word: it wraps where it must, and is never cut. */
 .name-line h3 {
   margin: 0;
-  overflow: hidden;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 16.5px;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.name-line > .state-pill {
+  flex: none;
 }
 @media (max-width: 640px) {
   .approvals-callout > span:nth-child(2) {
@@ -5120,6 +4914,16 @@ details[open] > summary .ic {
 }
 .machine-counts > .paused {
   color: var(--amber-text);
+}
+.card-open,
+.machine-work > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+:is(.card-open, .machine-work > a) .ic {
+  width: 16px;
+  height: 16px;
 }
 .card-open {
   margin: -6px 0 -6px auto;
@@ -5465,7 +5269,7 @@ details[open] > summary .ic {
     position: fixed;
     inset: 0;
     z-index: 39;
-    background: color-mix(in srgb, var(--text) 18%, transparent);
+    background: var(--scrim);
     backdrop-filter: blur(2px);
     animation: fade-in var(--dur-base) var(--ease-out);
   }
@@ -5565,7 +5369,20 @@ details[open] > summary .ic {
   background: var(--card-2);
   font-size: 12px;
 }
-.agents-unchecked {
+/* Turning models on is the step after connecting; it stands apart from signing out. */
+.models-turn-on {
+  margin: 16px 0 24px;
+}
+.models-turn-on p {
+  margin: 0 0 12px;
+}
+.models-turn-on p:last-child {
+  margin: 0;
+}
+/* A sentence, not a tag. */
+.models-list.agent-rows li span.agents-unchecked {
+  padding: 0;
+  background: none;
   font-size: 13px;
   color: var(--text-2);
 }
@@ -5576,6 +5393,15 @@ details[open] > summary .ic {
   border-radius: 0;
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
+}
+/* Skills are a second part of the card: the line sits above their heading, not under it. */
+.settings-page fieldset > h2 {
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+.default-skills:empty {
+  display: none;
 }
 .models-list li .account-meta {
   font-size: 13px;
@@ -5670,6 +5496,10 @@ details[open] > summary .ic {
 .settings-page fieldset > legend + * {
   clear: both;
 }
+/* The card's padding is the space above its first field. */
+.settings-page fieldset > label:first-child {
+  margin-top: 0;
+}
 textarea[readonly] {
   min-height: 0;
   height: auto;
@@ -5692,6 +5522,8 @@ textarea[readonly] {
   display: grid;
   gap: 6px;
   min-width: 0;
+  /* The row sets the spacing: a label's own margins would lift the input off the button's line. */
+  margin: 0;
 }
 .skill-add input {
   min-height: 42px;
@@ -5862,6 +5694,12 @@ textarea[readonly] {
   margin-top: 16px;
   text-align: left;
 }
+/* The setup code's label and its count line up with the field they belong to. */
+.auth-card label[for="bootstrap-code"],
+#bootstrap-code + p {
+  display: block;
+  text-align: left;
+}
 
 /* ---- Focus -------------------------------------------------------- */
 /* Programmatic focus targets (headings, panels with tabindex="-1") do not draw a ring. */
@@ -5892,21 +5730,32 @@ textarea[readonly] {
 }
 .auth-unreachable h1 {
   margin: 0;
+  color: var(--text);
   font: inherit;
+  font-weight: 600;
+}
+.auth-unreachable p {
+  margin: 0;
+  max-width: 34ch;
+  color: var(--text-2);
+  text-align: center;
 }
 /* While the hub is silent nothing on screen is live: status colours drain to ink. */
-[data-hub="stale"] :is(.status-pill, .state-pill),
-[data-stale] .status-pill {
+#main-content[data-hub="stale"] :is(.status-pill, .state-pill),
+.workspace-cards[data-stale] .status-pill {
   background: transparent;
   border-color: var(--border);
   color: var(--text-2);
 }
-[data-hub="stale"] :is(.status-pill-dot, .state-dot),
-[data-stale] .status-pill-dot {
+/* Nothing pulses either: a dot that breathes says "live". */
+#main-content[data-hub="stale"] :is(.status-pill-dot, .state-dot),
+#main-content[data-hub="stale"] .state-pill::before,
+.workspace-cards[data-stale] .status-pill-dot {
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--text-3);
+  animation: none;
 }
-[data-hub="stale"] .meter-fill {
+#main-content[data-hub="stale"] .meter-fill {
   background: var(--text-3);
 }
 .machine-quiet,

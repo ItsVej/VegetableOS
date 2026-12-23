@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
   friendlyReason,
@@ -332,7 +332,10 @@ it("blocks a machine whose workspaces are not ready and says why", async () => {
   });
   mount(true);
   expect(await screen.findByText("demo on Carrot is frozen. Thaw it before updating.")).toBeVisible();
-  expect(screen.getByText("Garlic is frozen by the safety switch. Thaw it first.")).toBeVisible();
+  // Frosted is the word every other screen uses, and the way to thaw is one press away.
+  const frosted = screen.getByText(/Garlic is frosted\./);
+  expect(frosted).toHaveTextContent("Garlic is frosted. Thaw it before updating.");
+  expect(within(frosted).getByRole("link", { name: "Thaw it" })).toHaveAttribute("href", "#machine-node-h");
   expect(
     screen.getByText("Corn has a workspace that is starting or stopping. Try again in a minute."),
   ).toBeVisible();
@@ -352,6 +355,27 @@ it.each(["staged", "undo_failed", "failed"])(
     expect(screen.getByText("Update available")).toBeVisible();
   },
 );
+
+it.each([
+  // No machine gave a version: Canopy knows nothing, whatever the reasons were.
+  [["release download failed", "node is offline"], "Canopy could not check for updates"],
+  // One is up to date, and the other answered that it could not look.
+  [[undefined, "release download failed"], "Some machines could not be checked"],
+  // One is up to date, and the other gave no answer at all.
+  [[undefined, "node is offline"], "Every machine that answers is up to date"],
+])("titles the card with only what was checked (%j)", async (errors, title) => {
+  const current = { available: false, target: undefined, progress: { state: "healthy" } };
+  hub({
+    rows: errors.map((error, index) =>
+      error
+        ? { node: `node-${index}`, name: ["Carrot", "Pumpkin"][index], error }
+        : row(`node-${index}`, ["Carrot", "Pumpkin"][index]!, current),
+    ),
+  });
+  mount();
+  expect(await screen.findByRole("heading", { name: title })).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Nothing to update right now" })).toBeNull();
+});
 
 it("does not offer an update to a machine that is still downloading one", async () => {
   const progress = { state: "approved", pending_health: true, target: { version: "3.5.1" } };
@@ -387,7 +411,8 @@ it.each([false, true])("distinguishes current machines from a failed check (%s)"
   mount(true);
   if (failed) {
     expect(
-      await screen.findByText("Basil is offline. Turn it on, or update the others without it."),
+      // There are no others here, and nothing is known about this one.
+      await screen.findByText("Basil is offline, so its version is not checked."),
     ).toBeVisible();
     expect(screen.queryByText("Your garden is up to date")).toBeNull();
   } else expect(await screen.findByText("Every machine is on VegetableOS 3.5.0.")).toBeVisible();
@@ -513,7 +538,7 @@ it("lists only the workspaces an update could not start again, with what to do",
   const lines = restartText(result);
   expect(lines).toHaveLength(4);
   expect(lines[0]).toMatch(/^old stayed stopped .*sudo veg-node workspace upgrade old/);
-  expect(lines[1]).toMatch(/^held stayed stopped .*Recovery panel/);
+  expect(lines[1]).toMatch(/^held stayed stopped .*under Frost and thaw/);
   expect(lines[2]).toBe("slow is starting again after the update.");
   expect(lines[3]).toBe("odd didn't start again after the update. Start it from Workspaces.");
   expect(restartText({ ...result, progress: { state: "healthy" } })).toEqual([]);

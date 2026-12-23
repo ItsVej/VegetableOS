@@ -2175,7 +2175,7 @@ fn workspace_result(value: Json<Value>) -> Result<Value> {
         Some("already_running") => (StatusCode::CONFLICT, "This workspace is already running."),
         Some("task_paused") => (
             StatusCode::CONFLICT,
-            "This workspace's task is paused. Open the machine's Recovery panel and clear the pause with your passkey before starting it.",
+            "This workspace's task is paused. Clear the pause on the machine's sheet, under Frost and thaw, with your passkey before starting it.",
         ),
         Some("upgrade_required") => (
             StatusCode::CONFLICT,
@@ -2185,9 +2185,10 @@ fn workspace_result(value: Json<Value>) -> Result<Value> {
             StatusCode::CONFLICT,
             "This Windows VM's isolation configuration changed. On its machine, inspect the Incus VM's devices and security settings before starting it.",
         ),
+        // Every other failure, a start that broke late included: the cause is not known here.
         _ => (
             StatusCode::CONFLICT,
-            "Workspace operation refused. Check this machine and its approved workspace configuration.",
+            "This machine reported a problem with the operation. Check the workspace's state before trying again.",
         ),
     };
     Err((code, message.into()))
@@ -2267,9 +2268,21 @@ mod workspace_lifecycle_tests {
                 let response = call.await.unwrap();
                 assert_eq!(response.status().as_u16(), expected);
                 let body = to_bytes(response.into_body(), 16384).await.unwrap();
-                assert!(!String::from_utf8_lossy(&body).contains("secret"));
+                let said = String::from_utf8_lossy(&body);
+                assert!(!said.contains("secret"));
                 if status == "task_paused" {
-                    assert!(String::from_utf8_lossy(&body).contains("clear the pause"));
+                    // Canopy names that part of the machine's sheet "Frost and thaw".
+                    assert!(
+                        said.contains(
+                            "Clear the pause on the machine's sheet, under Frost and thaw"
+                        )
+                    );
+                }
+                if status == "private secret" {
+                    // The cause is unknown: a start that broke late is not a refusal, and
+                    // nothing says the configuration is at fault.
+                    assert!(said.contains("reported a problem"));
+                    assert!(!said.contains("refused") && !said.contains("configuration"));
                 }
                 if status == "upgrade_required" {
                     assert!(String::from_utf8_lossy(&body).contains("configuration upgrade"));

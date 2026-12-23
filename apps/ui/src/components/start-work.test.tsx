@@ -2,6 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ChatGPT, LoginView, type Setup, StartWork } from "./start-work";
 
+// The form sends the owner to the new workspace's page; here only the address is checked.
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock(import("@tanstack/react-router"), async (original) => ({
+  ...(await original()),
+  useRouter: (() => ({ navigate })) as never,
+}));
 afterEach(cleanup);
 const setup: Setup = {
   template: "ubuntu-26.04-v1",
@@ -298,7 +304,7 @@ it("keeps account sign-in available without offering redundant route enablement"
   );
   expect(screen.queryByRole("button", { name: "Turn on ChatGPT" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Sign in again" })).toBeVisible();
-  expect(screen.getByText("Signed in. Model route is on.")).toBeVisible();
+  expect(screen.getByText("Signed in. Models are on.")).toBeVisible();
 });
 
 it.each([true, false])("creates with T3 Connect %s bound into the request", async (enabled) => {
@@ -324,28 +330,135 @@ it.each([true, false])("creates with T3 Connect %s bound into the request", asyn
     await waitFor(() => expect(fetcher.mock.calls.some(([, opts]) => opts?.method === "POST")).toBe(true));
     const post = fetcher.mock.calls.find(([, opts]) => opts?.method === "POST")!;
     expect(JSON.parse(post[1]!.body as string)).toMatchObject({ name: "demo", t3_connect: enabled });
-    // A direct owner-session create (no pending operation) links straight to the new workspace.
-    expect(await screen.findByRole("link", { name: "Open demo" })).toHaveAttribute(
-      "href",
-      "/workspaces/hub/demo/setup",
-    );
+    // A direct owner-session create (no pending operation) goes straight to the new workspace.
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ href: "/workspaces/hub/demo/setup" }));
   } finally {
     vi.unstubAllGlobals();
   }
 });
 
-it("creates and starts Windows through its node's private template", async () => {
-  let finishStart!: () => void;
-  const pendingStart = new Promise<void>((resolve) => {
-    finishStart = resolve;
-  });
-  let started = false;
+it("leaves an owner who closed the form where they are when the create ends", async () => {
+  let finish: (response: Response) => void = () => {};
   const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
-    if (path.endsWith("/start?kind=windows")) {
-      await pendingStart;
-      started = true;
-      return new Response("{}");
-    }
+    if (options?.method === "POST") return new Promise<Response>((resolve) => (finish = resolve));
+    return new Response(
+      JSON.stringify(path === "/owner/nodes" ? [{ node: "hub", name: "Hub", state: "Ready" }] : setup),
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+  navigate.mockClear();
+  const onClose = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const form = (open: boolean) => (
+    <QueryClientProvider client={client}>
+      {open && <StartWork machine={{ node: "hub", name: "Hub" }} open onClose={onClose} />}
+    </QueryClientProvider>
+  );
+  try {
+    const view = render(form(true));
+    fireEvent.change(await screen.findByLabelText("Workspace name"), { target: { value: "demo" } });
+    fireEvent.submit(screen.getByLabelText("Workspace name").closest("form")!);
+    expect(await screen.findByText(/Creating demo\. This can take a few minutes/)).toBeVisible();
+    // The owner goes elsewhere. Opened again meanwhile, the form is still busy with that create.
+    view.rerender(form(false));
+    view.rerender(form(true));
+    expect(await screen.findByRole("button", { name: "Creating…" })).toBeDisabled();
+    view.rerender(form(false));
+    await act(async () => finish(new Response(JSON.stringify({ workspace: "demo" }))));
+    await waitFor(() => expect(client.getQueryData(["sent", "hub"])).toEqual({}));
+    expect(navigate).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the reason a create was refused for an owner who had closed the form", async () => {
+  let finish: (response: Response) => void = () => {};
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, options?: RequestInit) => {
+      if (options?.method === "POST") return new Promise<Response>((resolve) => (finish = resolve));
+      return new Response(
+        JSON.stringify(path === "/owner/nodes" ? [{ node: "hub", name: "Hub", state: "Ready" }] : setup),
+      );
+    }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const form = (open: boolean) => (
+    <QueryClientProvider client={client}>
+      {open && <StartWork machine={{ node: "hub", name: "Hub" }} open />}
+    </QueryClientProvider>
+  );
+  try {
+    const view = render(form(true));
+    fireEvent.change(await screen.findByLabelText("Workspace name"), { target: { value: "demo" } });
+    fireEvent.submit(screen.getByLabelText("Workspace name").closest("form")!);
+    await screen.findByText(/Creating demo/);
+    view.rerender(form(false));
+    await act(async () => finish(new Response("Not enough storage for this workspace.", { status: 409 })));
+    await waitFor(() =>
+      expect(client.getQueryData(["create-refused", "hub"])).toEqual({
+        name: "demo",
+        why: "Not enough storage for this workspace.",
+        unknown: false,
+      }),
+    );
+    // The form says it when it is opened again.
+    view.rerender(form(true));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not enough storage for this workspace.");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("says in a form opened again why the create it is waiting for was refused", async () => {
+  const answers: ((response: Response) => void)[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string, options?: RequestInit) => {
+      if (options?.method === "POST") return new Promise<Response>((resolve) => answers.push(resolve));
+      return new Response(
+        JSON.stringify(path === "/owner/nodes" ? [{ node: "hub", name: "Hub", state: "Ready" }] : setup),
+      );
+    }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const form = (open: boolean) => (
+    <QueryClientProvider client={client}>
+      {open && <StartWork machine={{ node: "hub", name: "Hub" }} open />}
+    </QueryClientProvider>
+  );
+  try {
+    const view = render(form(true));
+    fireEvent.change(await screen.findByLabelText("Workspace name"), { target: { value: "demo" } });
+    fireEvent.submit(screen.getByLabelText("Workspace name").closest("form")!);
+    await screen.findByText(/Creating demo/);
+    // Closed, and opened again while the machine is still at it.
+    view.rerender(form(false));
+    view.rerender(form(true));
+    expect(await screen.findByRole("button", { name: "Creating…" })).toBeDisabled();
+    await act(async () =>
+      answers[0]?.(new Response("Not enough storage for this workspace.", { status: 409 })),
+    );
+    // The open form is where the owner is looking: it says why, beside the button that is back.
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not enough storage for this workspace.");
+    // Trying again takes the old refusal back, so it cannot turn up beside the workspace later.
+    fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "demo" } });
+    fireEvent.submit(screen.getByLabelText("Workspace name").closest("form")!);
+    await screen.findByText(/Creating demo/);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(client.getQueryData(["create-refused", "hub"])).toBeNull();
+    await act(async () => answers[1]?.(new Response(JSON.stringify({ workspace: "demo" }))));
+    await waitFor(() => expect(client.getQueryData(["sent", "hub"])).toEqual({}));
+    expect(client.getQueryData(["create-refused", "hub"])).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("creates Windows through its node's private template", async () => {
+  const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
     if (options?.method === "POST") return new Response(JSON.stringify({ workspace: "win-demo" }));
     if (path === "/owner/nodes" || path === "/owner/approvals") return new Response("[]");
     return new Response(
@@ -357,7 +470,7 @@ it("creates and starts Windows through its node's private template", async () =>
           unattended: true,
           license_review: true,
         },
-        windows_pilots: [{ name: "win-demo", state: started ? "Running" : "Stopped" }],
+        windows_pilots: [{ name: "win-demo", state: "Stopped" }],
       }),
     );
   });
@@ -375,10 +488,9 @@ it("creates and starts Windows through its node's private template", async () =>
     expect(fetcher.mock.calls.some(([, opts]) => opts?.method === "POST")).toBe(false);
     fireEvent.click(screen.getByRole("checkbox", { name: /I accept the Windows/ }));
     fireEvent.submit(screen.getByLabelText("Workspace name").closest("form")!);
-    const start = await screen.findByRole("button", { name: "Start workspace win-demo" });
-    expect(screen.getByRole("link", { name: "Open win-demo" })).toHaveAttribute(
-      "href",
-      "/workspaces/aubergine/win-demo/setup?kind=windows",
+    // Its own page offers Start; workspace-page.test.tsx covers starting a Windows workspace there.
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith({ href: "/workspaces/aubergine/win-demo/setup?kind=windows" }),
     );
     const create = fetcher.mock.calls.find(([, opts]) => opts?.method === "POST");
     expect(create?.[0]).toBe("/owner/nodes/aubergine/workspaces");
@@ -390,16 +502,7 @@ it("creates and starts Windows through its node's private template", async () =>
       windows_license_reviewed: true,
       whole_machine: false,
     });
-    fireEvent.click(start);
-    expect(screen.getByRole("button", { name: "Starting workspace win-demo" })).toBeDisabled();
     expect(screen.queryByText(/stays off/)).not.toBeInTheDocument();
-    finishStart();
-    expect(await screen.findByText("Workspace win-demo started.")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Start workspace win-demo" })).not.toBeInTheDocument();
-    expect(fetcher).toHaveBeenCalledWith(
-      "/owner/nodes/aubergine/workspaces/win-demo/start?kind=windows",
-      expect.objectContaining({ method: "POST" }),
-    );
   } finally {
     vi.unstubAllGlobals();
   }
@@ -444,12 +547,12 @@ it.each([true, false])("offers whole machine only on an empty machine: %s", asyn
       // Whole machine is the default on an empty machine.
       expect(option).toBeChecked();
       expect(screen.getByLabelText("CPU (vCPU)")).toBeDisabled();
-      expect(screen.getByRole("meter", { name: "CPU allocation" })).toHaveAttribute("value", "6");
-      expect(screen.getByRole("meter", { name: "Memory allocation" })).toHaveAttribute("max", "27");
+      expect(screen.getByLabelText("CPU (vCPU)")).toHaveValue(6);
+      expect(screen.getByText("of 27 GiB available")).toBeInTheDocument();
       fireEvent.click(screen.getByRole("radio", { name: /Custom size/ }));
       fireEvent.change(screen.getByLabelText("CPU (vCPU)"), { target: { value: "3" } });
-      expect(screen.getByRole("meter", { name: "CPU allocation" })).toHaveAttribute("value", "3");
-      expect(screen.getByText("3 vCPU left after allocation")).toBeVisible();
+      expect(screen.getByLabelText("CPU (vCPU)")).toHaveValue(3);
+      expect(screen.getByLabelText("CPU (vCPU)")).toHaveAttribute("max", "6");
       fireEvent.click(option!);
       expect(screen.getByLabelText("Memory (GiB)")).toBeDisabled();
       expect(screen.getByLabelText("Workspace disk (GiB)")).toBeDisabled();
@@ -594,19 +697,21 @@ it("warns about a failed availability refresh and recovers without losing the na
     }),
   );
   try {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider client={client}>
         <StartWork machine={{ node: "hub", name: "Hub" }} open />
       </QueryClientProvider>,
     );
     await screen.findByLabelText("Workspace name");
     fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "demo" } });
     unavailable = true;
-    fireEvent.click(screen.getByRole("button", { name: "Refresh availability" }));
+    // The form reads availability again by itself; here that next reading fails.
+    await act(() => client.refetchQueries());
     expect(await screen.findByText(/Could not refresh availability/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Create workspace" })).toBeDisabled();
     unavailable = false;
-    fireEvent.click(screen.getByRole("button", { name: "Refresh availability" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.queryByText(/Could not refresh availability/)).not.toBeInTheDocument());
     expect(screen.getByLabelText("Workspace name")).toHaveValue("demo");
     expect(screen.getByRole("button", { name: "Create workspace" })).toBeEnabled();

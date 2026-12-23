@@ -83,7 +83,7 @@ it("keeps the node result visible after the approval card disappears on refresh"
     </QueryClientProvider>,
   );
   const { fireEvent, waitFor } = await import("@testing-library/react");
-  fireEvent.click(await screen.findByRole("button", { name: /Resume work on/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Thaw / }));
   fireEvent.click(await screen.findByRole("button", { name: "Approve with passkey" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull());
   expect(
@@ -91,6 +91,16 @@ it("keeps the node result visible after the approval card disappears on refresh"
   ).toBe(true);
   expect(await screen.findByRole("button", { name: /Resume remaining-task/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+  // The request that told the owner what a thaw leaves to do has closed: the result says it.
+  expect(
+    screen.getByText(
+      "node-a is thawing. Stop and start each workspace on it so its agents can use your models again.",
+    ),
+  ).toBeVisible();
+  expect(screen.getByRole("link", { name: /^Open node-a/ })).toHaveAttribute(
+    "href",
+    "/machines#machine-node-a",
+  );
   vi.restoreAllMocks();
 });
 

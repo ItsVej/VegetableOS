@@ -93,8 +93,8 @@ task, a frozen machine or changed isolation stays stopped. The record's
 `restarted` map holds each result (`pending` until its start finishes), and
 Canopy's **Updates** card lists every workspace that did not start. An unhealthy
 machine starts nothing. A rollback to an image that predates this service leaves
-its workspaces stopped. Existing task pauses still require passkey approval in
-the machine's Recovery panel.
+its workspaces stopped. Existing task pauses still require passkey approval on
+the machine's sheet, under Frost and thaw.
 
 If rolling back to a version that predates Windows instruction delivery, stop
 the Windows workspace and detach its context disc on the node with

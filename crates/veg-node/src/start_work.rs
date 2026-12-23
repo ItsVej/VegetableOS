@@ -136,7 +136,7 @@ impl Create {
         if crate::workspace::get_instance(&self.name).map_err(|_| "Workspace storage is unavailable. Check this machine's storage pool and try again.")?.is_some()
             || crate::changes_vm::workspace_profile(&self.name).map_err(|_| "Workspace storage is unavailable. Check this machine's storage pool and try again.")?.is_some()
         {
-            return Err(format!("Workspace '{}' already exists. Find it under Garden or Machines → View machine → Workspaces.", self.name));
+            return Err(format!("Workspace '{}' already exists. Find it under Workspaces.", self.name));
         }
         crate::pool::workspace_admit(self.size_gib).map_err(|e| {
             if self.whole_machine && e.contains("requested storage headroom") {

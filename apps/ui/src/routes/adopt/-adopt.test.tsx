@@ -3,6 +3,7 @@ import { hex, operationDigest } from "@/lib/approval";
 import { suggestions, validSelection, verifyBatch } from "./-adopt";
 
 vi.stubGlobal("crypto", webcrypto);
+afterEach(async () => (await import("@testing-library/react")).cleanup());
 it("uses unused names first and keeps scoring model names last", () => {
   expect(suggestions(["Carrot"])[0]).toBe("Corn 🌽");
   expect(suggestions([]).slice(-3)).toEqual(["Pea 🫛", "Pepper 🌶️", "Pumpkin 🎃"]);
@@ -47,9 +48,9 @@ it("refuses changed selections and intercepted provisioning before signing", asy
   await expect(verifyBatch({ ...batch, machines: {} }, [fp])).rejects.toThrow("selected");
 });
 
-it("shows all machine states and requires fingerprint comparison before review", async () => {
+it("shows only machines on their way in, and asks for the fingerprint before the passkey", async () => {
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
-  const { render, screen, cleanup } = await import("@testing-library/react");
+  const { render, screen, fireEvent, cleanup } = await import("@testing-library/react");
   const { Adoption } = await import("./-adopt");
   vi.stubGlobal(
     "fetch",
@@ -74,14 +75,30 @@ it("shows all machine states and requires fingerprint comparison before review",
       <Adoption credentialId="AQ" />
     </QueryClientProvider>,
   );
-  expect(await screen.findAllByText("Waiting for you")).toHaveLength(2);
-  expect(screen.getByText("Ready")).toBeVisible();
-  expect(screen.getByText("Offline")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Review selected machines" })).toBeDisabled();
-  expect(screen.getByText(/Compare the full fingerprint/)).toBeVisible();
-  expect(screen.getByText("disk-2")).not.toBeVisible();
-  expect(screen.getAllByText("Waiting for the machine to check in")).toHaveLength(2);
-  expect(screen.getAllByLabelText("Select this machine")).toHaveLength(2);
+  expect(await screen.findAllByRole("heading", { name: "Laptop wants to join" })).toHaveLength(2);
+  // Machines that are already in the garden are on the list above, not here.
+  const fingerprints = Array.from(document.querySelectorAll("code.fingerprint"));
+  // The whole fingerprint is on the card, not behind a disclosure.
+  expect(fingerprints.map((code) => code.textContent)).toEqual(["0".repeat(64), "1".repeat(64)]);
+  for (const code of fingerprints) expect(code).toBeVisible();
+  expect(screen.getAllByText(/Compare this fingerprint with the one on its screen/)).toHaveLength(2);
+  expect(screen.getByText("disk-1")).not.toBeVisible();
+  const approve = screen.getByRole("button", { name: "Approve with passkey" });
+  expect(approve).toBeDisabled();
+  // A machine found on the network also needs the code from its screen; one from the stick does not.
+  const same = screen.getAllByLabelText("The fingerprint on its screen is the same");
+  fireEvent.click(same[0] as HTMLElement);
+  expect(approve).toBeDisabled();
+  fireEvent.change(screen.getAllByLabelText("Pairing code from its screen")[0] as HTMLElement, {
+    target: { value: "ab".repeat(32) },
+  });
+  expect(approve).toBeEnabled();
+  fireEvent.click(same[0] as HTMLElement);
+  fireEvent.click(same[1] as HTMLElement);
+  expect(approve).toBeEnabled();
+  fireEvent.click(same[0] as HTMLElement);
+  expect(screen.getByRole("button", { name: "Approve 2 machines with passkey" })).toBeEnabled();
+  expect(screen.getAllByText("Joining…")).toHaveLength(2);
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -108,9 +125,9 @@ it("shows pairing code length and allows revealing and hiding it", async () => {
       <Adoption credentialId="AQ" />
     </QueryClientProvider>,
   );
-  fireEvent.click(screen.getByText("Don’t see your machine? Enter a pairing code"));
-  fireEvent.click(screen.getByText("Find a machine manually (typed-code fallback)"));
-  const input = screen.getByLabelText("Pairing code from the console");
+  fireEvent.click(screen.getByText("Don’t see your machine?"));
+  fireEvent.click(screen.getByText("Find it by its address"));
+  const input = screen.getByLabelText("Pairing code from its screen");
   fireEvent.change(input, { target: { value: "abcd ef01" } });
   expect(screen.getByText(/8\/64 characters/)).toBeVisible();
   expect(input).toHaveAttribute("type", "password");
@@ -140,19 +157,19 @@ it("lists remaining uses, confirms revocation and announces an unknown credentia
       <Adoption credentialId="AQ" />
     </QueryClientProvider>,
   );
-  fireEvent.click(screen.getByText("Don’t see your machine? Enter a pairing code"));
+  fireEvent.click(screen.getByText("Don’t see your machine?"));
   fireEvent.click(screen.getByText("Retire an installation stick"));
-  expect(await screen.findByText(/2 uses left out of 3/)).toBeVisible();
+  expect(await screen.findByText(/2 of 3 uses left/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Revoke stick" }));
   expect(fetcher.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("no longer exists");
+  expect(await screen.findByRole("alert")).toHaveTextContent("no longer known to your hub");
   expect(screen.queryByText("Remaining uses revoked. Existing machines are unchanged.")).toBeNull();
   cleanup();
   vi.unstubAllGlobals();
 });
 
-it("shows each machine's console delivery result", async () => {
+it("approves several machines with one press and shows each machine's result", async () => {
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { render, screen, fireEvent, cleanup } = await import("@testing-library/react");
   const passkey = await import("@/lib/passkey");
@@ -201,6 +218,7 @@ it("shows each machine's console delivery result", async () => {
         if (path.endsWith("/deliver")) {
           // The hub keeps an unknown-outcome machine Delivering.
           if (machines[2]) machines[2].state = "Delivering";
+          if (machines[1]) machines[1].state = "Delivered";
           return {
             results: {
               [fps[0] ?? ""]: { status: "failed", reason: "Machine rejected the delivery" },
@@ -218,23 +236,23 @@ it("shows each machine's console delivery result", async () => {
       <Adoption credentialId="AQ" />
     </QueryClientProvider>,
   );
-  const selections = await screen.findAllByLabelText("Select this machine");
-  for (const selection of selections) fireEvent.click(selection);
-  const inputs = screen.getAllByLabelText("Name it");
-  fireEvent.change(inputs[0] as HTMLElement, { target: { value: "Carrot" } });
-  fireEvent.change(inputs[1] as HTMLElement, { target: { value: "Corn" } });
-  fireEvent.change(inputs[2] as HTMLElement, { target: { value: "Garlic" } });
-  for (const input of screen.getAllByLabelText("I compared this fingerprint with the machine’s console"))
+  for (const input of await screen.findAllByLabelText("The fingerprint on its screen is the same"))
     fireEvent.click(input);
-  for (const input of screen.getAllByLabelText("Pairing code from the console"))
+  // Each machine is offered a name of its own.
+  expect(screen.getAllByLabelText("Name").map((input) => (input as HTMLSelectElement).value)).toEqual([
+    "Carrot",
+    "Corn",
+    "Aubergine",
+  ]);
+  fireEvent.change(screen.getAllByLabelText("Name")[2] as HTMLElement, { target: { value: "Garlic" } });
+  for (const input of screen.getAllByLabelText("Pairing code from its screen").slice(0, 3))
     fireEvent.change(input, { target: { value: "ab".repeat(32) } });
-  fireEvent.click(screen.getByRole("button", { name: "Review selected machines" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Approve with passkey" }));
-  expect(await screen.findByText("Delivery failed: Machine rejected the delivery")).toBeVisible();
-  expect(screen.getByText("Approval delivered. Waiting for the machine to check in")).toBeVisible();
-  expect(await screen.findByText(/Sent, but no reply came back/)).toBeVisible();
-  // The result replaces the generic waiting line rather than repeating it.
-  expect(screen.queryByText("Waiting for the machine to check in")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Approve 3 machines with passkey" }));
+  expect(await screen.findByText("Could not add this machine: Machine rejected the delivery")).toBeVisible();
+  expect(await screen.findByText(/Sent, but no answer came back/)).toBeVisible();
+  // The one that took the approval is on its way in.
+  expect(screen.getByText("Joining…")).toBeVisible();
+  expect(passkey.signOperation).toHaveBeenCalledTimes(1);
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -250,8 +268,8 @@ it("explains a hub installed without a fleet profile instead of an alert", async
       <Adoption credentialId="AQ" />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText(/Adding machines isn’t set up on this hub/)).toBeVisible();
-  expect(screen.queryByText("Machine list unavailable. Adoption remains blocked.")).toBeNull();
+  expect(await screen.findByText(/This hub was installed for a single machine/)).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
   cleanup();
   vi.unstubAllGlobals();
 });

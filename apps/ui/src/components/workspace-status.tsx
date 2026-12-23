@@ -16,9 +16,12 @@ export function statusTone(state: string | undefined, busy = false) {
       return "unknown";
   }
 }
-/** A frosted machine has stopped every agent: its workspaces are not running, whatever the VM says. */
+/**
+ * A frosted machine stops every agent: its workspaces are not to be taken as running, whatever
+ * the VM says. The machine reports the ones it froze as "Frozen"; the owner knows that as Frosted.
+ */
 export const shownState = (state: string | undefined, frosted: boolean | null | undefined) =>
-  frosted && state === "Running" ? "Frosted" : state;
+  frosted && (state === "Running" || state === "Frozen") ? "Frosted" : state;
 export function StatusPill({
   state,
   busy = false,

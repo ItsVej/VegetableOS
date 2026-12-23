@@ -264,9 +264,14 @@ export function ReplacePasskey() {
                 candidate_json: string;
                 nodes: string[];
                 oldId: string;
-              };
+              } | null;
+              // Finished or archived on another device since this page offered it.
+              if (!saved?.oldId || !saved.nodes?.length) {
+                setResumable(false);
+                setMessage("That replacement was finished or archived on another device.");
+                return;
+              }
               const inventory = (await action({ action: "inventory" })) as Machine[];
-              if (!saved.oldId || !saved.nodes.length) throw new Error("No replacement to resume");
               const record = {
                 candidate: saved.candidate,
                 candidate_json: saved.candidate_json,
@@ -352,9 +357,13 @@ export function ReplacePasskey() {
                 await action({ action: "cancel", operation: cancel.operation, assertion });
                 localStorage.removeItem(storage);
                 setRecovery(null);
+                setResumable(false);
                 setPending(null);
                 setCancel(null);
                 setStates({});
+                void action({ action: "archives" })
+                  .then((value) => Array.isArray(value) && setArchives(value as typeof archives))
+                  .catch(() => undefined);
                 setMessage(
                   "Replacement archived. All machine keys remain as they were. Keep both passkeys to resume later.",
                 );
@@ -410,8 +419,8 @@ export function ReplacePasskey() {
       <p role="status">{message}</p>
       {!recovery && (
         <p className="help">
-          Lost your passkey? A signed-in browser cannot replace it. Recovery happens at the hub itself, with
-          its own screen and keyboard.
+          Lost your passkey? A signed-in browser cannot replace it. Run <code>veg owner recover</code> on the
+          computer you set up your fleet with. Your machines and workspaces stay as they are.
         </p>
       )}
     </section>

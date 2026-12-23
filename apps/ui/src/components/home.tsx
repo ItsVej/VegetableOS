@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Assertion, api, type Queue, request } from "@/lib/api";
 import { hex } from "@/lib/approval";
-import { useMachines } from "@/lib/machines";
+import { adoptionQuery, useMachines } from "@/lib/machines";
 import { storedCredentialId } from "@/lib/passkey";
 import { scrollToHashOnce } from "@/lib/scroll-once";
 import { getUnknownOutcomeAdvisory } from "@/lib/unknown-advisory";
@@ -11,7 +11,7 @@ import { ApprovalScreen, affectedResourceLink } from "./approval";
 import { Instructions } from "./instructions";
 import { Nodes } from "./nodes";
 import { Notifications } from "./notifications";
-import { Panic } from "./panic";
+import { FrostEverything } from "./panic";
 import { RecoveryCopy } from "./recovery-copy";
 import { ReplacePasskey } from "./replace-passkey";
 import { SettingsNavigation } from "./settings-navigation";
@@ -66,13 +66,7 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
   const machineName = useMachineNames();
   const credentialId = storedCredentialId();
   const machines = useMachines();
-  const adoption = useQuery({
-    queryKey: ["adoption"],
-    queryFn: () => request("GET", "/owner/adoption") as Promise<{ state: string }[]>,
-    enabled: area === "machines",
-    retry: false,
-    refetchInterval: 15000,
-  });
+  const adoption = useQuery({ ...adoptionQuery, enabled: area === "machines", refetchInterval: 15000 });
   const [welcomeOpen, setWelcomeOpen] = useState(false);
   const welcomeRef = useRef<HTMLElement>(null);
   const showWelcome =
@@ -189,7 +183,7 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
           </h1>
           <p className="subtitle">
             {area === "approvals"
-              ? "Changes that need your passkey, and past requests."
+              ? "Changes that need your passkey."
               : area === "machines"
                 ? "The computers in your garden, and their updates."
                 : area === "agents"
@@ -374,10 +368,7 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
           <section>
             <h2>Stop all work</h2>
             <p>Frost stops every agent on every machine at once. Thawing needs your passkey.</p>
-            <Panic
-              run={() => api.post("/owner/panic")}
-              onSettled={() => void client.invalidateQueries({ queryKey: ["start-work"] })}
-            />
+            <FrostEverything />
           </section>
         </>
       )}
@@ -444,9 +435,14 @@ function QueueCard({
             operation: row.canonical.operation,
             assertion: assertion as Assertion,
           });
-          const link = row?.canonical?.operation ? affectedResourceLink(row.canonical.operation) : undefined;
+          const link = row?.canonical?.operation
+            ? affectedResourceLink(row.canonical.operation, machineNames)
+            : undefined;
           onDelivered(
-            "Approval delivered. Check the affected workspace or machine to verify its state.",
+            // The last step of a thaw is the owner's, and the request that said so has just closed.
+            op.kind === "thaw"
+              ? `${machineDisplayName} is thawing. Stop and start each workspace on it so its agents can use your models again.`
+              : "Approval delivered. Check the affected workspace or machine to verify its state.",
             result ? JSON.stringify(result) : undefined,
             link,
           );

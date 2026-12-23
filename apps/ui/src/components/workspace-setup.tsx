@@ -32,9 +32,10 @@ export function WorkspaceSetupTab({
 }
 
 function WindowsSetup({ node, name }: { node: string; name: string }) {
-  const { windows, starting } = useWorkspace(node, name);
+  const { windows, starting, stopping, listing } = useWorkspace(node, name);
   const machine = useMachineNames()(node);
   if (!windows) return null;
+  const stopped = windows.state === "Stopped";
   return (
     <>
       <section className="panel" aria-labelledby="t3-code-title">
@@ -42,18 +43,8 @@ function WindowsSetup({ node, name }: { node: string; name: string }) {
           <h2 id="t3-code-title">Open this workspace in T3 Code</h2>
           <p>Use T3 Connect to open the Windows workspace from your computer or phone.</p>
         </div>
-        {windows.state === "Stopped" && (
-          <p className="notice" role="status">
-            {starting ? (
-              <>
-                <strong>This workspace is starting.</strong> The steps below work once it is running.
-              </>
-            ) : (
-              <>
-                <strong>This workspace is stopped.</strong> Start it to follow the steps below.
-              </>
-            )}
-          </p>
+        {listing.data?.frozen !== true && (
+          <NotRunning starting={starting} stopping={stopping} stopped={stopped} />
         )}
         <WindowsConnectionGuide node={node} workspaceName={name} />
       </section>
@@ -167,9 +158,10 @@ function WindowsInitialPassword({ node, name }: { node: string; name: string }) 
 }
 
 function UbuntuSetup({ node, name }: { node: string; name: string }) {
-  const { workspace, starting } = useWorkspace(node, name);
+  const { workspace, starting, stopping, listing } = useWorkspace(node, name);
   if (!workspace) return null;
   const stopped = workspace.state === "Stopped";
+  const frozen = listing.data?.frozen === true;
   const mcpProblem =
     workspace.mcp_delivery === "error" || workspace.mcp_delivery === "template-refresh-required";
   return (
@@ -179,43 +171,51 @@ function UbuntuSetup({ node, name }: { node: string; name: string }) {
           <h2 id="t3-code-title">Open this workspace in T3 Code</h2>
           <p>Models run through the hub, using the accounts you connected in Models.</p>
         </div>
-        {stopped && (
-          <p className="notice" role="status">
-            {starting ? (
-              <>
-                <strong>This workspace is starting.</strong> The steps below work once it is running.
-              </>
-            ) : (
-              <>
-                <strong>This workspace is stopped.</strong> Start it first; the steps below work once it is
-                running.
-              </>
-            )}
-          </p>
+        {!frozen && <NotRunning starting={starting} stopping={stopping} stopped={stopped} />}
+        {frozen ? (
+          // Nothing in a frosted workspace answers: the banner above holds the one thing to do.
+          <p className="muted">The steps to open it come back when its machine is thawed.</p>
+        ) : (
+          <DesktopConnectionGuide
+            workspaceName={workspace.name}
+            node={node}
+            enabled={Boolean(workspace.t3_connect)}
+          />
         )}
-        <DesktopConnectionGuide
-          workspaceName={workspace.name}
-          node={node}
-          enabled={Boolean(workspace.t3_connect)}
-        />
       </section>
-      {!stopped && <NotifySuggestion />}
-      <section className="panel" aria-labelledby="agent-title">
-        <div className="panel-head">
-          <h2 id="agent-title">Agent</h2>
-          <p>What an agent in this workspace can already use.</p>
-        </div>
-        <dl className="facts facts-rows">
-          <div>
-            <dt>Built-in MCP server</dt>
-            <dd role={mcpProblem ? "alert" : undefined}>{mcpDeliveryText(workspace.mcp_delivery)}</dd>
+      {/* Said only when it is not simply working. */}
+      {workspace.mcp_delivery !== "ready" && !starting && (
+        <section className="panel" aria-labelledby="agent-title">
+          <div className="panel-head">
+            <h2 id="agent-title">Agent tools</h2>
           </div>
-          <div>
-            <dt>Models</dt>
-            <dd>Through the hub, with the accounts connected in Models.</dd>
-          </div>
-        </dl>
-      </section>
+          <p role={mcpProblem ? "alert" : undefined}>{mcpDeliveryText(workspace.mcp_delivery)}</p>
+        </section>
+      )}
+      {!stopped && !starting && !frozen && <NotifySuggestion />}
     </>
+  );
+}
+
+/** Why the steps cannot be followed right now, in one line. A running workspace needs none. */
+function NotRunning({
+  starting,
+  stopping,
+  stopped,
+}: {
+  starting: boolean;
+  stopping: boolean;
+  stopped: boolean;
+}) {
+  if (!starting && !stopping && !stopped) return null;
+  return (
+    <p className="notice" role="status">
+      <strong>This workspace is {starting ? "starting" : stopping ? "stopping" : "stopped"}.</strong>{" "}
+      {starting
+        ? "This can take a few minutes, and goes on if you leave this page. The steps below work once it is running."
+        : stopping
+          ? "This can take a few minutes, and goes on if you leave this page."
+          : "Start it first; the steps below work once it is running."}
+    </p>
   );
 }

@@ -31,8 +31,8 @@ export function MachineRecovery({ node, name }: { node: string; name?: string })
   }
   return (
     <section aria-label="Machine recovery">
-      <h3>Recovery</h3>
-      <p>Thaw and clearing a pause need your passkey. Frost stops work immediately.</p>
+      <h3>Frost and thaw</h3>
+      <p>Frost stops every agent on this machine at once. Thawing it needs your passkey.</p>
       <div className="actions">
         {frozen !== false && (
           <Button disabled={busy} onClick={() => void prepare()}>
@@ -46,7 +46,8 @@ export function MachineRecovery({ node, name }: { node: string; name?: string })
           run={() => api.post("/owner/nodes/{node}/panic", node)}
         />
       </div>
-      {paused.error && <p role="alert">Paused work is unavailable. Try again when the machine returns.</p>}
+      {/* Not an alarm: a hub that has no model account yet cannot answer this, and has nothing paused. */}
+      {paused.error && <p className="muted">Canopy could not ask this machine whether any work is paused.</p>}
       {Array.isArray(paused.data) &&
         paused.data
           .filter((t): t is string => typeof t === "string")
