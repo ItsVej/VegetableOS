@@ -1091,6 +1091,8 @@ def workspace_killed(fleet):
     time.sleep(150)  # Two reports.
     if off_alert():
         raise BenchError("an alert for a workspace that its owner turned off later")
+    # Giving up counts as a failed service. That was the point, so it is no surprise at the end.
+    work.vm.sh("systemctl is-failed -q vegetableos-workspace-return@ws-carrot && systemctl reset-failed vegetableos-workspace-return@ws-carrot")
     return measured
 
 
