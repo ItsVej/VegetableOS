@@ -88,25 +88,25 @@ ADD --checksum=sha256:fb3bada1cdd05a8ef84b9f3b777c1019092c87def6405d057fbe1b2be9
     /cliproxyapi.tar.gz
 
 # Render tools never enter the host. Same pinned Fedora builder as the ISO.
-FROM fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80 AS logo
+FROM fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c AS logo
 RUN dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
       chafa librsvg2-tools ImageMagick skopeo && dnf clean all
 # Bundle the pinned base as an OCI archive; startup imports locally with Pull=never.
-RUN skopeo copy docker://docker.io/library/fedora@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80 \
-      oci-archive:/cliproxyapi-base.oci.tar:localhost/vegetableos-cliproxyapi-base:44
+RUN skopeo copy docker://docker.io/library/fedora@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c \
+      oci-archive:/cliproxyapi-base.oci.tar:localhost/vegetableos-cliproxyapi-base:45
 COPY image/brand/ /brand/
 RUN sh /brand/render.sh && cd / && sha256sum --check /brand/vej-pod.sha256
 
-# Fedora 44 (current stable); resolved with docker buildx imagetools inspect.
+# Fedora 45 (current stable); resolved with docker buildx imagetools inspect.
 # Exactly one workspace template ships in the image. Supply a verified build or
 # export with `--build-context workspace-template=DIR`; with this empty default
 # the COPY below fails, so an image never ships without it.
 FROM scratch AS workspace-template
 
 # Fedora's Incus packages with the Windows guest restart fix.
-FROM fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80 AS incus-rpms
-ADD --checksum=sha256:9ea643bd88558cfb403b0c3913c8c0d8d4dd022b4550d34319f57cb01a08bdbd \
-    https://kojipkgs.fedoraproject.org/packages/incus/6.23/3.fc44/src/incus-6.23-3.fc44.src.rpm \
+FROM fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c AS incus-rpms
+ADD --checksum=sha256:87ef74784a66aa3d6d4e15a4e4309b5adc94062c4e1a6318c607e9945651396e \
+    https://kojipkgs.fedoraproject.org/packages/incus/6.23/3.fc45/src/incus-6.23-3.fc45.src.rpm \
     /tmp/incus.src.rpm
 COPY image/incus-windows-restart.patch /rpmbuild/SOURCES/
 RUN dnf install -y --setopt=install_weak_deps=False rpm-build patch \
@@ -116,11 +116,11 @@ RUN dnf install -y --setopt=install_weak_deps=False rpm-build patch \
       -e '/^Patch1002:/a Patch1003: incus-windows-restart.patch' /rpmbuild/SPECS/incus.spec \
     && rpmbuild -bb --nocheck --define '_topdir /rpmbuild' --define 'debug_package %{nil}' /rpmbuild/SPECS/incus.spec \
     && mkdir /rpms \
-    && cp /rpmbuild/RPMS/x86_64/incus-6.23-3.fc44.veg1.x86_64.rpm /rpms/incus.rpm \
-    && cp /rpmbuild/RPMS/x86_64/incus-client-6.23-3.fc44.veg1.x86_64.rpm /rpms/incus-client.rpm \
-    && cp /rpmbuild/RPMS/x86_64/incus-agent-6.23-3.fc44.veg1.x86_64.rpm /rpms/incus-agent.rpm
+    && cp /rpmbuild/RPMS/x86_64/incus-6.23-3.fc45.veg1.x86_64.rpm /rpms/incus.rpm \
+    && cp /rpmbuild/RPMS/x86_64/incus-client-6.23-3.fc45.veg1.x86_64.rpm /rpms/incus-client.rpm \
+    && cp /rpmbuild/RPMS/x86_64/incus-agent-6.23-3.fc45.veg1.x86_64.rpm /rpms/incus-agent.rpm
 
-FROM quay.io/fedora/fedora-bootc:44@sha256:c9de7aebe7706924dbd0d541aaef070eb75a61a055007ba65fb4fc9af489c3a2 AS host
+FROM quay.io/fedora/fedora-bootc:45@sha256:24f984db4308f763a7232b4eb2beb908c62b5da01bd07cfc064468e845f090b3 AS host
 LABEL org.opencontainers.image.version="0.1.0-beta"
 RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     --mount=type=bind,from=starship,target=/mnt/starship \
@@ -128,7 +128,10 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     --mount=type=bind,from=incus-rpms,source=/rpms,target=/mnt/incus \
     --mount=type=bind,source=image/restore-caps.sh,target=/mnt/restore-caps.sh \
     # Native VM support is explicit: Incus's weak dependencies must not decide it.
-    dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+    # Windows guests drive this TPM code on the host. Fedora 44 already has these security fixes.
+    dnf install -y --enablerepo=updates-testing --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+      'libtpms >= 0.10.3' \
+    && dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
       /mnt/incus/incus.rpm /mnt/incus/incus-client.rpm /mnt/incus/incus-agent.rpm \
       qemu-kvm-core qemu-img edk2-ovmf swtpm xorriso \
       qemu-audio-spice qemu-char-spice qemu-device-display-virtio-gpu \
@@ -163,6 +166,12 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     && systemctl disable incus.service incus.socket \
     && systemctl disable systemd-homed.service systemd-homed-activate.service \
     && systemctl mask NetworkManager-wait-online.service systemd-homed.service systemd-homed-activate.service \
+    # New in Fedora 45 and unused here. The status screen needs the plain text console.
+    && systemctl disable kmsconvt@.service && systemctl mask kmsconvt@.service && systemctl enable getty@.service \
+    && systemctl mask systemd-report.socket systemd-report-{basic,cgroup,files,sign-plain,sign-tpm2,sign-tsm}.socket \
+      systemd-journalctl-metrics.socket systemd-sysupdate-notify-{bootctl,pcrlock,sysext}.socket \
+      systemd-sysupdate.socket systemd-sysinstall.socket systemd-storage-{block,fs}.socket \
+      systemd-cryptenroll.socket systemd-journalctl.socket \
     # Row 3: no automatic OS updates; upgrades are passkey change sets.
     && systemctl mask bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service \
     # Always-on appliance: nothing may put a node to sleep (lid, keys, idle or tools).
@@ -250,7 +259,7 @@ RUN set -eu; \
     sh /tmp/checks/owner.sh; \
     sh /tmp/checks/template.sh; \
     bash /tmp/checks/console-input.sh; \
-    rm -rf /tmp/checks; \
+    find /tmp -mindepth 1 -delete; \
     bootc container lint --fatal-warnings
 
 # cargo xtask image rechunks this merged tree with Fedora's pinned chunkah.

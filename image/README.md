@@ -1,6 +1,6 @@
 # VegetableOS bootc image
 
-The image extends Fedora 44 bootc, pinned by OCI digest. Fedora packages provide
+The image extends Fedora 45 bootc, pinned by OCI digest. Fedora packages provide
 Incus and its client, LVM2, nftables, Podman (for future quadlets), OpenSSH server,
 jq, dracut-live and systemd-boot-unsigned. cloudflared 2026.10.5-1 is the GitHub release RPM, pinned by SHA-256 and checked
 against Cloudflare's signed RPM (see [Pinned trust](#pinned-trust)). Smokescreen is built statically from commit
@@ -44,7 +44,7 @@ access to the pinned images, GitHub and Fedora repositories.
 Fedora RPM dependencies follow the release repositories; the base, Rust and Go builders,
 Smokescreen commit and cloudflared version are pinned. `systemd-boot-unsigned` follows
 the Fedora release repositories like the other Fedora RPMs; it has no separate version pin. To update the base, resolve
-`docker buildx imagetools inspect quay.io/fedora/fedora-bootc:44` and review the new
+`docker buildx imagetools inspect quay.io/fedora/fedora-bootc:45` and review the new
 digest before replacing it. Fedora deletes base images after some weeks, so a build
 that stops with `fedora-bootc … not found` needs exactly that. A new base brings a
 new kernel, bootc and boot loader: before releasing it, run `cargo xtask itest installer`
@@ -358,8 +358,8 @@ workspace lints and locked dependencies.
 1. `docker save` writes `source-image.tar`; `docker create` and
    `docker export` write `rootfs.tar`. The stopped container is removed even
    if export fails.
-2. A privileged `fedora:44` container, pinned to digest
-   `sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80`,
+2. A privileged `fedora:45` container, pinned to digest
+   `sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c`,
    installs its build tools inside the container. It extracts the exported root,
    restores SELinux labels using the image's own policy, and builds an initramfs
    with `dracut --no-hostonly --add 'dmsquash-live qemu'` in that root.
@@ -500,7 +500,7 @@ containment remains #VOBP2T9; the runtime listener gate is a #VOBP2T6 preconditi
 
 ## SSH overview and operator kit (#VOBP1T13)
 
-The host includes Fedora 44’s `tmux btop jq ripgrep fd-find bat eza fish fastfetch
+The host includes Fedora 45’s `tmux btop jq ripgrep fd-find bat eza fish fastfetch
 fzf zoxide atuin` (`fd-find` provides `fd`), plus pinned Starship and mise binaries.
 
 Mise uses the same `2026.10.22` release as the Ubuntu toolkit and Windows guest
@@ -802,11 +802,8 @@ Personalisation selects the owner username (invoking `USER` when valid, otherwis
 password login is locked and root SSH is disabled. Optional console passwords are
 hashed locally before writing media. See [the owner migration runbook](../docs/owner-user.md).
 
-Fedora 44 repository query on the development bench, 2026-11-03, using the pinned
-`fedora:44` digest from this Containerfile: fish 4.6.0-1.fc44, fzf 0.74.5-1.fc44,
-zoxide 0.9.8-2.fc44, eza 0.23.5-1.fc44, bat 0.26.1-4.fc44 and
-atuin 18.12.1-6.fc44 are packaged. Starship was absent from `dnf info`; retain
-our existing v1.27.0 musl archive, SHA-256
+fish, fzf, zoxide, eza, bat and atuin come from Fedora's own packages. Fedora has no
+Starship, so retain our existing v1.27.0 musl archive, SHA-256
 `10c8eb4cb3b761d9bf59ea828444c2dab36c900b7d69a69e08814b286969df89`,
 ISC licence at `/usr/share/licenses/starship/LICENSE`. No new upstream binary is
 introduced. These RPMs follow the existing distro-package licence policy; the

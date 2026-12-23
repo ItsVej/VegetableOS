@@ -257,7 +257,7 @@ for setting in 'User=veg-hub' 'InaccessiblePaths=-/run/dbus'; do
   grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-hub.service || fail=1
 done
 
-# systemd 259 ignores (with "Invalid syntax") lines it cannot parse; fail the image instead.
+# systemd ignores (with "Invalid syntax") lines it cannot parse; fail the image instead.
 # systemd-analyze leaves /run/systemd/systemd-units-load; bootc lint refuses runtime content.
 had_units_load=0
 [ -e /run/systemd/systemd-units-load ] && had_units_load=1

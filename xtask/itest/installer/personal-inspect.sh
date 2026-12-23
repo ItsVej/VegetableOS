@@ -43,8 +43,8 @@ for attempt in $(seq 1 60); do systemctl is-active --quiet sshd.service && break
 systemctl is-active --quiet sshd.service
 sshd -t
 sshd -T > /run/s9-sshd.txt
-grep -qx 'passwordauthentication no' /run/s9-sshd.txt
-grep -qx 'kbdinteractiveauthentication no' /run/s9-sshd.txt
+grep -qix 'passwordauthentication no' /run/s9-sshd.txt
+grep -qix 'kbdinteractiveauthentication no' /run/s9-sshd.txt
 systemctl start vegetableos-facts.service
 jq -e '.node_role == "hub" and .firstboot == "ok" and .tunnel_access == "acknowledged"' /run/vegetableos/facts.json
 /usr/libexec/vegetableos-overview-facts tunnel

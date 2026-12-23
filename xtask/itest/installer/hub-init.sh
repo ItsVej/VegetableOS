@@ -52,7 +52,7 @@ test "$(stat -Lc %a /var/home/owner/.ssh)" = 700
 matchpathcon -V /var/home/owner/.ssh /var/home/owner/.ssh/authorized_keys
 sshd -t
 systemctl show --property=ExecStart sshd.service
-sshd -T | grep -E '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|authenticationmethods|authorizedkeysfile|authorizedkeyscommand|trustedusercakeys|allowusers|disableforwarding|allowtcpforwarding|allowagentforwarding|x11forwarding|permittunnel) ' > /run/s8-sshd.txt
+sshd -T | grep -iE '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|authenticationmethods|authorizedkeysfile|authorizedkeyscommand|trustedusercakeys|allowusers|disableforwarding|allowtcpforwarding|allowagentforwarding|x11forwarding|permittunnel) ' > /run/s8-sshd.txt
 cat /run/s8-sshd.txt
 systemctl start vegetableos-facts.service
 jq -e '.node_role == "hub" and .esp_editor == "no"' /run/vegetableos/facts.json
