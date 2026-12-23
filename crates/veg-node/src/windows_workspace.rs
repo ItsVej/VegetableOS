@@ -341,6 +341,9 @@ pub(crate) fn lifecycle(start: bool, name: &str) -> Result<Value, String> {
 }
 
 pub(crate) fn running() -> Result<Vec<String>, String> {
+    if !crate::pool::exists() {
+        return Ok(Vec::new());
+    }
     let rows = api("GET", "/instances?recursion=1", None, false)?.ok_or("missing instances")?;
     let mut names = Vec::new();
     for instance in rows.as_array().ok_or("invalid instances")? {
@@ -436,6 +439,7 @@ fn windows_start_refuses_host_mounts_and_network_devices() {
 #[test]
 fn running_pilot_with_drift_can_be_stopped() {
     let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("var/lib/incus/storage-pools/workspaces")).unwrap();
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
     let instance = json!({
         "name":"win11-pilot","type":"virtual-machine","status_code":103,

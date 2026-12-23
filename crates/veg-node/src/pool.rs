@@ -120,6 +120,14 @@ fn reserved(devices: &[Device]) -> Result<&Device, String> {
     }
     Ok(pool)
 }
+/// Whether this machine holds workspaces at all. Small disks install without a pool, and
+/// Incus never starts there.
+pub(crate) fn exists() -> bool {
+    let root = PathBuf::from("/");
+    #[cfg(test)]
+    let root = crate::panic::test_root().unwrap_or(root);
+    root.join("var/lib/incus/storage-pools/workspaces").is_dir()
+}
 fn discover() -> Result<String, String> {
     let snapshot = devices()?;
     let pool = reserved(&snapshot.blockdevices)?;
