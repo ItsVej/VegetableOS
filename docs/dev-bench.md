@@ -118,6 +118,8 @@ cargo xtask itest fleet drill --image=candidate clean-restart
 cargo xtask itest fleet drill --to=candidate update-windows
 # The owner removes machines, and lets one back in; every certificate expired:
 cargo xtask itest fleet drill --image=candidate machine-removed machine-returns
+# These enrol their own fleet: a machine behind NAT, and one inside a Debian PC that `veg machine add` set up.
+cargo xtask itest fleet drill --image=candidate behind-nat pc
 # Three days of random faults, watching for leaks; the same seed repeats the same faults:
 SOAK_HOURS=72 SOAK_SEED=72 cargo xtask itest fleet drill --image=candidate soak
 ```

@@ -220,9 +220,10 @@ systemctl restart vegetableos-fleet-agent.service""", 120)
         if image:
             self.update(image, enrolled=False)
         self.register_passkey()
-        self.allow_owner_api()
-        self.enrol()
-        self.forbid_owner_api()
+        if self.members:
+            self.allow_owner_api()
+            self.enrol()
+            self.forbid_owner_api()
         wait("every machine to report", 240, self.all_fresh, 3)
         log("fleet is enrolled and every machine reports")
 
@@ -274,7 +275,8 @@ systemctl restart vegetableos-hub.service""", 120)
     def forbid_owner_api(self):
         # Not while it runs, and its socket would start it again.
         self.hub.sh("systemctl stop vegetableos-adoption.socket vegetableos-hub.service bench-jwks; "
-                    "umount /usr/bin/veg-hub && rm /run/vegetableos/owner-test-jwks && "
+                    "umount --lazy /usr/bin/veg-hub && "  # The model ingress runs it too.
+                    "rm /run/vegetableos/owner-test-jwks && "
                     "systemctl start vegetableos-adoption.socket vegetableos-hub.service", 120)
         self.cookie = None
 
@@ -302,22 +304,29 @@ systemctl restart vegetableos-hub.service""", 120)
                      {"id": options["id"], "assertion": self.owner.sign(options["publicKey"]["challenge"])})
         return self.request("GET", "/owner/status")
 
-    def enrol(self, vms=None):
-        vms = vms or self.members
+    def waiting(self):
+        """Machines that proved the join secret and wait for the owner."""
+        machines = self.request("GET", "/owner/adoption")
+        machines = machines.get("machines", machines) if isinstance(machines, dict) else machines
+        return [m for m in machines if m["state"] == "Awaiting approval"]
 
-        def waiting():
-            machines = self.request("GET", "/owner/adoption")
-            machines = machines.get("machines", machines) if isinstance(machines, dict) else machines
-            ready = [m for m in machines if m["state"] == "Awaiting approval"]
-            return ready if len(ready) == len(vms) else None
-        machines, waited = wait("members to ask to join", 420, waiting, 3)
-        log(f"{len(machines)} members asked to join after {waited:.0f}s")
-        names = {m["fingerprint"]: f"node-{i}" for i, m in enumerate(machines, vms[0].index)}
+    def adopt(self, names):
+        """The owner approves machines by fingerprint."""
         batch = self.request("POST", "/owner/adoption/prepare", {"machines": names})
         result = self.request("POST", "/owner/adoption/deliver", {
             "id": bytes(batch["operation"]["id"]).hex(), "codes": {},
             "assertion": self.owner.approve(batch["digest"])})
         log(f"approved with the passkey: {[r['status'] for r in result['results'].values()]}")
+
+    def enrol(self, vms=None):
+        vms = vms or self.members
+
+        def everyone():
+            ready = self.waiting()
+            return ready if len(ready) == len(vms) else None
+        machines, waited = wait("members to ask to join", 420, everyone, 3)
+        log(f"{len(machines)} members asked to join after {waited:.0f}s")
+        self.adopt({m["fingerprint"]: f"node-{i}" for i, m in enumerate(machines, vms[0].index)})
 
     # What the hub knows
 

@@ -1,0 +1,19 @@
+# The bench with an ordinary Debian PC in it, for the drill that adds a PC someone keeps using.
+ARG BENCH=vegetableos-itest:fleet
+FROM debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS pc
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    linux-image-amd64 systemd-sysv systemd-resolved dbus openssh-server sudo iproute2 iptables python3 procps kmod \
+    qemu-system-x86 ovmf nftables curl \
+    && apt-get clean
+RUN printf '[Match]\nName=en*\n[Network]\nDHCP=ipv4\n' >/etc/systemd/network/lan.network \
+    && systemctl enable systemd-networkd systemd-resolved ssh \
+    && useradd -m -s /bin/bash owner && install -d -m 700 -o owner -g owner /home/owner/.ssh \
+    && echo 'owner ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/owner \
+    && echo 'letters, photos and keys' >/home/owner/private && chown owner:owner /home/owner/private \
+    && echo '/dev/vdb /srv/release ext4 ro 0 0' >/etc/fstab && mkdir /srv/release
+
+FROM $BENCH
+COPY --from=pc / /pc/
+RUN mv /pc/boot/vmlinuz-* /pc.kernel && mv /pc/boot/initrd.img-* /pc.initrd \
+    && mkdir -p /pc/dev /pc/proc /pc/sys /pc/run && ln -sf ../run/systemd/resolve/stub-resolv.conf /pc/etc/resolv.conf \
+    && echo pc >/pc/etc/hostname && echo '127.0.0.1 localhost pc' >/pc/etc/hosts

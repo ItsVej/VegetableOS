@@ -3,6 +3,8 @@ use super::{directory, execute, iso_path, lock, output, validate_iso_args, works
 use std::{fs, path::Path, process::Command};
 
 const IMAGE: &str = "vegetableos-itest:fleet";
+/// The same, with a Debian PC for the drill that adds one.
+const PC_IMAGE: &str = "vegetableos-itest:fleet-pc";
 const BUILDER: &str = "vegetableos-itest:fleet-builder";
 const USAGE: &str = "usage: cargo xtask itest fleet create [--iso <path>]
        cargo xtask itest fleet image <name> <docker tag> [--iso <path>]
@@ -12,7 +14,7 @@ const USAGE: &str = "usage: cargo xtask itest fleet create [--iso <path>]
   create  Install three machines from one stick and enrol them. Drills use throwaway copies.
           Run it from the checkout of the last release to start drills from there.
   image   Export an image, such as veg:dev from `cargo xtask image`, as an update for the fleet.
-          The hub-rebuilt drill also needs its ISO, from `cargo xtask iso`.
+          The hub-rebuilt and pc drills also need its ISO, from `cargo xtask iso`.
   drill   Break the fleet and watch it recover. --image updates it first.
           Update drills offer --to as a signed release, or --image again without it.
           Drills are the functions in xtask/itest/fleet/drills.py.
@@ -32,6 +34,7 @@ fn owner() -> Result<String, String> {
     ))
 }
 fn bench(root: &Path, out: &Path, args: &[String]) -> Result<(), String> {
+    let pc = args.iter().any(|a| a == "pc");
     let mount = |from: &Path, to: &str| format!("type=bind,src={},dst={to}", from.display());
     execute(
         Command::new("docker")
@@ -61,7 +64,11 @@ fn bench(root: &Path, out: &Path, args: &[String]) -> Result<(), String> {
                     mount(&root.join("xtask/itest/fleet"), "/suite")
                 ),
             ])
-            .args([IMAGE, "python3", "/suite/bench.py"])
+            .args([
+                if pc { PC_IMAGE } else { IMAGE },
+                "python3",
+                "/suite/bench.py",
+            ])
             .args(args),
     )
 }
@@ -232,6 +239,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
         ],
         &root,
     )?;
+    if args.iter().any(|a| a == "pc") {
+        docker(
+            &[
+                "build",
+                "-q",
+                "-t",
+                PC_IMAGE,
+                "-f",
+                "xtask/itest/fleet/Containerfile.pc",
+                "xtask/itest/fleet",
+            ],
+            &root,
+        )?;
+    }
     match args[0].as_str() {
         "create" => create(&root, &out, &args[1..]),
         "image" => export(&root, &out, &args[1], &args[2], &args[3..]),

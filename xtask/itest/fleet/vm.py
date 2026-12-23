@@ -40,7 +40,8 @@ def lan_up():
     run("ip", "link", "set", "br0", "up")
     return subprocess.Popen(
         ["dnsmasq", "--keep-in-foreground", "--user=root", "--interface=br0", "--bind-interfaces",
-         "--no-resolv", "--no-hosts", f"--address=/{PUSH_SERVICE}/{LAN}.1", f"--dhcp-range={LAN}.50,{LAN}.99,12h",
+         "--no-resolv", "--no-hosts", f"--address=/{PUSH_SERVICE}/{LAN}.1", f"--address=/pool.ntp.org/{LAN}.1",
+         f"--dhcp-range={LAN}.50,{LAN}.99,12h",
          "--dhcp-leasefile=/run/bench/leases", "--log-facility=/run/bench/dnsmasq.log",
          *[f"--dhcp-host=52:54:00:77:00:{n:02x},{LAN}.{n}" for n in range(10, 20)]])
 
@@ -433,8 +434,9 @@ class Files:
         with tarfile.open(fileobj=layer, mode="w") as tar:
             for path, text in files.items():
                 entry = tarfile.TarInfo(path)
-                entry.size, entry.mode, entry.mtime = len(text), 0o755, int(time.time())
-                tar.addfile(entry, io.BytesIO(text.encode()))
+                data = text if isinstance(text, bytes) else text.encode()
+                entry.size, entry.mode, entry.mtime = len(data), 0o755, int(time.time())
+                tar.addfile(entry, io.BytesIO(data))
         _, manifest = self.manifest(image)
         config = json.loads((layout / "blobs" / manifest["config"]["digest"].replace(":", "/")).read_text())
         blob = add(layer.getvalue())

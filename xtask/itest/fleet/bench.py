@@ -66,14 +66,15 @@ def drill(name, image=None, target=None):
     work = WORK / "drills" / f"{name}-{image or 'base'}"
     work.mkdir(parents=True, exist_ok=True)
     members = drills.NEW.get(name)  # Machines that have never started, instead of an enrolled fleet.
-    fleet = Fleet(work, members) if members else Fleet.from_base(WORK / "base", work)
+    new = members is not None
+    fleet = Fleet(work, members) if new else Fleet.from_base(WORK / "base", work)
     started, record = time.time(), {"drill": name, "image": image or "base", "started": time.strftime("%FT%TZ", time.gmtime())}
     try:
         # Every other drill tests the image that the machines run.
         fleet.target = target or image if name.startswith("update") else image
         if fleet.target:
             record["digest"] = fleet.files.digest(fleet.target)
-        if not members:
+        if not new:
             fleet.start()
             if image:
                 fleet.update(image)
