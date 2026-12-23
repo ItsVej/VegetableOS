@@ -4,6 +4,9 @@ use rustls::{RootCertStore, ServerConfig, pki_types::CertificateDer};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+/// Member leaves carry exactly one name: their node ID under this domain.
+const NODE_DOMAIN: &str = ".nodes.vegetableos.invalid";
+
 /// Host-only material. Never derive Debug: this contains private keys.
 #[allow(missing_debug_implementations)] // Private keys must never be formatted.
 #[derive(Serialize, Deserialize, zeroize::ZeroizeOnDrop)]
@@ -56,10 +59,13 @@ impl FleetTls {
     /// # Errors
     /// Invalid CA or identity fails closed.
     pub fn renew_node_leaves(&mut self) -> Result<(), String> {
-        self.issue_named_leaves(
-            time::OffsetDateTime::now_utc(),
-            &format!("{}.nodes.vegetableos.invalid", self.node_id),
-        )
+        self.issue_node_leaves(time::OffsetDateTime::now_utc())
+    }
+    /// `renew_node_leaves` as of a given moment, so tests can hold an aged credential.
+    /// # Errors
+    /// Invalid CA or identity fails closed.
+    pub fn issue_node_leaves(&mut self, now: time::OffsetDateTime) -> Result<(), String> {
+        self.issue_named_leaves(now, &format!("{}{NODE_DOMAIN}", self.node_id))
     }
     fn issue_leaves(&mut self, now: time::OffsetDateTime) -> Result<(), String> {
         self.issue_named_leaves(now, "veg-hub.local")
@@ -85,7 +91,7 @@ impl FleetTls {
         let client_key = KeyPair::generate().map_err(error)?;
         let mut client = leaf_params(&self.node_id, now, ca_expiry)?;
         client.subject_alt_names =
-            CertificateParams::new(vec![format!("{}.nodes.vegetableos.invalid", self.node_id)])
+            CertificateParams::new(vec![format!("{}{NODE_DOMAIN}", self.node_id)])
                 .map_err(error)?
                 .subject_alt_names;
         client.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
@@ -148,8 +154,51 @@ impl ServingTls {
     }
 }
 fn leaves_need_renewal(server: &[u8], client: &[u8]) -> Result<bool, String> {
-    let deadline = time::OffsetDateTime::now_utc() + time::Duration::days(30);
-    Ok(expires_at(server)? <= deadline || expires_at(client)? <= deadline)
+    Ok(leaf_needs_renewal(server)? || leaf_needs_renewal(client)?)
+}
+/// Whether a leaf is in the last 30 of its 90 days.
+/// # Errors
+/// Malformed certificates are rejected.
+pub fn leaf_needs_renewal(der: &[u8]) -> Result<bool, String> {
+    Ok(expires_at(der)? <= time::OffsetDateTime::now_utc() + time::Duration::days(30))
+}
+/// The member a client leaf names, and when it was issued.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MemberLeaf {
+    pub node_id: String,
+    pub issued: i64,
+    pub expires: i64,
+}
+/// Read a member's client leaf. This checks its shape only: the caller must already know
+/// that the fleet CA signed it, from the TLS handshake or from its own records.
+/// # Errors
+/// Refuses anything but a client leaf naming exactly one member.
+pub fn member_leaf(der: &[u8]) -> Result<MemberLeaf, String> {
+    use x509_parser::extensions::GeneralName;
+    let (rest, cert) = x509_parser::parse_x509_certificate(der).map_err(error)?;
+    let usage = cert
+        .extended_key_usage()
+        .map_err(error)?
+        .ok_or_else(|| error("usage"))?;
+    let names = cert
+        .subject_alternative_name()
+        .map_err(error)?
+        .ok_or_else(|| error("name"))?;
+    let [GeneralName::DNSName(name)] = names.value.general_names.as_slice() else {
+        return Err(error("name"));
+    };
+    let node_id = name
+        .strip_suffix(NODE_DOMAIN)
+        .filter(|id| crate::validation::valid_team(id))
+        .ok_or_else(|| error("name"))?;
+    if !rest.is_empty() || !usage.value.client_auth || usage.value.server_auth {
+        return Err(error("usage"));
+    }
+    Ok(MemberLeaf {
+        node_id: node_id.into(),
+        issued: cert.validity().not_before.timestamp(),
+        expires: cert.validity().not_after.timestamp(),
+    })
 }
 fn expires_at(der: &[u8]) -> Result<time::OffsetDateTime, String> {
     let (rest, cert) = x509_parser::parse_x509_certificate(der).map_err(error)?;
@@ -313,6 +362,25 @@ mod tests {
             assert!(!fleet.serving().needs_renewal().unwrap());
             assert!(handshake(&fleet, Some(&fleet), false));
         }
+    }
+    #[test]
+    fn member_leaf_names_one_member_and_refuses_other_leaves() {
+        let mut fleet = FleetTls::generate("veg-node-01").unwrap();
+        fleet
+            .issue_node_leaves(time::OffsetDateTime::from_unix_timestamp(2_000_000_000).unwrap())
+            .unwrap();
+        assert_eq!(
+            member_leaf(&fleet.client).unwrap(),
+            MemberLeaf {
+                node_id: "veg-node-01".into(),
+                issued: 2_000_000_000 - 300,
+                expires: 2_000_000_000 + 90 * 86400,
+            }
+        );
+        // A server leaf, the CA, and trailing bytes identify nobody.
+        assert!(member_leaf(&fleet.server).is_err());
+        assert!(member_leaf(&fleet.ca).is_err());
+        assert!(member_leaf(&[fleet.client.as_slice(), &[0]].concat()).is_err());
     }
     #[test]
     fn tls_requires_current_fleet_client_and_tls13() {

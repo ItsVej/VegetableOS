@@ -1564,3 +1564,173 @@ async fn revocation_check_never_strands_the_inbox_lock() {
     assert!(answered.await.is_ok(), "the hub inbox lock is stranded");
     serve.abort();
 }
+
+/// One request over the real node listener. `None` means the hub closed the connection unanswered.
+async fn as_member(
+    address: std::net::SocketAddr,
+    credential: &veg_common::tls::FleetTls,
+    route: &str,
+) -> Option<(u16, Value)> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut roots = tokio_rustls::rustls::RootCertStore::empty();
+    roots.add(credential.ca.clone().into()).unwrap();
+    let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(Arc::new(
+        tokio_rustls::rustls::crypto::ring::default_provider(),
+    ))
+    .with_protocol_versions(&[&tokio_rustls::rustls::version::TLS13])
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_client_auth_cert(
+        vec![credential.client.clone().into()],
+        tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(credential.client_key.clone())
+            .into(),
+    )
+    .unwrap();
+    let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+    let mut stream = tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect("veg-hub.local".try_into().unwrap(), socket)
+        .await
+        .ok()?;
+    let request = format!(
+        "POST /nodes/{}/{route} HTTP/1.1\r\nHost: veg-hub.local\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}",
+        credential.node_id
+    );
+    stream.write_all(request.as_bytes()).await.ok()?;
+    let mut response = Vec::new();
+    let _ = stream.read_to_end(&mut response).await;
+    let text = String::from_utf8(response).unwrap();
+    let status = text.split(' ').nth(1)?.parse().unwrap();
+    let body = text.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+    Some((status, serde_json::from_str(body).unwrap_or(Value::Null)))
+}
+
+/// A hub serving nodes, and one member whose certificate is `age` days old.
+async fn serving_member(
+    path: &Path,
+    age: i64,
+) -> (Shared, std::net::SocketAddr, veg_common::tls::FleetTls) {
+    let h = hub(path);
+    let machine = machine(41);
+    let mut credential: veg_common::tls::FleetTls =
+        serde_json::from_value(serde_json::to_value(&h.lock().unwrap().tls).unwrap()).unwrap();
+    credential.node_id = format!("node-{}", &machine.fingerprint[..58]);
+    credential
+        .issue_node_leaves(time::OffsetDateTime::now_utc() - time::Duration::days(age))
+        .unwrap();
+    h.lock()
+        .unwrap()
+        .db
+        .execute(
+            "INSERT INTO machines(fingerprint,record,client) VALUES(?,?,?)",
+            params![
+                machine.fingerprint,
+                serde_json::to_string(&machine).unwrap(),
+                credential.client
+            ],
+        )
+        .unwrap();
+    let tls = Arc::new(h.lock().unwrap().tls.serving());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls.server_config().unwrap()));
+    let inbox = Arc::new(tokio::sync::Mutex::new(crate::nodeapi::Inbox {
+        adoption: Some(h.clone()),
+        ..Default::default()
+    }));
+    tokio::spawn(async move {
+        crate::serve_nodes(listener, acceptor, tls, inbox, Duration::from_secs(3600))
+            .await
+            .unwrap();
+    });
+    (h, address, credential)
+}
+
+#[tokio::test]
+async fn member_renews_its_own_certificate_and_keeps_the_old_one_until_it_expires() {
+    let (h, address, old) = serving_member(Path::new(":memory:"), 61).await;
+    let (status, issued) = as_member(address, &old, "renew").await.unwrap();
+    assert_eq!(status, 200);
+    let mut renewed: veg_common::tls::FleetTls =
+        serde_json::from_value(serde_json::to_value(&old).unwrap()).unwrap();
+    renewed.client = serde_json::from_value(issued["client"].clone()).unwrap();
+    renewed.client_key = serde_json::from_value(issued["client_key"].clone()).unwrap();
+    assert_eq!(issued["node_id"], old.node_id);
+    assert!(issued.get("ca_key").is_none());
+
+    // The reply may be lost, or the member rolled back or restored: both certificates work.
+    assert_eq!(as_member(address, &old, "telemetry").await.unwrap().0, 204);
+    assert_eq!(as_member(address, &old, "renew").await.unwrap().0, 429);
+    assert_eq!(
+        as_member(address, &renewed, "telemetry").await.unwrap().0,
+        204
+    );
+    assert_eq!(
+        h.lock().unwrap().member(&old.node_id).unwrap().1,
+        renewed.client
+    );
+    assert_eq!(as_member(address, &old, "telemetry").await.unwrap().0, 204);
+    assert_eq!(
+        h.lock().unwrap().member(&old.node_id).unwrap().1,
+        renewed.client,
+        "an older certificate never replaces the pinned one"
+    );
+    // Otherwise a stolen copy of a replaced certificate could renew itself forever.
+    h.lock().unwrap().renewals.clear();
+    assert_eq!(as_member(address, &old, "renew").await.unwrap().0, 403);
+    assert_eq!(as_member(address, &renewed, "renew").await.unwrap().0, 200);
+
+    // A machine the owner removed cannot return with either certificate.
+    h.lock()
+        .unwrap()
+        .db
+        .execute("UPDATE machines SET client=NULL", [])
+        .unwrap();
+    assert!(as_member(address, &renewed, "telemetry").await.is_none());
+    assert!(as_member(address, &old, "telemetry").await.is_none());
+}
+
+#[tokio::test]
+async fn restored_hub_accepts_members_that_renewed_after_the_backup() {
+    let (h, address, backed_up) = serving_member(Path::new(":memory:"), 40).await;
+    let reissue = |age| {
+        let mut credential: veg_common::tls::FleetTls =
+            serde_json::from_value(serde_json::to_value(&backed_up).unwrap()).unwrap();
+        credential
+            .issue_node_leaves(time::OffsetDateTime::now_utc() - time::Duration::days(age))
+            .unwrap();
+        credential
+    };
+    let newer = reissue(5);
+    let earlier_adoption = reissue(41);
+    assert!(
+        as_member(address, &earlier_adoption, "telemetry")
+            .await
+            .is_none()
+    );
+    assert_eq!(
+        as_member(address, &newer, "telemetry").await.unwrap().0,
+        204
+    );
+    // Renewing does not move the line: this adoption's certificates count, earlier ones never.
+    assert_eq!(
+        as_member(address, &reissue(20), "telemetry")
+            .await
+            .unwrap()
+            .0,
+        204
+    );
+    assert!(
+        as_member(address, &earlier_adoption, "telemetry")
+            .await
+            .is_none()
+    );
+    // A certificate names one machine; it cannot be used for an unknown one.
+    let mut stranger = reissue(1);
+    stranger.node_id = format!("node-{}", "ab".repeat(29));
+    stranger.renew_node_leaves().unwrap();
+    assert!(as_member(address, &stranger, "telemetry").await.is_none());
+    assert_eq!(
+        h.lock().unwrap().member(&backed_up.node_id).unwrap().1,
+        newer.client
+    );
+}

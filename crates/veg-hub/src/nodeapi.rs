@@ -51,6 +51,7 @@ pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>
             )
             .route("/nodes/{id}/telemetry", post(telemetry))
             .route("/nodes/{id}/control", post(control))
+            .route("/nodes/{id}/renew", post(renew))
             .route("/nodes/{id}/shell", post(shell))
             .route(
                 "/nodes/{id}/desktop",
@@ -176,6 +177,23 @@ async fn control(
         &reply,
     ))
     .into_response()
+}
+/// The certificate this connection was opened with.
+#[derive(Clone, Debug)]
+pub(crate) struct Presented(pub(crate) Arc<[u8]>);
+/// A member's next certificate. Adopted machines only: the hub renews its own at startup.
+async fn renew(
+    State(c): State<Connection>,
+    axum::Extension(presented): axum::Extension<Presented>,
+    Path(id): Path<String>,
+) -> Result<axum::Json<serde_json::Value>, StatusCode> {
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let adoption = c.inbox.lock().await.adoption.clone();
+    let hub = adoption.ok_or(StatusCode::NOT_FOUND)?;
+    let issued = crate::adopt::renew(hub, &id, &presented.0).await?;
+    Ok(axum::Json(issued))
 }
 async fn telemetry(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
     submit(c, id, body, false).await
