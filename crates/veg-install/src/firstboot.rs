@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 
 pub const PENDING: &str = "var/lib/vegetableos/firstboot.toml";
 pub const RESULT: &str = "var/lib/vegetableos/firstboot-result";
+const INTERRUPTED: &str = "failed:interrupted\n";
 pub const ACCESS_CHECK_COMMAND: &str = "install -o root -g root -m 0600 /etc/cloudflared/config.yml /etc/cloudflared/ACCESS-POLICY-VERIFIED";
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -85,6 +86,10 @@ fn cleanup_staging(root: &Path) -> std::io::Result<()> {
         ));
         no_symlink_ancestors(&pending)?;
         remove_stale(&pending)?;
+    }
+    // A useradd that lost power leaves these, and nothing else edits accounts this early.
+    for name in ["passwd", "shadow", "group", "gshadow", "subuid", "subgid"] {
+        remove_stale(&root.join(format!("etc/{name}.lock")))?;
     }
     let identity = root.join("etc/vegetableos/operator-access.pending.json");
     no_symlink_ancestors(&identity)?;
@@ -319,8 +324,36 @@ fn apply(
     Ok(())
 }
 
-/// Run at most once, including after interruption. No retry can silently widen
-/// partially applied state. Interrupted runs are recorded as failed and cleaned.
+/// Destroy the secrets but keep the transport present, so the remote access gate stays
+/// closed; a later boot records a failure.
+fn empty_transport(pending: &Path) -> Result<()> {
+    if !fs::symlink_metadata(pending).is_ok_and(|m| m.is_file()) {
+        return Err("cleanup");
+    }
+    rustix::fs::open(
+        pending,
+        OFlags::WRONLY | OFlags::TRUNC | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(std::io::Error::from)
+    .and_then(|fd| File::from(fd).sync_all())
+    .map_err(|_| "cleanup")
+}
+/// Let neighbours find a hub: the last step of setting one up.
+fn publish_discovery(root: &Path) -> Result<()> {
+    let path = root.join(crate::fleet::DISCOVERY);
+    if !path.exists() {
+        return Ok(());
+    }
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644))
+        .and_then(|()| File::open(&path)?.sync_all())
+        .map_err(|_| "fleet-public")
+}
+
+/// Run to a recorded result once. A run cut short by power loss starts again from
+/// the same config on the next boot: every step replaces its own destination, and
+/// remote access stays closed until the result is `ok`. A step that failed is final,
+/// so no retry can silently widen partially applied state.
 /// # Errors
 /// Returns only static step identifiers; never parser or command output.
 pub fn consume(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) -> Result<()> {
@@ -329,35 +362,26 @@ pub fn consume(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) ->
     // The installer's handoff may have lost power before its rename; the unit
     // also starts when only this temp exists (see vegetableos-firstboot.service).
     remove_stale(&pending.with_extension("pending")).map_err(|_| "cleanup")?;
-    if result.exists() {
-        if pending.exists() {
-            fs::remove_file(pending).map_err(|_| "cleanup")?;
-        }
-        if fs::read_to_string(&result).is_ok_and(|s| s == "ok\n") {
-            return Ok(());
+    let resumed = result.exists();
+    if resumed {
+        let status = fs::read_to_string(&result).unwrap_or_default();
+        if status == "ok\n" {
+            return remove_stale(&pending).map_err(|_| "cleanup");
         }
         // Only failed or interrupted runs can leave private staging copies.
         cleanup_staging(root).map_err(|_| "cleanup")?;
-        return Err("interrupted");
+        if status != INTERRUPTED || !pending.exists() {
+            remove_stale(&pending).map_err(|_| "cleanup")?;
+            return Err("interrupted");
+        }
+        eprintln!("VegetableOS: setup was cut short; starting it again");
     }
     if !pending.exists() {
         return Ok(());
     }
-    // Durable intent precedes all effects. On power loss this remains failed.
-    if private_write(&result, "failed:interrupted\n").is_err() {
-        // Destroy the secrets but keep the transport present, so the remote
-        // access gate stays closed; a later boot records a failure.
-        if !fs::symlink_metadata(&pending).is_ok_and(|m| m.is_file()) {
-            return Err("cleanup");
-        }
-        rustix::fs::open(
-            &pending,
-            OFlags::WRONLY | OFlags::TRUNC | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(std::io::Error::from)
-        .and_then(|fd| File::from(fd).sync_all())
-        .map_err(|_| "cleanup")?;
+    // Durable intent precedes all effects, so a half-applied setup never looks finished.
+    if !resumed && private_write(&result, INTERRUPTED).is_err() {
+        empty_transport(&pending)?;
         return Err("result");
     }
     let applied = (|| {
@@ -380,11 +404,14 @@ pub fn consume(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) ->
             let config = InstallConfig::parse(&text).map_err(|_| "config")?;
             apply(&config, root, &mut run)
         }
+        .and_then(|()| publish_discovery(root))
     })();
-    // Always destroy the transport copy, including malformed and failed configs.
-    let applied = fs::remove_file(&pending)
-        .map_err(|_| "cleanup")
-        .and(applied);
+    let status = match &applied {
+        Ok(()) => "ok".into(),
+        Err(step) => format!("failed:{step}"),
+    };
+    // The result comes first: losing power, or the write, must not lose the config as well.
+    let recorded = private_write(&result, &format!("{status}\n"));
     if applied.is_err() {
         // Disable remote entry points after a partial hub transaction.
         let _ = run("systemctl", &["disable", "vegetableos-cloudflared.service"]);
@@ -398,21 +425,14 @@ pub fn consume(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) ->
             ],
         );
     }
-    let status = match &applied {
-        Ok(()) => "ok".into(),
-        Err(step) => format!("failed:{step}"),
-    };
-    private_write(&result, &format!("{status}\n")).map_err(|_| "result")?;
-    if applied.is_ok() && root.join(crate::fleet::DISCOVERY).exists() {
-        fs::set_permissions(
-            root.join(crate::fleet::DISCOVERY),
-            fs::Permissions::from_mode(0o644),
-        )
-        .map_err(|_| "fleet-public")?;
-        File::open(root.join(crate::fleet::DISCOVERY))
-            .and_then(|f| f.sync_all())
-            .map_err(|_| "fleet-public")?;
+    if recorded.is_err() {
+        if applied.is_err() {
+            empty_transport(&pending)?;
+        }
+        return Err("result");
     }
+    // Always destroy the transport copy, including malformed and failed configs.
+    fs::remove_file(&pending).map_err(|_| "cleanup")?;
     applied
 }
 

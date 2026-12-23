@@ -43,13 +43,14 @@ keeps DHCP. Hubs use the same `veg-node init --hub` hardening as manual setup;
 nodes retain a 0600 adoption JSON for Phase 8, without performing adoption.
 The carried config is deleted on both success and handled failure. A durable
 result records `firstboot: ok` or `firstboot: failed:<step>` in the console and
-overview. Interrupted runs retain `failed:interrupted`; configuration steps never
-retry automatically. SSH and the tunnel refuse to start while setup is incomplete
+overview. If power is lost during first boot, setup starts again from the same
+config on the next boot. A step that fails is final and never retries
+automatically. SSH and the tunnel refuse to start while setup is incomplete
 or failed, including after reboot. Repair a failed installation from the local
 console or rebuild the personal media; changing the result file is an owner
 operation, not an automated retry. Power loss during the installer's handoff or
-first boot can leave a private copy until the next boot, which deletes it; keep
-the installed disk physically secure too.
+first boot can leave a private copy until the next boot, which uses or deletes
+it; keep the installed disk physically secure too.
 
 **Automatic remote access:** owner-side setup verifies Access and records the SHA-256
 of the shared tunnel renderer's exact bytes. Firstboot compares the generated file,

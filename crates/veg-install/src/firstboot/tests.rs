@@ -129,13 +129,61 @@ fn invalid_and_interrupted_configs_are_consumed() {
     let dir = prepare("FAKE-secret-invalid-toml");
     assert_eq!(consume(dir.path(), |_, _| Ok(())), Err("config"));
     assert!(!dir.path().join(PENDING).exists());
+    // A step that failed is final even if its config could not be deleted.
     let dir = prepare(CONFIG);
-    private_write(&dir.path().join(RESULT), "failed:interrupted\n").unwrap();
+    private_write(&dir.path().join(RESULT), "failed:hub-init\n").unwrap();
     assert_eq!(
-        consume(dir.path(), |_, _| panic!("interrupted")),
+        consume(dir.path(), |_, _| panic!("must not reapply")),
         Err("interrupted")
     );
     assert!(!dir.path().join(PENDING).exists());
+    // So is an interruption whose config is gone: there is nothing left to apply.
+    let dir = tempfile::tempdir().unwrap();
+    private_write(&dir.path().join(RESULT), "failed:interrupted\n").unwrap();
+    assert_eq!(
+        consume(dir.path(), |_, _| panic!("must not reapply")),
+        Err("interrupted")
+    );
+}
+/// Cut power before every command the setup runs, then boot again.
+#[test]
+fn power_loss_at_any_step_finishes_on_the_next_boot() {
+    let mut steps = 0;
+    consume(prepare(CONFIG).path(), |_, _| {
+        steps += 1;
+        Ok(())
+    })
+    .unwrap();
+    assert!(steps > 5);
+    for cut in 1..=steps {
+        let dir = prepare(CONFIG);
+        let mut step = 0;
+        let power = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            consume(dir.path(), |_, _| {
+                step += 1;
+                if step == cut {
+                    std::panic::resume_unwind(Box::new("power lost"));
+                }
+                Ok(())
+            })
+        }));
+        assert!(power.is_err());
+        assert_eq!(
+            fs::read_to_string(dir.path().join(RESULT)).unwrap(),
+            "failed:interrupted\n",
+            "remote access stays closed until setup finishes"
+        );
+        let mut again = 0;
+        consume(dir.path(), |_, _| {
+            again += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(again, steps, "cut before command {cut}");
+        assert_eq!(fs::read_to_string(dir.path().join(RESULT)).unwrap(), "ok\n");
+        assert!(!dir.path().join(PENDING).exists());
+        assert_public_modes(dir.path());
+    }
 }
 fn assert_public_modes(root: &Path) {
     for (p, mode) in [
@@ -267,6 +315,33 @@ fn intent_write_failure_destroys_secrets_but_keeps_the_gate_closed() {
         "failed:config\n"
     );
 }
+/// A full disk may refuse the final result. The config must survive to try again.
+#[test]
+fn unrecorded_success_is_applied_again() {
+    let dir = prepare(CONFIG);
+    let blocker = dir.path().join(RESULT).with_extension("pending");
+    let mut full = false;
+    assert_eq!(
+        consume(dir.path(), |_, _| {
+            if !std::mem::replace(&mut full, true) {
+                fs::create_dir(&blocker).unwrap();
+            }
+            Ok(())
+        }),
+        Err("result")
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join(PENDING)).unwrap(),
+        CONFIG
+    );
+    fs::remove_dir(blocker).unwrap();
+    // Locks that a useradd cut short would leave behind do not get in the way.
+    fs::write(dir.path().join("etc/passwd.lock"), "1").unwrap();
+    consume(dir.path(), |_, _| Ok(())).unwrap();
+    assert!(!dir.path().join("etc/passwd.lock").exists());
+    assert_eq!(fs::read_to_string(dir.path().join(RESULT)).unwrap(), "ok\n");
+    assert!(!dir.path().join(PENDING).exists());
+}
 #[test]
 fn stale_installer_handoff_temp_is_removed() {
     let dir = tempfile::tempdir().unwrap();
@@ -287,9 +362,9 @@ fn private_write_rejects_a_symlinked_ancestor() {
     assert!(!outside.path().join("cloudflared").exists());
 }
 #[test]
-fn interrupted_boot_removes_private_destination_temps_without_retry() {
+fn failed_setup_removes_private_destination_temps_without_retry() {
     let dir = prepare(CONFIG);
-    private_write(&dir.path().join(RESULT), "failed:interrupted\n").unwrap();
+    private_write(&dir.path().join(RESULT), "failed:hub-init\n").unwrap();
     let temp = dir
         .path()
         .join("etc/cloudflared/00000000-0000-0000-0000-000000000000.pending");
@@ -431,7 +506,7 @@ fn machine_identity_retry_and_tampered_handoff_fail_closed() {
 }
 
 #[test]
-fn interrupted_fleet_handoff_removes_every_staging_destination_without_reapply() {
+fn failed_fleet_handoff_removes_every_staging_destination_without_reapply() {
     for relative in [
         crate::fleet::STATE,
         crate::fleet::PRIVATE_KEY,
@@ -439,7 +514,7 @@ fn interrupted_fleet_handoff_removes_every_staging_destination_without_reapply()
         crate::fleet::DISCOVERY,
     ] {
         let dir = prepare(CONFIG);
-        private_write(&dir.path().join(RESULT), "failed:interrupted\n").unwrap();
+        private_write(&dir.path().join(RESULT), "failed:fleet-state\n").unwrap();
         let dest = dir.path().join(relative);
         fs::create_dir_all(dest.parent().unwrap()).unwrap();
         fs::write(&dest, "FAKE-published").unwrap();

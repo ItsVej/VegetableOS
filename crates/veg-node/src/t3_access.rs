@@ -158,7 +158,9 @@ fn configure_with(
     mut run: impl FnMut(&str, &[&str]) -> Result<String, String>,
     mut write: impl FnMut(&str, &str) -> Result<(), String>,
 ) -> Result<(), String> {
-    if run("/usr/bin/id", &["-u", "veg-jump"]).is_err() {
+    // The group is the last thing useradd saves, so without one losing power cut it short.
+    if run("/usr/bin/id", &["-gn", "veg-jump"]).is_err() {
+        let _ = run("/usr/sbin/userdel", &["veg-jump"]);
         run(
             "/usr/sbin/useradd",
             &[
