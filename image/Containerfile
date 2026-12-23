@@ -34,6 +34,7 @@ COPY templates/ubuntu-26.04/pi-launch.py templates/ubuntu-26.04/pi-launch.py
 COPY templates/ubuntu-26.04/workspace-ssh.py templates/ubuntu-26.04/workspace-ssh.py
 COPY templates/ubuntu-26.04/ssh-connect.py templates/ubuntu-26.04/ssh-connect.py
 COPY templates/ubuntu-26.04/github_known_hosts templates/ubuntu-26.04/github_known_hosts
+COPY templates/ubuntu-26.04/restart-after-crash.sh templates/ubuntu-26.04/restart-after-crash.sh
 COPY templates/ubuntu-26.04/t3-provision.sh templates/ubuntu-26.04/t3-provision.sh
 COPY templates/ubuntu-26.04/t3-provider-settings.py templates/ubuntu-26.04/t3-provider-settings.py
 COPY templates/ubuntu-26.04/t3-connect.sh templates/ubuntu-26.04/t3-connect.sh
