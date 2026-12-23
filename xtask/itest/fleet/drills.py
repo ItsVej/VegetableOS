@@ -296,7 +296,7 @@ def pc(fleet):
     started = time.monotonic()
     veg("add", "pc", "--memory", "6", answer="\n", until="Downloading")
     wait("the installation", 900, lambda: "installing" in computer.service())
-    computer.outside("fallocate -l $(df --output=avail -B1 /var/lib | tail -1) /var/lib/full")
+    computer.fill()
     wait("the installation to pause at a full disk", 120, lambda: "paused" in computer.service())
     computer.outside("rm /var/lib/full")
     wait("the installation to continue", 60, lambda: "installing" in computer.service())
@@ -395,7 +395,7 @@ def pc(fleet):
     # The disk fills up at once, while a workspace writes: QEMU stops before the service can look.
     work.sh("systemd-run -q --unit=writer sh -c 'head -c 6G /dev/urandom >/workspace/big; sync'")
     time.sleep(5)
-    computer.outside("fallocate -l $(df --output=avail -B1 /var/lib | tail -1) /var/lib/full")
+    computer.fill()
     time.sleep(20)
     if "paused" not in computer.service():
         raise BenchError("the machine wrote on without any space")

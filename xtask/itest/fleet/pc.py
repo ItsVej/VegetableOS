@@ -62,6 +62,10 @@ class Pc(VM):
     def outside(self, script, timeout=60, check=True):
         return super().sh(script, timeout, check)
 
+    def fill(self):
+        """Take all space. Something else may write at that moment, so what was free can be too much."""
+        self.outside("for try in 1 2 3 4 5; do fallocate -l $(df --output=avail -B1 /var/lib | tail -1) /var/lib/full && break; done", check=False)
+
     def start(self, *args, **kwargs):
         super().start(*args, **kwargs)
         wait("the PC to start", 300, lambda: self.outside("systemctl is-system-running --wait", 60, False)[1].strip() == "running")
