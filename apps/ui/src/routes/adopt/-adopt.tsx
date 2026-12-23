@@ -217,7 +217,7 @@ export function Adoption({ credentialId }: { credentialId: string }) {
   return (
     <section id="adopt" aria-labelledby="adopt-title">
       <h2 id="adopt-title">
-        Welcome a machine to your garden{" "}
+        Add a machine to your garden{" "}
         {rows.filter((m) => ["Discovered", "Awaiting approval"].includes(m.state)).length > 0 && (
           <span className="count">
             {rows.filter((m) => ["Discovered", "Awaiting approval"].includes(m.state)).length}

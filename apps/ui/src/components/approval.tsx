@@ -763,6 +763,8 @@ function ChangeParameters({
       add(key, raw, parameters);
     }
   });
+  // No list at all when there is nothing to list: an empty one is announced as "list, 0 items".
+  if (!rows.length) return null;
   return (
     <ul className="parameter-summary">
       {rows.map((row) => (

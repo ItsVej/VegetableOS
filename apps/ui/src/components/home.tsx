@@ -201,7 +201,7 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
           <Button
             variant="outline"
             aria-expanded={showWelcome}
-            aria-controls="welcome-machine"
+            aria-controls="add-machine"
             onClick={() => {
               if (welcomeOpen) {
                 welcomeRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -210,17 +210,17 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
             }}
           >
             <Icon name="plus" />
-            Welcome a machine
+            Add a machine
           </Button>
         )}
       </header>
-      <SettingsNavigation area={area} />
+      {area !== "machines" && <SettingsNavigation area={area} />}
       {area === "machines" && (
         <>
           <Nodes
             welcome={
               showWelcome && (
-                <section id="welcome-machine" className="card welcome-machine" ref={welcomeRef} tabIndex={-1}>
+                <section id="add-machine" className="card welcome-machine" ref={welcomeRef} tabIndex={-1}>
                   <Adoption credentialId={credentialId} />
                 </section>
               )
@@ -246,8 +246,9 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
               </p>
             </div>
           )}
-          {approvalStatus && (
-            <div role="status" className="delivery-status">
+          {/* Always here, so what an approval did is announced when it arrives. */}
+          <div role="status" className="delivery-status">
+            {approvalStatus && (
               <p>
                 {approvalStatus}
                 {approvalLink && (
@@ -259,14 +260,14 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
                   </>
                 )}
               </p>
-              {approvalDiagnostics && (
-                <details className="delivery-diagnostics">
-                  <summary>Delivery diagnostics</summary>
-                  <pre>{approvalDiagnostics}</pre>
-                </details>
-              )}
-            </div>
-          )}
+            )}
+            {approvalStatus && approvalDiagnostics && (
+              <details className="delivery-diagnostics">
+                <summary>Delivery diagnostics</summary>
+                <pre>{approvalDiagnostics}</pre>
+              </details>
+            )}
+          </div>
           {selectedApproval !== null && rows.length > 0 && (
             <Button
               ref={detailBackRef}

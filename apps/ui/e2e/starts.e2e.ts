@@ -63,3 +63,18 @@ test("a start that ends without the workspace running says so", async ({ page, g
   await expect(page.getByRole("alert").filter({ hasText: "atlas-api did not start" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start workspace atlas-api" })).toBeEnabled();
 });
+
+test("starting from a card says what happened and keeps the keyboard's place", async ({ page, garden }) => {
+  await garden.use("normal");
+  await page.goto("/workspaces");
+  await settled(page);
+  const card = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "atlas-api" }) });
+  const start = card.getByRole("button", { name: "Start workspace atlas-api" });
+  await start.focus();
+  await page.keyboard.press("Enter");
+  // The button goes when the workspace runs. A screen reader still hears why, and the keyboard
+  // is on the workspace's own link instead of nowhere.
+  await expect(card.getByRole("status")).toHaveText("Workspace atlas-api started.");
+  await expect(card.getByRole("button", { name: /Start/ })).toHaveCount(0);
+  await expect(card.getByRole("link", { name: "atlas-api" })).toBeFocused();
+});

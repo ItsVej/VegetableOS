@@ -340,10 +340,10 @@ export function StartWork({
                   ? "Whole machine needs resource availability from the machine. Update the node or check its capacity, then reopen this form."
                   : wholeAvailable
                     ? wholeMachine
-                      ? "One workspace then has this machine. Delete it before creating another."
+                      ? "It will be the only workspace on this machine."
                       : ""
                     : data.whole_machine
-                      ? `This machine is reserved for ${data.whole_machine}. Delete it before creating another workspace.`
+                      ? `${data.whole_machine} uses the whole machine, so nothing else fits here until it is deleted.`
                       : "Whole machine needs an empty machine, and this one already has workspaces."}
               </p>
             </fieldset>

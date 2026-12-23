@@ -106,18 +106,16 @@ it("keeps the redesigned shell mounted and inert while renewing a session", asyn
   await waitFor(() => expect(home).not.toHaveAttribute("inert"));
 });
 
-it("keeps three mobile labels on one line at narrow widths", async () => {
+it("keeps four mobile labels on one line at narrow widths", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync("src/index.css", "utf8");
-  expect(css).toContain("grid-template-columns: repeat(3, minmax(0, 1fr))");
+  expect(css).toContain("grid-template-columns: repeat(4, minmax(0, 1fr))");
   // The rule that styles the bar's links, wherever it sits in the file. e2e/layout.e2e.ts
   // measures the result in a real browser.
   const link = /\.bottom-bar a \{([^}]*)\}/.exec(css)?.[1] ?? "";
   expect(link).toContain("white-space: nowrap");
   expect(link).toContain("overflow-wrap: normal");
   expect(link).toContain("font-size: 12px");
-  expect(css).toMatch(/\.nav-full-label\s*\{\s*display: none/);
-  expect(css).toMatch(/\.nav-short-label\s*\{\s*display: inline/);
 });
 
 it("hands off focus to main-content on ordinary route change and browser back", async () => {
@@ -139,7 +137,7 @@ it("hands off focus to main-content on ordinary route change and browser back", 
   expect(main?.contains(document.activeElement)).toBe(true);
 });
 
-it("shows only Models, Workspaces and Settings and preserves old approval deep links", async () => {
+it("shows Workspaces, Machines, Models and Settings and preserves old approval deep links", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
   const router = mount("/approvals#approvals-" + "01".repeat(32));
   await screen.findByRole("heading", { name: "Approvals" });
@@ -149,7 +147,7 @@ it("shows only Models, Workspaces and Settings and preserves old approval deep l
     within(screen.getByRole("navigation", { name: "Main" }))
       .getAllByRole("link")
       .map((a) => a.textContent),
-  ).toEqual(["Models", "WorkspacesWorkspaces", "Settings"]);
+  ).toEqual(["Workspaces", "Machines", "Models", "Settings"]);
 });
 it("opens a single workspace with T3 Code first and reports missing workspaces", async () => {
   vi.stubGlobal(
@@ -190,6 +188,16 @@ it("opens a single workspace with T3 Code first and reports missing workspaces",
 it("keeps the monitoring notification pointed at activity", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
   const router = mount("/#monitoring");
-  await waitFor(() => expect(router.state.location.pathname).toBe("/settings/machines"));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/machines"));
   expect(router.state.location.hash).toBe("monitoring");
+});
+
+it("keeps the old Machines address working, with what it pointed at", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+  const router = mount("/settings/machines#machine-one");
+  await waitFor(() => expect(router.state.location.pathname).toBe("/machines"));
+  expect(router.state.location.hash).toBe("machine-one");
+  expect(await screen.findByRole("heading", { name: "Machines", level: 1 })).toBeVisible();
+  // Machines is a place of its own: no Settings tabs above it.
+  expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
 });

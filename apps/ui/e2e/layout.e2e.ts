@@ -1,13 +1,13 @@
 // What the stylesheet has to deliver, measured where it is delivered: in a browser.
 import { expect, settled, test } from "./support.ts";
 
-test("the phone's bottom bar keeps each of its three labels on one line", async ({ page, garden }, info) => {
+test("the phone's bottom bar keeps each of its four labels on one line", async ({ page, garden }, info) => {
   test.skip(info.project.name !== "phone", "the bottom bar is the phone's navigation");
   await garden.use("attention");
   await page.goto("/workspaces");
   await settled(page);
   const links = page.getByRole("navigation", { name: "Mobile navigation" }).getByRole("link");
-  await expect(links).toHaveCount(3);
+  await expect(links).toHaveCount(4);
   const measured = await links.evaluateAll((all) =>
     all.map((link) => {
       const box = link.getBoundingClientRect();
@@ -33,7 +33,7 @@ test("the phone's bottom bar keeps each of its three labels on one line", async 
     expect(link.lines).toBe(1);
     expect(link.clipped).toBe(false);
   }
-  // Three equal columns on one row.
+  // Four equal columns on one row.
   expect(new Set(measured.map((m) => m.top)).size).toBe(1);
   expect(Math.max(...measured.map((m) => m.width)) - Math.min(...measured.map((m) => m.width))).toBeLessThan(
     2,

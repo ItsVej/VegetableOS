@@ -22,22 +22,78 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-// Against a real hub there is no scenario to choose: look at whatever it has.
+// Against a real hub there is no scenario to choose and nothing may be changed. The walk finds
+// what the hub has by reading, opens only what can be closed again, and refuses to send anything
+// but a read: a request that would change the hub is stopped before it leaves and fails the test.
 test.describe("real hub", () => {
   test.skip(fixture, "runs only when CANOPY_BASE_URL names a real hub");
-  for (const path of [
-    "/workspaces",
-    "/models",
-    "/settings/approvals",
-    "/settings/machines",
-    "/settings/agent-defaults",
-    "/settings/safety",
-  ]) {
-    test(path, async ({ page }) => {
-      await page.goto(path);
-      await settled(page);
-      await shot(page, `hub--${path.split("/").at(-1)}`);
-      expect(await axe(page, `hub--${path.split("/").at(-1)}`), "axe violations").toEqual([]);
-    });
-  }
+  test("every screen the hub can show, without changing it", async ({ page }) => {
+    test.setTimeout(10 * 60_000);
+    const stopped: string[] = [];
+    await page.route(
+      (url) => /^\/(owner|auth)\//.test(url.pathname),
+      async (route) => {
+        const request = route.request();
+        // Two questions Canopy asks with POST change nothing: which passkey replacements exist.
+        const asks =
+          request.method() === "POST" &&
+          new URL(request.url()).pathname === "/owner/passkey" &&
+          ["resume", "archives"].includes((request.postDataJSON() as { action?: string })?.action ?? "");
+        if (["GET", "HEAD"].includes(request.method()) || asks) return route.continue();
+        stopped.push(`${request.method()} ${new URL(request.url()).pathname}`);
+        return route.abort();
+      },
+    );
+    const read = async (path: string) => {
+      const response = await page.request.get(path);
+      return response.ok() ? response.json() : undefined;
+    };
+    const session = (await read("/auth/status")) as { signed_in?: boolean } | undefined;
+    expect(session?.signed_in, "no owner session: pass one in CANOPY_STORAGE_STATE").toBe(true);
+
+    // The first machine, and the first workspace anywhere, give the detail screens something real.
+    const machines = ((await read("/owner/nodes")) as { node: string }[] | undefined) ?? [];
+    let workspace: string | undefined;
+    for (const machine of machines) {
+      const listing = (await read(`/owner/nodes/${encodeURIComponent(machine.node)}/start-work`)) as
+        | { workspaces?: { name: string }[] }
+        | undefined;
+      const name = listing?.workspaces?.[0]?.name;
+      if (name) workspace = `/workspaces/${encodeURIComponent(machine.node)}/${encodeURIComponent(name)}`;
+      if (workspace) break;
+    }
+    const walk: [name: string, path: string][] = [
+      ["workspaces", "/workspaces"],
+      ["machines", "/machines"],
+      ["models", "/models"],
+      ["approvals", "/settings/approvals"],
+      ["instructions", "/settings/agent-defaults"],
+      ["safety", "/settings/safety"],
+      ["passkey-help", "/help/passkey-replacement"],
+      ["not-found", "/nodes"],
+    ];
+    // A machine's sheet opens from its address and closes again; nothing on it is pressed.
+    if (machines[0])
+      walk.push(["machine-sheet", `/machines#machine-${encodeURIComponent(machines[0].node)}`]);
+    if (workspace)
+      for (const [name, tab] of [
+        ["setup", "setup"],
+        ["terminal", "terminal"],
+        ["desktop", "desktop"],
+        ["instructions", "agent-context"],
+        ["network", "network"],
+        ["settings", "settings"],
+      ])
+        walk.push([`workspace-${name}`, `${workspace}/${tab}`]);
+
+    for (const [name, path] of walk) {
+      await test.step(name, async () => {
+        await page.goto(path);
+        await settled(page);
+        await shot(page, `hub--${name}`);
+        expect.soft(await axe(page, `hub--${name}`), `axe violations on ${name}`).toEqual([]);
+      });
+    }
+    expect(stopped, "requests that would have changed the hub").toEqual([]);
+  });
 });

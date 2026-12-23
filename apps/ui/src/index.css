@@ -787,7 +787,7 @@ footer {
     width: 100%;
     transform: none;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     position: fixed;
     left: 0;
     right: 0;
@@ -2205,18 +2205,6 @@ button[data-variant="default"]:disabled {
   margin: 12px 0;
   padding: 12px;
 }
-.nav-short-label {
-  display: none;
-}
-
-@media (max-width: 640px) {
-  .bottom-bar .nav-full-label {
-    display: none;
-  }
-  .bottom-bar .nav-short-label {
-    display: inline;
-  }
-}
 
 /* Recovery shares the sign-in card, but its commands need room to wrap. */
 .auth-card:has(.console-recovery) {
@@ -3323,9 +3311,6 @@ button[data-slot="button"][data-size="icon-lg"] {
   button[data-slot="button"][data-size="sm"] {
     min-height: 44px;
   }
-  .facts-rows > div {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .facts-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -3593,10 +3578,14 @@ section[aria-label="Replace my passkey"] > button {
 .page-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 16px 24px;
   margin: 0 0 28px;
+}
+/* The action sits on the title's line, centred on its capitals. */
+.page-head > :is(button, a) {
+  margin-top: 4px;
 }
 .page-head h1 {
   margin: 0;
@@ -3822,9 +3811,28 @@ button:where(:not([data-slot]):not([role]):not([class])):disabled,
   outline-offset: -2px;
   border-radius: 6px;
 }
-.settings-links .nav-badge,
-.settings-links .update-badge {
+.settings-links .nav-badge {
   font-size: 11px;
+}
+/* An update in the sidebar says what it is; in the phone's bar there is room for a dot. */
+.sidebar .update-badge {
+  margin-left: auto;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .bottom-bar .update-badge {
+    position: absolute;
+    top: 6px;
+    left: calc(50% + 10px);
+    width: 9px;
+    height: 9px;
+    margin: 0;
+    padding: 0;
+    border-radius: 50%;
+    background: var(--amber);
+    box-shadow: 0 0 0 2px var(--card);
+    font-size: 0;
+  }
 }
 
 @media (max-width: 640px) {
@@ -3966,7 +3974,7 @@ dialog[open] {
   align-items: baseline;
   gap: 6px 10px;
 }
-.machine-work-head > :is(.veg-icon, button) {
+.machine-work-head > button {
   align-self: center;
 }
 /* A badge sits on its name's baseline, so small capitals do not ride high. */
@@ -3984,8 +3992,12 @@ dialog[open] {
   font-weight: 600;
   letter-spacing: -0.01em;
 }
+/* The icon rides the name's baseline, lowered until its middle meets the middle of the letters. */
 .machine-work-head .veg-icon {
   flex: none;
+  position: relative;
+  top: 5px;
+  align-self: baseline;
   width: 22px;
   height: 22px;
   color: var(--primary-text);
@@ -4091,7 +4103,7 @@ dialog[open] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 8px 12px;
 }
 .workspace-card-foot > button,
@@ -4099,6 +4111,11 @@ dialog[open] {
 .workspace-card-foot [role="alert"] {
   position: relative;
   z-index: 1;
+}
+/* What happened reads on the left; the action stays at the card's right edge. */
+.workspace-card-foot > :is(button, .workspace-card-open) {
+  order: 1;
+  margin-left: auto;
 }
 .workspace-card-open {
   display: inline-flex;
@@ -4623,10 +4640,10 @@ main > section > h2:first-child,
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
-  padding: 12px 16px;
-  border: 1px dashed var(--border-strong);
+  gap: 4px 16px;
+  padding: 10px 8px 10px 16px;
   border-radius: var(--r-card);
+  background: var(--card-2);
   color: var(--text-2);
   font-size: 14px;
 }
@@ -4831,6 +4848,13 @@ details[open] > summary .ic {
   margin: 0;
   font-size: 14.5px;
 }
+/* On a phone a fact's name sits above it, so neither is squeezed into a column. */
+@media (max-width: 640px) {
+  .facts-rows > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
 
 /* ---- State pills (machines, approvals, updates) ------------------ */
 .app-shell .state-pill {
@@ -4922,7 +4946,7 @@ details[open] > summary .ic {
 }
 .machine-card-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
 }
 .machine-card-head .veg-icon {
@@ -4963,22 +4987,34 @@ details[open] > summary .ic {
 .machine-meters,
 .metrics-bars {
   display: grid;
-  gap: 10px;
+  gap: 8px;
 }
+/* A reading is one quiet line: its words, then a hairline that fills. Colour arrives only when
+   something is nearly full. */
 .metric-card {
-  --meter-color: var(--primary);
-  position: relative;
   display: grid;
-  gap: 4px;
-}
-.metric-card.attention {
-  --meter-color: var(--amber);
+  grid-template-columns: 6.25rem minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
 }
 .metric-card > p {
   margin: 0;
   color: var(--text-2);
-  font-size: 13px;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
+}
+.metric-card .meter-track {
+  height: 3px;
+}
+.metric-card .meter-fill {
+  background: var(--text-3);
+}
+.metric-card.attention > p {
+  color: var(--amber-text);
+  font-weight: 600;
+}
+.metric-card.attention .meter-fill {
+  background: var(--amber);
 }
 .metric-unavailable,
 .whole-machine-tag {
@@ -4986,30 +5022,26 @@ details[open] > summary .ic {
   color: var(--text-2);
   font-size: 12.5px;
 }
-.machine-counts {
+/* Every card ends on the same line: what is on the machine, and the way in. */
+.machine-card-foot {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 12px;
+  margin-top: auto;
 }
-.machine-counts:empty {
-  display: none;
+.machine-counts {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12.5px;
 }
-.count-pill {
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: var(--card-2);
-  color: var(--text-2);
-  font-family: var(--font-mono);
-  font-size: 11.5px;
+.machine-counts > span + span::before {
+  content: " · ";
 }
-.count-pill.paused {
-  background: var(--amber-soft);
+.machine-counts > .paused {
   color: var(--amber-text);
 }
-/* The whole card opens the machine; the words say so and take the keyboard focus. */
 .card-open {
-  align-self: flex-end;
-  margin: auto 0 -6px;
+  margin: -6px 0 -6px auto;
   padding: 6px 0;
   border: 0;
   background: none;
@@ -5486,6 +5518,9 @@ a.button-primary.button-quiet:hover {
   padding-top: 20px;
   border-top: 1px solid var(--border);
 }
+.delivery-status:empty {
+  display: none;
+}
 .delivery-status {
   margin-top: 16px;
   padding: 14px 18px;
@@ -5952,12 +5987,6 @@ button[data-slot="button"][data-variant="ghost"] {
   }
   .approvals-callout > span:nth-child(2) strong + * {
     display: none;
-  }
-  .nav-full-label {
-    display: none;
-  }
-  .nav-short-label {
-    display: inline;
   }
   .panel,
   .models-card,

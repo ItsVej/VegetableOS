@@ -25,12 +25,10 @@ export function Gauge({ name, points }: { name: string; points: Point[] }) {
     .at(-1);
   if (last === undefined) return <p className="metric-unavailable">{names[name] ?? name}: unavailable</p>;
   const battery = name === "battery_percent";
-  const high = battery ? last <= 20 : last >= 80;
+  // Nearly full, or nearly flat: the one time a reading asks to be looked at.
+  const attention = battery ? last <= 20 : last >= 80;
   return (
-    <div
-      className={`metric-card${battery && last <= 20 ? " attention" : ""}`}
-      data-level={high ? "high" : "ok"}
-    >
+    <div className={`metric-card${attention ? " attention" : ""}`}>
       <p>
         {names[name] ?? name}: {Math.round(last)}%
       </p>

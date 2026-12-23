@@ -438,7 +438,7 @@ it("lists checkpoints, prepares a restore for approval and links a frosted machi
   vi.stubGlobal("fetch", fetcher);
   mount("/workspaces/node-one/test/settings");
   const thaw = await screen.findAllByRole("link", { name: "Thaw this machine" });
-  expect(thaw[0]).toHaveAttribute("href", "/settings/machines#machine-node-one");
+  expect(thaw[0]).toHaveAttribute("href", "/machines#machine-node-one");
   fireEvent.click(await screen.findByRole("button", { name: /^Restore checkpoint from/ }));
   expect(await screen.findByRole("link", { name: "Review in Approvals" })).toHaveAttribute(
     "href",

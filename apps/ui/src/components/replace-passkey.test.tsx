@@ -242,10 +242,15 @@ it("archives only after an explicit current-hub-key approval and retains machine
   expect(localStorage.getItem("veg-passkey-replacement-v1")).toBeNull();
 });
 
-it("offers nothing to resume when the hub holds no earlier replacement", async () => {
+// The hub answers null when nothing is in progress; a hub from before that answer refuses instead.
+it.each([
+  ["answers that none is in progress", null],
+  ["refuses the question", new Error("no replacement")],
+])("offers nothing to resume when the hub %s", async (_how, answer) => {
   mocks.request.mockImplementation(async (_m, _p, b) => {
     if (b.action === "archives") return [];
-    throw new Error("no replacement");
+    if (answer instanceof Error) throw answer;
+    return answer;
   });
   render(<ReplacePasskey />);
   await waitFor(() => expect(mocks.request.mock.calls.some((c) => c[2].action === "archives")).toBe(true));

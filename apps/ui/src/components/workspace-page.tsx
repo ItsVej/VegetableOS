@@ -149,7 +149,7 @@ export function WorkspacePage({
       {listing.data?.frozen && (
         <p className="notice" role="alert">
           <strong>{machineName} is frosted.</strong> Agents on it are stopped.{" "}
-          <a href={`/settings/machines#machine-${encodeURIComponent(node)}`}>Thaw this machine</a>
+          <a href={`/machines#machine-${encodeURIComponent(node)}`}>Thaw this machine</a>
         </p>
       )}
       {listing.isPending && <p role="status">Checking workspaces…</p>}

@@ -179,7 +179,7 @@ browser configurator requires a signed release manifest.
 Boot each additional machine from the **same** stick while the hub is online
 and reachable on the LAN. Install before the join credential expires. When
 each machine powers off after installing, remove the stick and power it on.
-In Canopy, open **Machines → Welcome a machine**. Select the new machine,
+In Canopy, open **Machines → Add a machine**. Select the new machine,
 compare its fingerprint with the one on its console, and review the selection.
 Choose **Approve with passkey**. [Fleet adoption](adoption.md) explains the
 checks. You can [remove a machine](remove-a-machine.md) later.
