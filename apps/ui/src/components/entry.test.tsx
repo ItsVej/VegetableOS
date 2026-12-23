@@ -76,7 +76,7 @@ it("offers a new passkey at the address that veg owner recover prints", async ()
   expect(await screen.findByRole("heading", { name: "Make a new passkey" })).toBeVisible();
   expect(screen.getByText(/It replaces the passkey you lost/)).toHaveTextContent("veg owner recover");
   expect(await screen.findByText("5 attempts left")).toBeVisible();
-  expect(screen.queryByText("Lost code?")).not.toBeInTheDocument();
+  expect(screen.queryByText("Lost your setup code?")).not.toBeInTheDocument();
   cleanup();
   expired = true;
   show();

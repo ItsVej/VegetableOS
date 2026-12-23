@@ -405,6 +405,10 @@ export function Adoption({ credentialId }: { credentialId: string }) {
           </fieldset>
         );
       })}
+      {/* One button for several cards: say what wakes it. */}
+      {waiting.length > 1 && count === 0 && (
+        <p className="muted join-hint">Tick the fingerprint of each machine you want to add.</p>
+      )}
       {waiting.length > 1 && approveButton}
       {prepared && !busy && <p role="status">Press once more to use your passkey.</p>}
       {error && <p role="alert">{error}</p>}

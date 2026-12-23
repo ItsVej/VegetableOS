@@ -226,7 +226,6 @@ export function Authentication({
             autoCapitalize="off"
             spellCheck={false}
             autoComplete="one-time-code"
-            placeholder="0000-0000-0000-0000-0000-0000-0000-0000"
             className="font-mono tracking-wide"
             value={code}
             onChange={(e) => setCode(e.target.value)}
@@ -294,7 +293,7 @@ export function Authentication({
             </p>
           </details>
           <details className="lost-code-disclosure my-2 text-sm text-muted">
-            <summary>Lost code?</summary>
+            <summary>Lost your setup code?</summary>
             <p className="mt-1">
               If you did not save your setup code or it was lost, you can recover access locally from the hub
               root console. Follow the{" "}

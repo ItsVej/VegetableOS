@@ -416,9 +416,6 @@ nav a[aria-current="page"] {
   padding-top: 16px;
   border-top: 1px solid var(--border);
 }
-.sidebar-foot button {
-  width: 100%;
-}
 .page {
   padding: 40px 48px 56px;
   width: 100%;
@@ -623,6 +620,8 @@ dialog {
   border-radius: 12px;
   background: var(--card);
   color: var(--text);
+  /* A dialog reads the same wherever its button sits. */
+  font-size: var(--fs-md);
   box-shadow: var(--shadow);
 }
 dialog::backdrop {
@@ -670,6 +669,18 @@ footer {
   }
   .topbar [role="status"]:empty {
     display: none;
+  }
+  /* What a frost did is a line of its own under the bar, not words squeezed beside the logo. */
+  .topbar {
+    flex-wrap: wrap;
+  }
+  .topbar > div {
+    display: contents;
+  }
+  .topbar :is([role="status"], [role="alert"]):not(:empty) {
+    flex: 1 0 100%;
+    margin: 8px 0 4px;
+    font-size: var(--fs-sm);
   }
   .page {
     padding: 24px 16px 96px;
@@ -823,6 +834,20 @@ button[data-variant="destructive"] {
   background: var(--panic-soft);
   color: var(--panic-text);
   border-radius: 8px;
+}
+/* A frost that did not reach every machine is said in the same place, as a problem. */
+:is(.sidebar-foot, .topbar) [role="alert"]:not(:empty) {
+  padding: 12px;
+  background: var(--danger-soft);
+  border-radius: 8px;
+  line-height: 1.5;
+}
+:is(.sidebar-foot, .topbar) [role="alert"] button {
+  display: flex;
+  margin: 4px -6px -6px auto;
+}
+.sidebar-foot :is([role="status"], [role="alert"]):not(:empty) {
+  margin-top: 10px;
 }
 #bot button + button {
   margin-left: 8px;
@@ -1161,6 +1186,7 @@ button[data-variant="default"]:disabled {
 .count {
   display: inline-flex;
   padding: 2px 7px;
+  font-family: var(--font-sans);
   border-radius: 12px;
   background: var(--amber-soft);
   color: var(--amber-text);
@@ -2521,9 +2547,9 @@ button[data-slot="button"][data-size="icon-lg"] {
 .panel fieldset > ul > li {
   padding: 8px 0;
 }
-.panel fieldset > button + button,
-.panel fieldset > details + button {
-  margin-left: 8px;
+/* The gap belongs to the first of a pair, so the second is not indented when it wraps under it. */
+.panel fieldset > button:has(+ button) {
+  margin-right: 8px;
 }
 .panel fieldset > button {
   margin-top: 12px;
@@ -3460,6 +3486,11 @@ a[data-slot="button"][data-variant="outline"] {
   margin-left: auto;
   white-space: nowrap;
 }
+/* The words are wider than a count: give them the room the row's own spacing would take. */
+.sidebar nav a:has(.update-badge) {
+  gap: 8px;
+  padding-right: 6px;
+}
 @media (max-width: 640px) {
   .bottom-bar .update-badge {
     position: absolute;
@@ -3607,26 +3638,34 @@ dialog[open] {
   background: none;
   box-shadow: none;
 }
-/* One row at any width: a long name wraps inside itself, and its button stays beside it. */
+/* One row where it fits. A name that can wrap does so beside its button. A name that is one word
+   is never split to make room: the row is measured at the name's narrowest, and when even that
+   does not fit, the button goes under it. */
 .machine-work-head {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px 10px;
 }
-.machine-work-head > :is(button, .state-pill) {
+.machine-work-name {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex: 1 1 auto;
+  flex-basis: min-content;
+  min-width: 0;
+}
+.machine-work-head :is(button, .state-pill) {
   flex: none;
 }
-.machine-work-head > button {
-  align-self: center;
-}
 /* A badge sits on its name's baseline, so small capitals do not ride high. */
-:is(.name-line, .machine-work-head) > .state-pill {
+:is(.name-line, .machine-work-name) > .state-pill {
   align-self: baseline;
 }
 .machine-work-head :is(h2, h3) {
   margin: 0;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -3741,6 +3780,16 @@ dialog[open] {
   align-items: center;
   justify-content: flex-end;
   gap: 8px 12px;
+  /* As tall as its button, so a card that only opens is the height of one that starts. */
+  min-height: 36px;
+}
+@media (max-width: 640px) {
+  .workspace-card-foot {
+    min-height: 44px;
+  }
+}
+.join-hint {
+  margin: 16px 0 0;
 }
 .workspace-card-foot > button,
 .workspace-card-foot [role="status"],
@@ -3963,6 +4012,7 @@ dialog[open] {
 
 /* ---- Section titles carry the brand serif ------------------------- */
 .panel-head h2,
+.panel > section > h2:first-child,
 .models-card > h2,
 main > section > h2:first-child,
 .settings-page h2 {
@@ -4285,6 +4335,18 @@ button[data-slot="button"][data-variant="ghost"] {
 .workspace-header {
   margin: 4px 0 28px;
   align-items: center;
+}
+/* A phone has no room to spare above the first thing to press. */
+@media (max-width: 640px) {
+  .workspace-page {
+    margin-top: -12px;
+  }
+  .workspace-header {
+    margin: 0 0 12px;
+  }
+  .notify-suggestion button {
+    margin-left: -8px;
+  }
 }
 .crumbs a:hover .ic {
   transform: translateX(-3px);
@@ -4748,6 +4810,8 @@ details[open] > summary .ic {
   display: flex;
   align-items: center;
   gap: 12px;
+  /* A name with a model line under it: a card without one keeps its bars level with the rest. */
+  min-height: 42px;
 }
 .machine-card-head .veg-icon {
   flex: none;
@@ -4850,6 +4914,16 @@ details[open] > summary .ic {
 }
 .machine-counts > .paused {
   color: var(--amber-text);
+}
+.card-open,
+.machine-work > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+:is(.card-open, .machine-work > a) .ic {
+  width: 16px;
+  height: 16px;
 }
 .card-open {
   margin: -6px 0 -6px auto;
@@ -5195,7 +5269,7 @@ details[open] > summary .ic {
     position: fixed;
     inset: 0;
     z-index: 39;
-    background: color-mix(in srgb, var(--text) 18%, transparent);
+    background: var(--scrim);
     backdrop-filter: blur(2px);
     animation: fade-in var(--dur-base) var(--ease-out);
   }
@@ -5295,7 +5369,20 @@ details[open] > summary .ic {
   background: var(--card-2);
   font-size: 12px;
 }
-.agents-unchecked {
+/* Turning models on is the step after connecting; it stands apart from signing out. */
+.models-turn-on {
+  margin: 16px 0 24px;
+}
+.models-turn-on p {
+  margin: 0 0 12px;
+}
+.models-turn-on p:last-child {
+  margin: 0;
+}
+/* A sentence, not a tag. */
+.models-list.agent-rows li span.agents-unchecked {
+  padding: 0;
+  background: none;
   font-size: 13px;
   color: var(--text-2);
 }
@@ -5306,6 +5393,15 @@ details[open] > summary .ic {
   border-radius: 0;
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
+}
+/* Skills are a second part of the card: the line sits above their heading, not under it. */
+.settings-page fieldset > h2 {
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border);
+}
+.default-skills:empty {
+  display: none;
 }
 .models-list li .account-meta {
   font-size: 13px;
@@ -5400,6 +5496,10 @@ details[open] > summary .ic {
 .settings-page fieldset > legend + * {
   clear: both;
 }
+/* The card's padding is the space above its first field. */
+.settings-page fieldset > label:first-child {
+  margin-top: 0;
+}
 textarea[readonly] {
   min-height: 0;
   height: auto;
@@ -5422,6 +5522,8 @@ textarea[readonly] {
   display: grid;
   gap: 6px;
   min-width: 0;
+  /* The row sets the spacing: a label's own margins would lift the input off the button's line. */
+  margin: 0;
 }
 .skill-add input {
   min-height: 42px;
@@ -5590,6 +5692,12 @@ textarea[readonly] {
 }
 .auth-card details {
   margin-top: 16px;
+  text-align: left;
+}
+/* The setup code's label and its count line up with the field they belong to. */
+.auth-card label[for="bootstrap-code"],
+#bootstrap-code + p {
+  display: block;
   text-align: left;
 }
 

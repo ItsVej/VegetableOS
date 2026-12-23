@@ -75,9 +75,10 @@ export function WorkspaceSkills({ workspace, kind }: { workspace: string; kind?:
     }
   }
   const disabledReason = getAddSkillDisabledReason(skill, config?.skills.map((s) => s.name) ?? []);
+  const managed = config?.skills.filter((s) => applies(s, workspace)) ?? [];
   return (
     <section aria-labelledby={`${id}-title`}>
-      <h3 id={`${id}-title`}>Skills</h3>
+      <h2 id={`${id}-title`}>Skills</h2>
       <p>
         Changes here apply only to this workspace. Update or remove a skill everywhere in{" "}
         <a href={GLOBAL_INSTRUCTIONS_HREF}>Global instructions</a>.
@@ -89,10 +90,10 @@ export function WorkspaceSkills({ workspace, kind }: { workspace: string; kind?:
         </p>
       ) : (
         <>
-          <h4>
+          <h3>
             Installed in this workspace
             {installed.data?.state === "running" && ` (${installed.data.skills.length})`}
-          </h4>
+          </h3>
           <p>Includes skills installed directly by you or an agent.</p>
           {installed.isPending && <p>Checking installed skills…</p>}
           {installed.isError && (
@@ -120,15 +121,13 @@ export function WorkspaceSkills({ workspace, kind }: { workspace: string; kind?:
             ))}
         </>
       )}
-      <h4>Managed skills</h4>
+      <h3>Managed skills</h3>
       {query.isError && <p role="alert">Could not load skills.</p>}
       {config && (
-        <fieldset disabled={saving}>
-          <legend>Workspace skills</legend>
-          <ul>
-            {config.skills
-              .filter((s) => applies(s, workspace))
-              .map((s) => (
+        <fieldset disabled={saving} aria-label="Managed skills">
+          {managed.length ? (
+            <ul>
+              {managed.map((s) => (
                 <li key={s.name}>
                   <label>
                     <input type="checkbox" checked onChange={() => toggle(s.name, false)} />
@@ -138,20 +137,26 @@ export function WorkspaceSkills({ workspace, kind }: { workspace: string; kind?:
                   <span> {s.commit}</span>
                 </li>
               ))}
-          </ul>
-          <label>
-            Add existing skill here
-            <select value="" onChange={(e) => toggle(e.target.value, true)}>
-              <option value="">Choose a skill</option>
-              {config.skills
-                .filter((s) => !applies(s, workspace))
-                .map((s) => (
-                  <option key={s.name} value={s.name}>
-                    {s.name}
-                  </option>
-                ))}
-            </select>
-          </label>
+            </ul>
+          ) : (
+            <p>None in this workspace yet.</p>
+          )}
+          {/* Nothing to choose from is not offered as a choice. */}
+          {config.skills.length > managed.length && (
+            <label>
+              Add existing skill here
+              <select value="" onChange={(e) => toggle(e.target.value, true)}>
+                <option value="">Choose a skill</option>
+                {config.skills
+                  .filter((s) => !applies(s, workspace))
+                  .map((s) => (
+                    <option key={s.name} value={s.name}>
+                      {s.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
           <details>
             <summary>Add a new skill here</summary>
             <label>

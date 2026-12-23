@@ -170,7 +170,7 @@ export function Instructions() {
   }
   return (
     <section className="bare" aria-label="Global instructions">
-      <p>
+      <p className="muted">
         They come after VegetableOS’s built-in guidance. A workspace can add its own in its Instructions tab,
         and agents still read the AGENTS.md and CLAUDE.md files in your repositories.
       </p>

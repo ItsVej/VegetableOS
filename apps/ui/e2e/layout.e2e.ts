@@ -130,3 +130,25 @@ test("a hub named after its host keeps its name and its button on one row of a p
   // The whole name is readable: wrapped if it must, never cut.
   expect(await card.getByRole("heading").evaluate((h) => h.scrollWidth <= h.clientWidth + 1)).toBe(true);
 });
+
+test("a name of one word is never split to make room for its button", async ({ page, garden }, info) => {
+  test.skip(info.project.name !== "phone", "the narrow row is the phone's");
+  await garden.use("normal");
+  // The hub's row is the fullest: its name, "Hub", and "Frosted" after a frost.
+  await garden.change({ machine: { [HUB]: { name: "Cauliflower", frozen: true } } });
+  await page.goto("/workspaces");
+  await settled(page);
+  const heading = page.getByRole("heading", { name: "Cauliflower" });
+  const lines = await heading.evaluate((h) => {
+    const range = document.createRange();
+    range.selectNodeContents(h);
+    return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+  });
+  expect(lines).toBe(1);
+  const button = page.getByRole("button", { name: "New workspace on Cauliflower" });
+  const box = await button.boundingBox();
+  if (!box) throw new Error("the hub's button is not on the page");
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

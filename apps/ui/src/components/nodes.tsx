@@ -119,7 +119,8 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
                     aria-describedby={`machine-name-${n.node}`}
                     onClick={() => setSelected(selected === n.node ? "" : n.node)}
                   >
-                    View machine <span aria-hidden="true">→</span>
+                    View machine
+                    <Icon name="arrow-right" />
                   </button>
                 </div>
               </li>
@@ -191,7 +192,10 @@ export function Nodes({ welcome }: { welcome?: ReactNode }) {
             })()}
             <Workspaces key={selected} node={selected} />
             <p className="machine-work">
-              <a href="/workspaces">Manage workspaces →</a>
+              <a href="/workspaces">
+                Manage workspaces
+                <Icon name="arrow-right" />
+              </a>
             </p>
             {/* Health and thaw are asked of the machine itself: an offline one cannot answer. */}
             {nodes.data?.find((n) => n.node === selected)?.state !== "Offline" && (
@@ -422,12 +426,14 @@ export function Workspaces({
   }, [createOpen, refused, client, node]);
   const header = newWorkspace ? (
     <div className="machine-work-head">
-      <VegIcon name={machineName} />
-      <Heading id={headingId}>{machine ?? "Workspaces"}</Heading>
-      {isHub && <span className="state-pill state-hub">Hub</span>}
-      {/* Said beside the name, where a phone shows it too. A healthy machine says nothing. */}
-      {offline && <span className="state-pill state-offline">Offline</span>}
-      {data?.frozen && !offline && <span className="state-pill state-frost">Frosted</span>}
+      <div className="machine-work-name">
+        <VegIcon name={machineName} />
+        <Heading id={headingId}>{machine ?? "Workspaces"}</Heading>
+        {isHub && <span className="state-pill state-hub">Hub</span>}
+        {/* Said beside the name, where a phone shows it too. A healthy machine says nothing. */}
+        {offline && <span className="state-pill state-offline">Offline</span>}
+        {data?.frozen && !offline && <span className="state-pill state-frost">Frosted</span>}
+      </div>
       <Button
         hidden={guideOffers}
         ref={guideOffers ? undefined : triggerRef}

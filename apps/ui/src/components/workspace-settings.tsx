@@ -163,7 +163,10 @@ export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; 
           <h2 id="danger-title" tabIndex={-1}>
             Danger zone
           </h2>
-          <p>Deleting removes this workspace, its disk and every checkpoint. Pushed code and sent messages stay.</p>
+          <p>
+            Deleting removes this workspace, its disk and every checkpoint. Pushed code and sent messages
+            stay.
+          </p>
         </div>
         {workspace.delete_blocked_reason === null ? (
           <WorkspaceDelete node={node} name={workspace.name} />

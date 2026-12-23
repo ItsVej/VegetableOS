@@ -235,10 +235,9 @@ it("keeps the Instructions and Network tabs deep-linkable", async () => {
   stub();
   mount("/workspaces/node-one/test/agent-context");
   expect(await screen.findByRole("heading", { name: "Skills" })).toBeVisible();
-  expect(screen.getByRole("link", { name: "Edit Global instructions" })).toHaveAttribute(
-    "href",
-    "/settings/agent-defaults",
-  );
+  const global = screen.getAllByRole("link", { name: "Global instructions" });
+  expect(global.length).toBeGreaterThan(0);
+  for (const link of global) expect(link).toHaveAttribute("href", "/settings/agent-defaults");
   expect(screen.queryByRole("heading", { name: "MCP servers" })).toBeNull();
 });
 
