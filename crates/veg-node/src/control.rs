@@ -225,6 +225,9 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             serde_json::from_str::<veg_common::adoption_control::Sign>(body)
                 .is_ok_and(|r| r.valid())
         }
+        [verb, body] if verb == "recovery-copy" => {
+            serde_json::from_str::<crate::recovery::Request>(body).is_ok()
+        }
         [verb, name]
             if verb == "workspace-start"
                 || verb == "workspace-stop"
@@ -409,6 +412,7 @@ const LOCAL_ONLY: &[&str] = &[
     "adoption-fence",
     "adoption-mint",
     "adoption-sign",
+    "recovery-copy",
     "github-connect",
     "prepare-github-connect",
     "prepare-repository-binding",
@@ -469,6 +473,14 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         "adoption-sign" => {
             adoption_sign(&serde_json::from_str(&args[1]).map_err(|e| e.to_string())?)
         }
+        "recovery-copy" => crate::recovery::copy(
+            serde_json::from_str(&args[1]).map_err(|e| e.to_string())?,
+            std::path::Path::new("/"),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?
+                .as_secs(),
+        ),
         _ => crate::panic::dispatch(args),
     }
 }

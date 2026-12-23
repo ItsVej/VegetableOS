@@ -16,6 +16,7 @@ mod openapi;
 mod owner;
 mod privilege;
 mod push;
+mod recovery;
 mod rollup;
 mod shell;
 mod r#static;
@@ -142,6 +143,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Arc::clone(&inbox),
         "/usr/share/vegetableos/ui".into(),
     )?;
+    let recovery = inbox.lock().await.recovery.clone();
+    tokio::spawn(recovery::keep(recovery, state));
     let maintenance = inbox.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
@@ -418,7 +421,8 @@ fn authenticated_owner_router(
 ) -> axum::Router {
     let push = inbox.try_lock().ok().and_then(|i| i.push.clone());
     let adoption = inbox.try_lock().ok().and_then(|i| i.adoption.clone());
-    let mut api = api::router(inbox);
+    let recovery = inbox.try_lock().map(|i| i.recovery.clone());
+    let mut api = api::router(inbox).merge(recovery::router(recovery.unwrap_or_default()));
     // Features this hub was not set up for answer plainly instead of falling through to
     // the shell's 403, which clients would read as a lost session.
     api = api.merge(match adoption {

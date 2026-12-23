@@ -93,8 +93,10 @@ a new output filename. If you plan to write with `veg` on Linux or want to
 reuse your answers before the first boot, tell the wizard to save the answers
 to `$HOME/vegetableos-media/vegos.toml`, using the full path in the prompt.
 
-Keep the setup code printed after creating the media. It is shown once and
-expires in 14 days. Revoke the short-lived Cloudflare API token after setup.
+Two codes appear after creating the media, once. Keep the **setup code** until you
+have signed in; it expires in 14 days. Write down the **recovery code** and keep
+it with your important papers or in your password manager: it brings the fleet
+back [if the hub's disk dies](when-the-hub-is-down.md#its-disk-died). Revoke the short-lived Cloudflare API token after setup.
 [Cloudflare setup and token permissions](runbooks/hub-bootstrap.md)
 
 ### Put the installer on one USB stick
@@ -135,9 +137,9 @@ sudo "$HOME/.local/bin/veg" iso personalize --fleet \
 
 If you are running the checkout binary directly, substitute
 `"$PWD/target/release/veg"` for `"$HOME/.local/bin/veg"`. This command creates
-fresh media and prints a new Canopy setup code. Use the code for the stick
-you actually boot. If you used a disk imager to copy the saved ISO, keep the
-code from the original wizard.
+fresh media and prints new codes. Use the codes for the stick you actually
+boot. If you used a disk imager to copy the saved ISO, keep the codes from the
+original wizard.
 
 ### Retry before installing the hub
 
@@ -150,7 +152,7 @@ veg iso personalize --fleet --iso target/iso/vegetableos-live.iso \
   --out "$HOME/vegetableos-media/vegetableos-retry.iso"
 ```
 
-Scrub the earlier copy and keep the setup code from the successful retry.
+Scrub the earlier copy and keep the codes from the successful retry.
 After the hub claims the stick, reuse that physical stick for additional
 machines. Recreating media from the unclaimed file could attempt another
 hub claim. See the [installer reference](personalised-install-reference.md#non-interactive-use)

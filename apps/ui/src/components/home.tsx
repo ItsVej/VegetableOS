@@ -1,12 +1,9 @@
-import { WorkspaceSSHKey } from "./workspace-ssh-key";
-import { ReplacePasskey } from "./replace-passkey";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Assertion, api, type Queue, request } from "@/lib/api";
-import { useMachines } from "@/lib/machines";
 import { hex } from "@/lib/approval";
+import { useMachines } from "@/lib/machines";
 import { storedCredentialId } from "@/lib/passkey";
-import { SettingsNavigation } from "./settings-navigation";
 import { scrollToHashOnce } from "@/lib/scroll-once";
 import { getUnknownOutcomeAdvisory } from "@/lib/unknown-advisory";
 import { Adoption } from "@/routes/adopt/-adopt";
@@ -15,10 +12,14 @@ import { Instructions } from "./instructions";
 import { Nodes } from "./nodes";
 import { Notifications } from "./notifications";
 import { Panic } from "./panic";
+import { RecoveryCopy } from "./recovery-copy";
+import { ReplacePasskey } from "./replace-passkey";
+import { SettingsNavigation } from "./settings-navigation";
 import { Icon } from "./shell";
 import { Button } from "./ui/button";
 import { Updates } from "./updates";
 import { approvalTitle, useMachineNames } from "./vegetables";
+import { WorkspaceSSHKey } from "./workspace-ssh-key";
 
 class QueueCardBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -352,6 +353,7 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
           <h1 className="safety-heading">Safety &amp; account</h1>
           <ReplacePasskey />
           <Notifications />
+          <RecoveryCopy />
           <section>
             <h2>Stop all work</h2>
             <p>Frost stops every agent on every machine at once. Thawing needs your passkey.</p>

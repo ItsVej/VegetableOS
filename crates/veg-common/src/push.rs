@@ -15,6 +15,9 @@ pub struct Message {
 pub struct HubMessages {
     pub down: Vec<Message>,
     pub back: Vec<Message>,
+    /// SHA-256 of the hub's current recovery copy, so members notice a newer one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<String>,
 }
 // Endpoints identify the owner's devices, and holding a message is enough to send it.
 impl std::fmt::Debug for Message {

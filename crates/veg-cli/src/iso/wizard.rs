@@ -2026,6 +2026,7 @@ fn fleet_profile(
         version: 2,
         fleet: Profile {
             id: f.id.clone(),
+            recovery: None,
             owner: c.owner.clone(),
             install: c.install.clone(),
             network: c.network.clone(),
@@ -2035,6 +2036,7 @@ fn fleet_profile(
         },
         hub: c.cloudflare.clone(),
         claim: None,
+        restore: None,
         join: JoinCredential {
             secret: f.secret.clone(),
             expires_at: f.created_at + u64::from(f.days) * 86400,

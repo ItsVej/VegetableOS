@@ -176,7 +176,8 @@ match refuses with guidance for both cases, in this order:
   this machine on every boot; compare `/sys/class/dmi/id/product_uuid` on the hub
   to confirm.
 - If no hub is running because the hub install failed: rerun
-  `veg cloudflare setup` and personalise again.
+  `veg cloudflare setup` and personalise again. If the stick was to bring back an
+  earlier hub, run `veg recover stick` again instead, with `--wipe-disk`.
 
 A serial match gives hub recovery guidance.
 
@@ -184,7 +185,10 @@ The write is flushed and every byte compared through aligned `O_DIRECT`
 read-back before bootc may run. Read-only media refuse the hub role. The config
 partition stays exclusively open through durable target handoff. A failed
 post-claim install never restores the settings: rerun `veg cloudflare setup` to
-rotate the tunnel credential, then personalise again. Incomplete or mixed claims,
+rotate the tunnel credential, then personalise again. A stick from
+`veg recover stick` is different: make another one, with `--wipe-disk` and the
+disk's serial because the disk may no longer be blank. The members still keep the copy, and a hub set up
+from scratch would not be theirs. Incomplete or mixed claims,
 corrupt FAT and invalid TOML abort.
 
 Every other machine installs as a node. Its root-only `fleet.json` stores the

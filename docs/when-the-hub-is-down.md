@@ -21,3 +21,45 @@ The hub prepares the messages in advance, encrypted for your device, and they
 expire within a day. The machines holding them never receive a notification key.
 Until then, a compromised machine could repeat them or send your device a message
 it cannot read, which shows as "Fleet needs attention".
+
+## Its disk died
+
+Every hour, and whenever a machine joins, the hub locks a copy of what makes it
+your hub, and every other machine keeps the latest one. Your recovery code opens
+it. You got that code when you made the installer; Canopy shows under **Settings →
+Safety & account** whether copies are being kept.
+
+Replace the disk, or take another machine with a blank one. Then, on the computer
+with the `veg` command:
+
+```sh
+veg recover stick --from lode@192.168.1.20 --iso vegetableos-live.iso --out hub.iso
+```
+
+`--from` is any other machine in the fleet, reached with your SSH key, or a copy
+you downloaded from Canopy. The command asks for the recovery code. Write
+`hub.iso` to a USB stick and start the new hub from it. It takes over by itself
+within minutes: same address, same passkey, and the other machines reconnect with
+their workspaces as they were. Delete `hub.iso` and scrub the stick afterwards
+(`veg iso scrub`): both can become your hub.
+
+A disk that is not blank is left alone: the installer stops and lists the disks it
+found. Make the stick again with `--wipe-disk <serial>` for the one to erase.
+
+What does not come back:
+
+- **Workspaces that lived on the hub itself.** Push your work to Git.
+- **Model sign-ins.** They never leave the hub. Connect them again under
+  **Models**.
+- **Changes since the copy was made**, usually a minute or two. Install a machine that
+  joined after it again, from the same stick. A machine or passkey that you
+  removed after it is back; remove it once more.
+- **The hub's console password.** Sign in with your SSH key and set a new one.
+- Usage history and notifications you had already dismissed.
+
+Never start the old hub again with its old disk. Two hubs would compete for the
+same address.
+
+**No recovery code, or you lost it?** While the hub still works, run
+`veg recover code` for a new one. Copies made from then on open with the new code
+only.

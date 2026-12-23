@@ -20,6 +20,11 @@ type Result<T> = std::result::Result<T, &'static str>;
 /// # Errors
 /// Removes a stale staging file after power loss; fails on writes or sync errors.
 pub fn private_write(path: &Path, text: &str) -> std::io::Result<()> {
+    private_write_bytes(path, text.as_bytes())
+}
+/// # Errors
+/// As `private_write`.
+pub fn private_write_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
     no_symlink_ancestors(path)?;
     fs::create_dir_all(parent)?;
@@ -31,7 +36,7 @@ pub fn private_write(path: &Path, text: &str) -> std::io::Result<()> {
         .mode(0o600)
         .open(&temp)?;
     let result = (|| {
-        file.write_all(text.as_bytes())?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&temp, path)?;
         File::open(parent)?.sync_all()
@@ -324,6 +329,17 @@ fn apply(
     Ok(())
 }
 
+/// The files are back. The hub's own must belong to it, and the owner's passkey goes into a new
+/// authorization store: approvals that were waiting on the old disk died with it.
+fn continue_as_hub(root: &Path, run: &mut impl FnMut(&str, &[&str]) -> Result<()>) -> Result<()> {
+    let state = format!("/{}", crate::fleet::HUB_STATE);
+    run("chown", &["-R", "veg-hub:veg-hub", &state])?;
+    run("restorecon", &["-RF", &state])?;
+    let owner = format!("/{}", crate::fleet::RESTORED_OWNER);
+    run("veg-node", &["approve", "pin-owner", &owner])?;
+    fs::remove_file(root.join(crate::fleet::RESTORED_OWNER)).map_err(|_| "restore")
+}
+
 /// Destroy the secrets but keep the transport present, so the remote access gate stays
 /// closed; a later boot records a failure.
 fn empty_transport(pending: &Path) -> Result<()> {
@@ -399,6 +415,9 @@ pub fn consume(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) ->
             let handoff = crate::fleet::Handoff::parse(&text)?;
             handoff.persist(root)?;
             run("restorecon", &["-RF", "/var/lib/vegetableos"])?;
+            if handoff.restore.is_some() {
+                continue_as_hub(root, &mut run).map_err(|_| "restore")?;
+            }
             apply(&handoff.config, root, &mut run)
         } else {
             let config = InstallConfig::parse(&text).map_err(|_| "config")?;

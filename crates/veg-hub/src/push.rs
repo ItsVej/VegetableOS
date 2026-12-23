@@ -351,6 +351,7 @@ impl Push {
         Ok(veg_common::push::HubMessages {
             down: build("down"),
             back: build("back"),
+            copy: None,
         })
     }
     fn authorization(&self, audience: &str, expires: u64) -> Result<String> {

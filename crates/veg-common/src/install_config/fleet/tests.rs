@@ -1,5 +1,38 @@
 use super::*;
 const CONFIG: &str = include_str!("../../../tests/fixtures/fleet-v2.toml");
+pub(crate) fn fleet() -> FleetConfig {
+    FleetConfig::parse(CONFIG).unwrap()
+}
+#[test]
+fn a_claimed_stick_forgets_the_hub_it_restored() {
+    let mut c = fleet();
+    c.restore = Some(Box::new(crate::recovery::tests::restore()));
+    c.fleet.recovery = Some(crate::recovery::public(&crate::recovery::code().unwrap()).unwrap());
+    c.fleet.install.target = Target::Largest(crate::install_config::LargestTarget {
+        version: 1,
+        largest: crate::install_config::Largest::InternalSsd,
+        wipe: true,
+        force: true,
+    });
+    let c = FleetConfig::parse(&toml::to_string(&c).unwrap()).unwrap();
+    assert_eq!(c.hostname("X", "", "PC", true).unwrap(), "veg-hub-01");
+    assert_ne!(c.hostname("X", "", "PC", false).unwrap(), "veg-hub-01");
+    let text = c
+        .claimed_text(Claim {
+            dmi_uuid: None,
+            serial: "X".into(),
+            claimed_at: 1,
+            hub_public_key: crate::identity::generate().unwrap().1,
+        })
+        .unwrap();
+    let claimed = FleetConfig::parse(&text).unwrap();
+    assert!(claimed.restore.is_none() && claimed.fleet.recovery.is_none());
+    // The next machine that starts from it keeps what is on its disk.
+    assert!(matches!(claimed.fleet.install.target, Target::Blank(_)));
+    let mut without_hub = claimed;
+    without_hub.restore = c.restore;
+    assert!(without_hub.validate().is_err());
+}
 #[test]
 fn v1_dispatch_is_unchanged_and_v2_roundtrips() {
     let v1 = include_str!("../../../tests/fixtures/vegos.toml");

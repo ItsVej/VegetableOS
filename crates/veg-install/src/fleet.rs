@@ -1,6 +1,7 @@
 //! Private Phase 1 handoff. The shared join secret is never an approval.
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use veg_common::recovery::Restore;
 use veg_common::{
     identity,
     install_config::{
@@ -10,10 +11,12 @@ use veg_common::{
 };
 use zeroize::Zeroizing;
 
-pub const RECOVERY: &str = "hub claim belongs to this machine; rerun veg cloudflare setup (rotate the tunnel credential) and personalise again";
+pub const RECOVERY: &str = "hub claim belongs to this machine; make a new stick and start again.
+If this stick was to bring back an earlier hub: run veg recover stick again, with --wipe-disk and this disk's serial because it may no longer be blank. Your other machines still keep the copy. Do not set up a new hub: they would not trust it.
+For a new fleet: rerun veg cloudflare setup (rotate the tunnel credential) and personalise again.";
 pub const DUPLICATE_UUID: &str = "firmware UUID matches the hub's claim.
 If the hub is already running: this is a different machine with a duplicate firmware UUID. Keep that hub and its tunnel credential. This stick will refuse this machine on every boot; compare /sys/class/dmi/id/product_uuid on the hub to confirm.
-If no hub is running because the hub install failed: rerun veg cloudflare setup and personalise again.";
+If no hub is running because the hub install failed: rerun veg cloudflare setup and personalise again, or run veg recover stick --wipe-disk <serial> again if this stick was to bring back an earlier hub.";
 /// A serial match is a hub retry; UUID alone may be duplicate firmware.
 #[must_use]
 pub fn claim_refusal(claim: &Claim, serial: &str, dmi: &str) -> Option<&'static str> {
@@ -36,6 +39,11 @@ pub struct Handoff {
     pub config: InstallConfig,
     pub state: State,
     pub hub_private_key: Option<Secret>,
+    /// The hub locks its recovery copies with this public key.
+    #[serde(default)]
+    pub recovery: Option<String>,
+    #[serde(default)]
+    pub restore: Option<Box<Restore>>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -83,7 +91,13 @@ impl Handoff {
         }
         let hub = c.hub.is_some();
         let (private, claim, public) = if hub {
-            let (private, public) = identity::generate()?;
+            let (private, public) = if let Some(restore) = &c.restore {
+                let private = Zeroizing::new(restore.identity.expose().to_owned());
+                let public = identity::public_key(&private)?;
+                (private, public)
+            } else {
+                identity::generate()?
+            };
             (
                 Some(Secret::from(private.to_string())),
                 Some(Claim {
@@ -140,6 +154,8 @@ impl Handoff {
                 config,
                 state,
                 hub_private_key: private,
+                recovery: c.fleet.recovery.clone().filter(|_| hub),
+                restore: c.restore.clone(),
             },
             claim,
         ))
@@ -165,6 +181,12 @@ impl Handoff {
         }
         if let Some(pin) = &self.state.owner_passkey {
             pin.validate()?;
+        }
+        if let Some(restore) = &self.restore {
+            restore.validate()?;
+            if restore.hostname != self.config.machine.hostname {
+                return Err("fleet-handoff");
+            }
         }
         match (
             &self.config.machine.role,
@@ -211,6 +233,46 @@ impl Handoff {
             super::firstboot::private_write(&root.join(PRIVATE_KEY), private.expose())
                 .map_err(|_| "fleet-state")?;
         }
+        if let Some(key) = &self.recovery {
+            super::firstboot::private_write(&root.join(veg_common::recovery::KEY), key)
+                .map_err(|_| "fleet-state")?;
+        }
+        if let Some(restore) = &self.restore {
+            put_back(restore, root).map_err(|_| "restore")?;
+        }
         Ok(())
     }
+}
+/// The hub's own state directory, and the owner's passkey record on its way to the node's store.
+pub const HUB_STATE: &str = "var/lib/vegetableos-hub";
+pub const RESTORED_OWNER: &str = "var/lib/vegetableos/restored-owner.json";
+fn put_back(restore: &Restore, root: &Path) -> std::io::Result<()> {
+    use std::{fs, os::unix::fs::DirBuilderExt};
+    let private = |path: &Path| {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+    };
+    let tls = root.join("var/lib/vegetableos/tls");
+    private(&tls)?;
+    super::firstboot::private_write(&tls.join("local.json"), restore.credential.expose())?;
+    super::firstboot::private_write(&root.join(RESTORED_OWNER), &restore.owner)?;
+    for (name, content) in &restore.state {
+        let path = root.join(HUB_STATE).join(name);
+        private(path.parent().ok_or(std::io::ErrorKind::InvalidInput)?)?;
+        let content =
+            veg_common::recovery::decode(content.expose()).map_err(std::io::Error::other)?;
+        // A hub that already ran here left a log that SQLite would replay into this older copy.
+        for log in ["-wal", "-shm"] {
+            let mut log_path = path.clone().into_os_string();
+            log_path.push(log);
+            match fs::remove_file(log_path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        super::firstboot::private_write_bytes(&path, &content)?;
+    }
+    Ok(())
 }

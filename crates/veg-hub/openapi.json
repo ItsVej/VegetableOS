@@ -4831,6 +4831,76 @@
         ]
       }
     },
+    "/owner/recovery": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "held_by": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "problem": {
+                      "type": ["string", "null"]
+                    },
+                    "saved_at": {
+                      "minimum": 0,
+                      "type": ["integer", "null"]
+                    }
+                  },
+                  "required": ["saved_at", "held_by", "problem"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The hub's locked recovery copy: when it was made, which members keep it, and why the last attempt failed, if it did. `saved_at` is null until the owner has a recovery code."
+          },
+          "403": {
+            "description": "Owner passkey session required"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ]
+      }
+    },
+    "/owner/recovery/copy": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The locked copy. Only the owner's recovery code opens it."
+          },
+          "403": {
+            "description": "Owner passkey session required"
+          },
+          "404": {
+            "description": "No copy yet"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ]
+      }
+    },
     "/owner/status": {
       "get": {
         "parameters": [],

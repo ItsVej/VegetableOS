@@ -27,7 +27,7 @@ firstboot=not-configured
 [ ! -e /var/lib/vegetableos/firstboot.toml ] || firstboot=failed:interrupted
 if [ -r /var/lib/vegetableos/firstboot-result ]; then
     IFS= read -r firstboot < /var/lib/vegetableos/firstboot-result || :
-    case "$firstboot" in ok|failed:interrupted|failed:config|failed:config-permissions|failed:write|failed:owner-keys|failed:hostname|failed:hub-init|failed:adoption|failed:cleanup|failed:command|failed:result) ;; *) firstboot=failed:result ;; esac
+    case "$firstboot" in ok|failed:interrupted|failed:config|failed:config-permissions|failed:write|failed:owner-keys|failed:hostname|failed:hub-init|failed:adoption|failed:cleanup|failed:command|failed:restore|failed:fleet-handoff|failed:fleet-state|failed:fleet-public|failed:result) ;; *) firstboot=failed:result ;; esac
     # Remote access stays closed until the setup file is gone too.
     [ "$firstboot" != ok ] || [ ! -e /var/lib/vegetableos/firstboot.toml ] || firstboot=failed:cleanup
 fi

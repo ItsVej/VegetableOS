@@ -20,6 +20,8 @@ use veg_common::install_config::OwnerAccess;
 
 type Shared = Arc<Auth>;
 type Failure = StatusCode;
+/// Whose passkey the hub trusts, published by root.
+pub(crate) const PIN: &str = "/var/lib/vegetableos-hub-public/owner.json";
 const COOKIE: &str = "__Host-veg-owner";
 /// Owner sign-in renews on use for `IDLE` and ends `MAX` after the passkey (decision 81).
 /// Approvals still need their own passkey ceremony.
@@ -357,7 +359,7 @@ async fn auth_status(
     headers: HeaderMap,
 ) -> Result<Json<Value>, Failure> {
     let owner = tokio::task::spawn_blocking(|| {
-        if !std::path::Path::new("/var/lib/vegetableos-hub-public/owner.json").try_exists()? {
+        if !std::path::Path::new(PIN).try_exists()? {
             return Ok(false);
         }
         store()?.has_owner()
@@ -374,7 +376,7 @@ async fn auth_status(
 fn store() -> veg_common::authz::Result<veg_common::authz::Store> {
     veg_common::authz::Store::open_sign_in(
         std::path::Path::new("/var/lib/vegetableos-hub/sign-in"),
-        std::path::Path::new("/var/lib/vegetableos-hub-public/owner.json"),
+        std::path::Path::new(PIN),
     )
 }
 async fn start(

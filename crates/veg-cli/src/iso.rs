@@ -23,8 +23,26 @@ fn check_interrupted() -> Result<(), String> {
         Ok(())
     }
 }
+/// Which settings an installer understands, as image/build-live-iso.sh writes it.
+const INSTALLER: u32 = 3;
+/// Where an ISO names its application: the primary volume descriptor.
+const APPLICATION: u64 = 16 * 2048 + 574;
 fn validate_input(path: &Path) -> Result<(), String> {
     let mut source = File::open(path).map_err(|e| e.to_string())?;
+    let mut application = [0; 128];
+    source
+        .seek(SeekFrom::Start(APPLICATION))
+        .and_then(|_| source.read_exact(&mut application))
+        .map_err(|e| e.to_string())?;
+    let known = std::str::from_utf8(&application)
+        .ok()
+        .and_then(|name| name.trim().strip_prefix("VEGETABLEOS INSTALLER "))
+        .and_then(|number| number.parse::<u32>().ok());
+    if known.is_none_or(|number| number < INSTALLER) {
+        return Err(
+            "This installer is older than your veg command. Use both from the same release.".into(),
+        );
+    }
     let partition = locate(&mut source)?;
     read_config(&mut source, &partition)?;
     Ok(())
@@ -249,6 +267,77 @@ fn personalize(
     }
     Ok(())
 }
+/// Where an installer comes from and goes to.
+#[derive(Default)]
+pub(crate) struct Media<'a> {
+    iso: Option<&'a Path>,
+    out: Option<&'a Path>,
+    device: Option<&'a Path>,
+    erase: Option<&'a Path>,
+}
+impl<'a> Media<'a> {
+    /// A complete choice: one image, and one place to write it.
+    pub(crate) fn parse(options: &[(&str, &'a str)]) -> Result<Self, String> {
+        let mut media = Self::default();
+        for (flag, value) in options {
+            let place = match *flag {
+                "--iso" => &mut media.iso,
+                "--out" => &mut media.out,
+                "--device" => &mut media.device,
+                "--erase" => &mut media.erase,
+                _ => return Err(USAGE.into()),
+            };
+            if value.is_empty() || place.replace(Path::new(*value)).is_some() {
+                return Err(USAGE.into());
+            }
+        }
+        if media.iso.is_none() || media.out.is_none() && media.device.is_none() {
+            return Err("say which --iso to use, and --out or --device to write to".into());
+        }
+        media.check_arguments()?;
+        Ok(media)
+    }
+    fn check_arguments(&self) -> Result<(), String> {
+        if self.device.is_some() && self.out.is_some()
+            || self.erase.is_some_and(|s| s != Path::new("ERASE"))
+            || self.erase.is_some() && self.device.is_none()
+        {
+            return Err(USAGE.into());
+        }
+        if self.device.is_some() && !rustix::process::geteuid().is_root() {
+            return Err("Writing a stick needs root: rerun with sudo, or use --out <file> and write it with dd.".into());
+        }
+        Ok(())
+    }
+    pub(crate) fn preflight(&self) -> Result<(), String> {
+        if let Some(input) = self.iso {
+            validate_input(input)?;
+        }
+        if let Some(path) = self.out {
+            if std::fs::symlink_metadata(path).is_ok() {
+                return Err("Output already exists; choose a new path.".into());
+            }
+            tempfile::NamedTempFile::new_in(parent(path))
+                .map_err(|_| "output directory is not writable")?;
+        }
+        if let Some(path) = self.device {
+            device::preflight(path, self.iso)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn write(&self, text: &str) -> Result<(), String> {
+        let iso = self.iso.ok_or(USAGE)?;
+        install_interrupt_handler()?;
+        if let Some(device) = self.device {
+            return device::personalize(iso, text, device, self.erase.is_some());
+        }
+        let (_, next) = personalize_text_deferred(iso, text, self.out.ok_or(USAGE)?, |_, _| {})?;
+        if let Some(next) = next {
+            println!("{}", next.as_str());
+        }
+        Ok(())
+    }
+}
 #[cfg(test)]
 fn personalize_text(input: &Path, text: &str, output: &Path) -> Result<Partition, String> {
     personalize_text_with_progress(input, text, output, |_, _| {})
@@ -267,13 +356,24 @@ fn personalize_text_deferred(
         return Err("Output already exists; choose a new path.".into());
     }
     let mut config = MediaConfig::parse(text)?;
+    let mut restoring = false;
+    let mut recovery_code = None;
     let cf = match &mut config {
         MediaConfig::Single(c) => c.cloudflare.as_mut(),
-        MediaConfig::Fleet(c) => c.hub.as_mut(),
+        MediaConfig::Fleet(c) => {
+            restoring = c.restore.is_some();
+            if c.hub.is_some() && c.fleet.recovery.is_none() {
+                let code = veg_common::recovery::code()?;
+                c.fleet.recovery = Some(veg_common::recovery::public(&code)?);
+                recovery_code = Some(code);
+            }
+            c.hub.as_mut()
+        }
     };
     let mut bootstrap_code = None;
     let mut login = None;
-    if let Some(cf) = cf.filter(|c| c.owner_access.is_some()) {
+    // The passkey of a restored hub comes back with it.
+    if let Some(cf) = cf.filter(|c| !restoring && c.owner_access.is_some()) {
         let random =
             veg_common::identity::random_hex(16).map_err(|_| "bootstrap entropy unavailable")?;
         let code = Zeroizing::new(
@@ -300,7 +400,7 @@ fn personalize_text_deferred(
         bootstrap_code = Some(code);
     }
     let encoded = Zeroizing::new(
-        if bootstrap_code.is_none() {
+        if bootstrap_code.is_none() && recovery_code.is_none() {
             Ok(text.to_owned())
         } else {
             match &config {
@@ -357,10 +457,14 @@ fn personalize_text_deferred(
     File::open(parent(output))
         .and_then(|f| f.sync_all())
         .map_err(|e| e.to_string())?;
-    let next = bootstrap_code
+    let next: Vec<_> = bootstrap_code
         .zip(login)
-        .map(|(code, (_team, hostname))| Zeroizing::new(next_steps(&hostname, code.as_str())));
-    Ok((p, next))
+        .map(|(code, (_team, hostname))| next_steps(&hostname, &code))
+        .into_iter()
+        .chain(recovery_code.map(|code| crate::recover::keep(&code)))
+        .collect();
+    let next = Zeroizing::new(next.join("\n\n"));
+    Ok((p, Some(next).filter(|n| !n.is_empty())))
 }
 #[cfg(test)]
 fn personalize_text_with_progress(
@@ -455,6 +559,13 @@ fn inspect(path: &Path) -> Result<(), String> {
                             wizard::target_summary(target)
                         );
                     }
+                }
+                if let Some(hub) = &c.restore {
+                    println!(
+                        "Restores the hub {} as it was on {}.",
+                        hub.hostname,
+                        utc_date(hub.created)
+                    );
                 }
                 if let Some(claim) = c.claim {
                     println!(
@@ -623,34 +734,20 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     if hub.is_some() && config.is_none() {
         return Err("--hub-block requires --config; the wizard imports at Step 5".into());
     }
-    if device.is_some() && out.is_some()
-        || erase.is_some_and(|s| s != Path::new("ERASE"))
-        || erase.is_some() && device.is_none()
-    {
-        return Err(USAGE.into());
-    }
     if config.is_some() && (iso.is_none() || (out.is_none() && device.is_none())) {
         return Err(USAGE.into());
     }
-    if device.is_some() && !rustix::process::geteuid().is_root() {
-        return Err("Writing a stick needs root: rerun with sudo, or use --out <file> and write it with dd.".into());
-    }
+    let media = Media {
+        iso,
+        out,
+        device,
+        erase,
+    };
+    media.check_arguments()?;
     if let Some(path) = config {
         preflight_config(&load_config(path, hub)?, fleet)?;
     }
-    if let Some(input) = iso {
-        validate_input(input)?;
-    }
-    if let Some(path) = out {
-        if std::fs::symlink_metadata(path).is_ok() {
-            return Err("Output already exists; choose a new path.".into());
-        }
-        tempfile::NamedTempFile::new_in(parent(path))
-            .map_err(|_| "output directory is not writable")?;
-    }
-    if let Some(path) = device {
-        device::preflight(path, iso)?;
-    }
+    media.preflight()?;
     crate::cloudflare::INLINE_ARGS.with(|a| a.borrow_mut().clone_from(&setup_args));
     install_interrupt_handler()?;
     let generated;
@@ -696,7 +793,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
 mod tests;
 
 // The CLI targets Linux; use the native UTC formatter without another library.
-fn utc_date(seconds: u64) -> String {
+pub(crate) fn utc_date(seconds: u64) -> String {
     std::process::Command::new("date")
         .args(["-u", "-d", &format!("@{seconds}"), "+%Y-%m-%d %H:%M UTC"])
         .output()

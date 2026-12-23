@@ -748,3 +748,63 @@ fn legacy_verified_media_keep_public_mcp_route_without_importing_secret() {
         assert!(!dir.path().join(PENDING).exists());
     }
 }
+
+#[test]
+fn a_restored_hub_gets_its_identity_owner_and_state_back() {
+    use crate::fleet::{HUB_STATE, Handoff, PRIVATE_KEY, RESTORED_OWNER};
+    use std::os::unix::fs::MetadataExt;
+    use veg_common::{install_config::fleet::FleetConfig, recovery};
+    let mut c = FleetConfig::parse(include_str!(
+        "../../../veg-common/tests/fixtures/fleet-v2.toml"
+    ))
+    .unwrap();
+    let (identity, public) = veg_common::identity::generate().unwrap();
+    let key = recovery::public(&recovery::code().unwrap()).unwrap();
+    c.fleet.recovery = Some(key.clone());
+    c.restore = Some(Box::new(recovery::Restore {
+        created: 1,
+        hostname: "veg-hub-01".into(),
+        identity: identity.to_string().into(),
+        credential: "FAKE-credential".to_owned().into(),
+        owner: "FAKE-owner".into(),
+        state: [(
+            "push/vapid.pk8".to_owned(),
+            recovery::encode(b"FAKE").into(),
+        )]
+        .into(),
+    }));
+    let (hub, claim) = Handoff::prepare(&c, "NEW-DISK", "", "XPS", 1).unwrap();
+    // Members pinned this key, and every other machine still joins the same fleet.
+    assert_eq!(claim.unwrap().hub_public_key, public);
+    assert_eq!(hub.config.machine.hostname, "veg-hub-01");
+    let dir = prepare(&hub.encode().unwrap());
+    let calls = std::cell::RefCell::new(Vec::new());
+    consume(dir.path(), |program, args| {
+        if args.contains(&"pin-owner") {
+            let owner = fs::read_to_string(dir.path().join(RESTORED_OWNER)).unwrap();
+            assert_eq!(owner, "FAKE-owner");
+        }
+        calls
+            .borrow_mut()
+            .push(format!("{program} {}", args.join(" ")));
+        Ok(())
+    })
+    .unwrap();
+    let read = |file: &str| fs::read_to_string(dir.path().join(file)).unwrap();
+    assert_eq!(read(PRIVATE_KEY).trim(), identity.as_str());
+    assert_eq!(read(recovery::KEY), key);
+    assert_eq!(
+        read("var/lib/vegetableos/tls/local.json"),
+        "FAKE-credential"
+    );
+    let state = dir.path().join(HUB_STATE).join("push/vapid.pk8");
+    assert_eq!(fs::read(&state).unwrap(), b"FAKE");
+    assert_eq!(fs::metadata(&state).unwrap().mode() & 0o777, 0o600);
+    assert!(!dir.path().join(RESTORED_OWNER).exists());
+    assert!(
+        calls
+            .borrow()
+            .iter()
+            .any(|c| c == "chown -R veg-hub:veg-hub /var/lib/vegetableos-hub")
+    );
+}

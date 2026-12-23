@@ -29,6 +29,7 @@ pub struct Inbox {
     pub(crate) accepted: Arc<std::sync::atomic::AtomicU64>,
     pub(crate) monitoring: Option<Arc<std::sync::Mutex<crate::rollup::Store>>>,
     pub(crate) push: Option<Arc<crate::push::Push>>,
+    pub(crate) recovery: Arc<crate::recovery::Recovery>,
     pub(crate) telemetry: BTreeMap<String, serde_json::Value>,
     pub(crate) instruction_delivery: BTreeMap<String, (String, i64)>,
     pub(crate) instruction_status: BTreeMap<String, serde_json::Value>,
@@ -64,6 +65,7 @@ pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>
             )
             .route("/nodes/{id}/metrics", post(metrics))
             .route("/nodes/{id}/hub-messages", post(hub_messages))
+            .route("/nodes/{id}/recovery-copy", post(recovery_copy))
             .route("/nodes/{id}/requests", post(request))
             .route("/nodes/{id}/workspace-template", get(template_index))
             .route("/nodes/{id}/workspace-template/{part}", get(template_part)),
@@ -196,23 +198,48 @@ async fn renew(
     let issued = crate::adopt::renew(hub, &id, &presented.0).await?;
     Ok(axum::Json(issued))
 }
+#[derive(serde::Deserialize)]
+struct Has {
+    /// The recovery copy this member already keeps.
+    copy: Option<String>,
+}
 /// Members ask every minute. The answer doubles as proof that the hub still works.
 async fn hub_messages(
     State(c): State<Connection>,
     Path(id): Path<String>,
+    axum::extract::Query(has): axum::extract::Query<Has>,
 ) -> Result<axum::Json<veg_common::push::HubMessages>, StatusCode> {
     if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
         return Err(StatusCode::FORBIDDEN);
     }
-    let Some(push) = c.inbox.lock().await.push.clone() else {
-        return Ok(axum::Json(veg_common::push::HubMessages::default()));
+    let (push, recovery) = {
+        let inbox = c.inbox.lock().await;
+        (inbox.push.clone(), inbox.recovery.clone())
     };
-    tokio::task::spawn_blocking(move || push.hub_messages())
-        .await
-        .ok()
-        .and_then(Result::ok)
+    let mut messages = match push {
+        None => veg_common::push::HubMessages::default(),
+        Some(push) => tokio::task::spawn_blocking(move || push.hub_messages())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or(StatusCode::SERVICE_UNAVAILABLE)?,
+    };
+    messages.copy = recovery.compare(&id, has.copy);
+    Ok(axum::Json(messages))
+}
+/// The locked copy itself, for a member to keep.
+async fn recovery_copy(
+    State(c): State<Connection>,
+    Path(id): Path<String>,
+) -> Result<axum::Json<serde_json::Value>, StatusCode> {
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let recovery = c.inbox.lock().await.recovery.clone();
+    recovery
+        .current()
         .map(axum::Json)
-        .ok_or(StatusCode::SERVICE_UNAVAILABLE)
+        .ok_or(StatusCode::NOT_FOUND)
 }
 async fn telemetry(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
     submit(c, id, body, false).await
