@@ -341,7 +341,7 @@ class WindowsWorkspace:
     def __init__(self, fleet, vm):
         if not pathlib.Path("/work/files/windows-11").exists():
             raise BenchError("put an exported private Windows image at files/windows-11; see docs/dev-bench.md")
-        self.vm = vm
+        self.fleet, self.vm = fleet, vm
         vm.shutdown()
         vm.memory = 10240
         vm.start()
@@ -354,23 +354,40 @@ class WindowsWorkspace:
         self.path = f"/owner/nodes/{node_id(vm)}/workspaces"
         fleet.request("POST", self.path, {"name": "desk", "template": "windows-11-pro", "vcpu": 2, "memory_gib": 4,
                                           "size_gib": 1, "windows_license_reviewed": True}, 880)
-        # Windows runs SetupComplete.cmd once, before its first sign-in. All else is the owner's way.
+        # The image already runs one command while Windows sets itself up; this adds another.
+        # All else is the owner's way.
+        disk, windows = "/dev/veg-workspaces/virtual-machines_win--desk.block", "/var/tmp/windows"
+        answers = f"{windows}/Windows/Panther/unattend.xml"
+        text = vm.sh(f"mkdir -p {windows}; lvchange -ay -K {disk} && losetup -fP {disk} && sleep 1 && "
+                     f"mount.ntfs-3g $(losetup -j {disk} -O name -n)p3 {windows} && cat {answers}", 120)
+        end = "</RunSynchronous>"
+        if text.count(end) != 1:
+            raise BenchError(f"the Windows image runs no command of its own: {text}")
+        text = text.replace(end, '<RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>powershell.exe '
+                            f'-NoProfile -ExecutionPolicy Bypass -File C:\\work.ps1</Path></RunSynchronousCommand>{end}')
         work = pathlib.Path(__file__).with_name("windows-work.ps1").read_text()
-        vm.sh(f"""set -e
-disk=/dev/veg-workspaces/virtual-machines_win--desk.block; mkdir -p /var/tmp/windows
-lvchange -ay -K $disk; loop=$(losetup -fP --show $disk); sleep 1; mount.ntfs-3g ${{loop}}p3 /var/tmp/windows
-cd /var/tmp/windows; printf %s {shlex.quote(work)} >work.ps1; mkdir -p Windows/Setup/Scripts
-echo 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\\work.ps1' >Windows/Setup/Scripts/SetupComplete.cmd
-cd /; umount /var/tmp/windows; losetup -d $loop; lvchange -an $disk""", 120)
+        vm.sh(f"printf %s {shlex.quote(text)} >{answers} && printf %s {shlex.quote(work)} >{windows}/work.ps1 && "
+              f"umount {windows} && losetup -d $(losetup -j {disk} -O name -n) && lvchange -an {disk}", 120)
         fleet.request("POST", f"{self.path}/win-desk/start?kind=windows", None, 880)
         log("Windows sets itself up")
-        wait("Windows to finish its setup", 2400, lambda: "SETUP_COMPLETE:" in self.console(), 10)
-        for verb in ("stop", "start"):
-            fleet.request("POST", f"{self.path}/win-desk/{verb}?kind=windows", None, 880)
-        self.seen = {"boot": 0, "lines": 0}
+        wait("Windows to finish its setup", 2400, lambda: "SETUP_COMPLETE:" in self.console() and vm.sh(
+            "systemctl is-active vegetableos-windows-setup@win-desk || true").strip() == "inactive", 10)
+        began = time.monotonic()
+        wait("Windows to shut down", 900, self.stopped, 10)
+        log(f"Windows shut down in {time.monotonic() - began:.0f}s")
+        fleet.request("POST", f"{self.path}/win-desk/start?kind=windows", None, 880)
+        self.seen, self.started = {"lines": 0}, None
         self.intact()
         fleet.forbid_owner_api()
         log("a Windows workspace is at work")
+
+    def stopped(self):
+        """Press Stop. beta.22 gives Windows a minute, and it needs more just after its setup: press again."""
+        try:
+            self.fleet.request("POST", f"{self.path}/win-desk/stop?kind=windows", None, 880)
+        except BenchError as refused:
+            log(f"Stop: {refused}")
+        return self.vm.sh("incus list win-desk -f csv -c s").strip() == "STOPPED"
 
     def console(self):
         return self.vm.sh("incus console win-desk --show-log 2>/dev/null || true")
@@ -378,12 +395,14 @@ cd /; umount /var/tmp/windows; losetup -d $loop; lvchange -an $disk""", 120)
     def intact(self, timeout=600):
         """It started again, was shut down properly before that, and has everything that it wrote."""
         def told():
+            started = json.loads(self.vm.sh("incus query /1.0/instances/win-desk"))
+            if started["status"] != "Running" or started["last_used_at"] == self.started:
+                return None
             report = re.findall(r"VEG_DRILL (\{.*?\})", self.console())
-            report = json.loads(report[-1]) if report else self.seen
-            return report if report["boot"] > self.seen["boot"] else None
-        now, _ = wait("the Windows workspace to work on", timeout, told, 5)
+            return (json.loads(report[-1]), started["last_used_at"]) if report else None
+        (now, self.started), _ = wait("the Windows workspace to work on", timeout, told, 5)
         log(f"Windows: {now}")
-        if not now["intact"] or now["lines"] < self.seen["lines"]:
+        if not now["intact"] or now["lines"] <= self.seen["lines"]:
             raise BenchError(f"the Windows workspace lost or damaged work: {now} after {self.seen}")
         if now["cut"]:
             raise BenchError("Windows was cut off instead of shut down")
