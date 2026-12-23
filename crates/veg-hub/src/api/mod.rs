@@ -404,10 +404,19 @@ pub(crate) async fn node(inbox: Shared, node: String, args: Vec<String>) -> Resu
     }
     local_node(node, args).await
 }
+/// The control socket drops every connection beyond sixteen (`MaxConnections`), and a dropped
+/// question looks like an answer that never came. The rest wait here, with room left for Frost.
+static LOCAL_AT_ONCE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(12);
 // Local-only control transport, also used before the first owner is registered.
 pub(crate) async fn local_node(node: String, args: Vec<String>) -> Result<Value> {
     let (identity_path, socket_path) = local_paths();
+    let turn = if args.first().is_some_and(|verb| verb == "panic") {
+        None
+    } else {
+        Some(LOCAL_AT_ONCE.acquire().await.map_err(error)?)
+    };
     tokio::task::spawn_blocking(move || {
+        let _turn = turn; // Until the machine answers, even if the browser has left.
         let identity: Value =
             serde_json::from_slice(&std::fs::read(identity_path).map_err(error)?).map_err(error)?;
         if identity["node_id"] != node {
@@ -1424,7 +1433,29 @@ async fn models_action(s: Shared, headers: axum::http::HeaderMap, action: &str) 
     login_action(s, login_hub()?, headers, action).await
 }
 async fn models(State(s): State<Shared>, headers: axum::http::HeaderMap) -> Result<Value> {
-    models_action(s, headers, "list").await
+    static LIST: Mutex<Option<(std::time::Instant, Value)>> = Mutex::const_new(None);
+    asked_once(&LIST, || models_action(s, headers, "list")).await
+}
+/// Pages that ask together share one answer. It is always to a question put after the page asked,
+/// so a page never shows something older than itself.
+async fn asked_once<F>(
+    last: &Mutex<Option<(std::time::Instant, Value)>>,
+    ask: impl FnOnce() -> F,
+) -> Result<Value>
+where
+    F: Future<Output = Result<Value>>,
+{
+    let arrived = std::time::Instant::now();
+    let mut last = last.lock().await;
+    if let Some((asked, answer)) = &*last
+        && *asked >= arrived
+    {
+        return Ok(Json(answer.clone()));
+    }
+    let asked = std::time::Instant::now();
+    let answer = ask().await?;
+    *last = Some((asked, answer.0.clone()));
+    Ok(answer)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1686,6 +1717,79 @@ mod login_transport_tests {
             let i = inbox.lock().await;
             assert!(i.requests.is_empty() && i.telemetry.is_empty() && i.relay.pending.is_empty());
         }
+    }
+    #[tokio::test]
+    async fn pages_that_ask_together_share_an_answer_no_older_than_themselves() {
+        let (last, questions) = (Mutex::new(None), std::cell::Cell::new(0));
+        let ask = || {
+            asked_once(&last, || async {
+                questions.set(questions.get() + 1);
+                let number = questions.get();
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                if number == 4 {
+                    return Err(error("busy"));
+                }
+                Ok(Json(json!(number)))
+            })
+        };
+        let answers = futures_util::future::join_all((0..40).map(|_| ask())).await;
+        let numbers: Vec<_> = answers.into_iter().map(|a| a.unwrap().0).collect();
+        // The first question was already under way when the others asked.
+        assert_eq!(numbers[0], json!(1));
+        assert!(numbers[1..].iter().all(|number| *number == json!(2)));
+        assert_eq!(ask().await.unwrap().0, json!(3));
+        // A failure is nobody else's answer.
+        assert!(ask().await.is_err());
+        assert_eq!(ask().await.unwrap().0, json!(5));
+    }
+    #[tokio::test]
+    async fn many_tabs_wait_their_turn_at_the_hub_machine_and_frost_does_not() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let directory = tempfile::tempdir().unwrap();
+        let identity = directory.path().join("identity.json");
+        let socket = directory.path().join("control.sock");
+        std::fs::write(&identity, r#"{"node_id":"hub"}"#).unwrap();
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let ask = |verb: &str| local_node("hub".into(), vec![verb.into()]);
+        let tabs = futures_util::future::join_all((0..40).map(|_| ask("model-login")));
+        let frost = async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            ask("panic").await
+        };
+        let server = async {
+            // Nobody gets an answer before Frost has come through.
+            let mut waiting = Vec::new();
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                stream.read_to_end(&mut bytes).await.unwrap();
+                waiting.push(stream);
+                assert!(waiting.len() <= 16, "the socket would drop this one");
+                if bytes == br#"["panic"]"# {
+                    break;
+                }
+            }
+            for _ in 0..41 {
+                let mut stream = if let Some(stream) = waiting.pop() {
+                    stream
+                } else {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    stream.read_to_end(&mut Vec::new()).await.unwrap();
+                    stream
+                };
+                stream.write_all(br#"{"result":{}}"#).await.unwrap();
+            }
+        };
+        let (tabs, frost, ()) = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            LOCAL_PATHS.scope((identity, socket), async {
+                tokio::join!(tabs, frost, server)
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(frost.is_ok());
+        assert!(tabs.iter().all(std::result::Result::is_ok));
     }
     #[tokio::test]
     async fn fleet_panic_freezes_the_hub_machine_while_shared_state_is_locked() {
