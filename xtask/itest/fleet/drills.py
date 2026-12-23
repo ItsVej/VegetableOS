@@ -338,10 +338,8 @@ systemctl daemon-reload; systemctl start vegetableos-model-route.service""", 180
 class WindowsWorkspace:
     """A Windows workspace on a member, from the owner's private image, with something writing in it."""
 
-    def __init__(self, fleet, vm):
-        if not pathlib.Path("/work/files/windows-11").exists():
-            raise BenchError("put an exported private Windows image at files/windows-11; see docs/dev-bench.md")
-        self.fleet, self.vm = fleet, vm
+    def __init__(self, fleet, vm, old):
+        self.fleet, self.vm, self.old = fleet, vm, old
         vm.shutdown()
         vm.memory = 10240
         vm.start()
@@ -382,15 +380,24 @@ class WindowsWorkspace:
         log("a Windows workspace is at work")
 
     def stopped(self):
-        """Press Stop. beta.22 gives Windows a minute, and it needs more just after its setup: press again."""
+        """Press Stop. Old releases give Windows a minute, and it needs more just after its setup: press again."""
         try:
             self.fleet.request("POST", f"{self.path}/win-desk/stop?kind=windows", None, 880)
         except BenchError as refused:
+            if not self.old:
+                raise RuntimeError(f"Stop: {refused}") from refused  # Which wait() does not try again.
             log(f"Stop: {refused}")
         return self.vm.sh("incus list win-desk -f csv -c s").strip() == "STOPPED"
 
     def console(self):
         return self.vm.sh("incus console win-desk --show-log 2>/dev/null || true")
+
+    def reports(self):
+        return re.findall(r"VEG_DRILL (\{.*?\})", self.console())
+
+    def note(self):
+        """What it has written by now has to be there later."""
+        self.seen = json.loads(self.reports()[-1])
 
     def intact(self, timeout=600):
         """It started again, was shut down properly before that, and has everything that it wrote."""
@@ -398,7 +405,7 @@ class WindowsWorkspace:
             started = json.loads(self.vm.sh("incus query /1.0/instances/win-desk"))
             if started["status"] != "Running" or started["last_used_at"] == self.started:
                 return None
-            report = re.findall(r"VEG_DRILL (\{.*?\})", self.console())
+            report = self.reports()
             return (json.loads(report[-1]), started["last_used_at"]) if report else None
         (now, self.started), _ = wait("the Windows workspace to work on", timeout, told, 5)
         log(f"Windows: {now}")
@@ -413,18 +420,24 @@ class WindowsWorkspace:
 def update_windows(fleet):
     """The owner updates the hub over SSH, then the others from Canopy. A Windows workspace works on after it,
     and after an ordinary restart of its machine."""
+    if not pathlib.Path("/work/files/windows-11").exists():
+        raise BenchError("put an exported private Windows image at files/windows-11; see docs/dev-bench.md")
+    old = fleet.running == "base"
     fleet.update(fleet.target, [fleet.hub])  # First, because the old hub hangs over and over.
-    work = WindowsWorkspace(fleet, fleet.members[0])
+    work = WindowsWorkspace(fleet, fleet.members[0], old)
     fleet.release(fleet.target, f"v0.2.0-bench.{int(time.time())}")
     fleet.trust_bench_releases()
     fleet.allow_owner_api()
     answering(fleet, time.monotonic())
+    work.note()
     new, started = fleet.files.digest(fleet.target), time.monotonic()
     fleet.approve_update(new)
     wait("the others to run and keep the new version", 45 * 60, lambda: set(fleet.versions().values()) == {new}
          and {fleet_state(vm) for vm in fleet.members} == {"healthy"}, 10)
     seconds = time.monotonic() - started
     work.intact()
+    time.sleep(60)
+    work.note()
     fleet.reboot(work.vm)
     work.intact()
     return {"others_updated_seconds": round(seconds)}

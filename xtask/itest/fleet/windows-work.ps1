@@ -19,7 +19,10 @@ while ($true) {
     $intact = $true
     for ($i = 0; $i -lt $n; $i++) { if ($lines[$i] -ne "$($i + 1)") { $intact = $false } }
     # Windows notes every start that follows a cut instead of a shutdown.
-    $cut = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 41 } -ErrorAction SilentlyContinue).Count
+    try { $cut = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 41 }).Count } catch {
+        if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { Start-Sleep 2; continue }
+        $cut = 0
+    }
     $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('s')
     $n++
     $bytes = [Text.Encoding]::ASCII.GetBytes("$n`r`n")
