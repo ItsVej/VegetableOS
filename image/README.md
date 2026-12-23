@@ -45,7 +45,10 @@ Fedora RPM dependencies follow the release repositories; the base, Rust and Go b
 Smokescreen commit and cloudflared version are pinned. `systemd-boot-unsigned` follows
 the Fedora release repositories like the other Fedora RPMs; it has no separate version pin. To update the base, resolve
 `docker buildx imagetools inspect quay.io/fedora/fedora-bootc:44` and review the new
-digest before replacing it.
+digest before replacing it. Fedora deletes base images after some weeks, so a build
+that stops with `fedora-bootc … not found` needs exactly that. A new base brings a
+new kernel, bootc and boot loader: before releasing it, run `cargo xtask itest installer`
+and the fleet drills, including `update` from the last release.
 
 The image workflow builds, lints and publishes to `ghcr.io/itsvej/vegetableos:<tag>` only on `v*` tag
 pushes, or on a manual dispatch **from `master` or a `v*` tag**. The job refuses every other ref. Dispatches
