@@ -787,7 +787,7 @@ non-workspace VMs, including an unmanaged `op-operator`, retain their CPU and
 memory commitments across all Incus projects, including retained CI
 runners in `vegetableos-ci`. Explicit bytes, MiB/GiB and MB/GB limits are supported; their
 sum rounds up to GiB. Unknown or unbounded commitments refuse sizing. Machines below the normal
-minimum of 1 CPU, 1 GiB RAM and 1 GiB workspace disk refuse creation.
+minimum of 1 CPU, 2 GiB RAM and 1 GiB workspace disk refuse creation.
 
 The workspace disk takes the largest whole GiB size admitted by the existing
 thin-pool projection, including metadata mappings, config headroom and retained

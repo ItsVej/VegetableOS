@@ -36,9 +36,9 @@ class Workspace:
         # A machine that has just started still unpacks the template, and says so.
         self.ask(fleet, "incus list ws-carrot -f csv -c n", lambda: wait(
             "the machine to be ready for a workspace", 600, lambda: fleet.request("POST", path, {
-                "name": "carrot", "vcpu": 2, "memory_gib": 2, "size_gib": 10, "t3_connect": False}, 300), 10))
+                "name": "carrot", "vcpu": 2, "memory_gib": 2, "size_gib": 10, "t3_connect": False}, 880), 10))
         self.ask(fleet, "incus list ws-carrot status=running -f csv -c n",
-                 lambda: fleet.request("POST", f"{path}/carrot/start", None, 300))
+                 lambda: fleet.request("POST", f"{path}/carrot/start", None, 880))
         fleet.forbid_owner_api()
         # Releases without fix/workspace-disk-first start services before their disk is there.
         again = "Restart=always\\nRestartSec=5\\n" if old or fleet.running == "base" else ""
@@ -593,6 +593,31 @@ def quick_answers(fleet):
         raise BenchError(f"{len(seconds)} answers while it worked, the slowest after {max(seconds):.0f}s")
     return {"answers": len(seconds), "median_seconds": round(sorted(seconds)[len(seconds) // 2], 1),
             "slowest_seconds": round(max(seconds), 1)}
+
+
+@drill
+def slow_disk(fleet):
+    """A spare PC with an old hard disk. Everything takes longer there; nothing may give up halfway."""
+    vm = fleet.members[0]
+    # Minutes of work on such a disk. It must be done before the owner asks for a workspace.
+    wait("the workspace template to be unpacked", 300,
+         lambda: "images_" in vm.sh("lvs --noheadings -o lv_name veg-workspaces"), 10)
+    if json.loads(vm.sh("incus query /1.0/instances")):
+        raise BenchError("the template unpacker is still there")
+    # What a worn 2.5-inch disk reaches: 100 MB/s, and 250 reads and writes a second.
+    vm.qmp("block_set_io_throttle", device="root", bps=100_000_000, bps_rd=0, bps_wr=0, iops=250, iops_rd=0, iops_wr=0)
+    started = time.monotonic()
+    try:
+        work = Workspace(fleet)
+        seconds = time.monotonic() - started
+        if refused := vm.sh("journalctl -b --no-pager -o cat | grep 'veg-node: refused' || :").strip():
+            raise BenchError(f"it took more than one try: {refused}")
+        fleet.reboot(vm)
+        work.intact(restarted=True)
+    except (BenchError, OSError):
+        log(vm.sh("journalctl --no-pager -p info -u 'vegetableos-*' | grep -E 'veg-node|workspace' | tail -40", check=False)[1])
+        raise
+    return {"workspace_ready_after_seconds": round(seconds)}
 
 
 @drill

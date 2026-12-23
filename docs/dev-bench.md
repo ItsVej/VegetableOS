@@ -73,6 +73,8 @@ cargo xtask itest fleet drill --image=candidate hub-rebuilt
 cargo xtask itest fleet drill --image=candidate lost-passkey
 # A passkey that counts its uses must not restart the hub; a busy member must still answer:
 cargo xtask itest fleet drill --image=candidate passkey-used quick-answers
+# One PC has an old hard disk; its first workspace must still be ready without a retry:
+cargo xtask itest fleet drill --image=candidate slow-disk
 # The owner removes machines, and lets one back in; every certificate expired:
 cargo xtask itest fleet drill --image=candidate machine-removed machine-returns
 # Three days of random faults, watching for leaks; the same seed repeats the same faults:

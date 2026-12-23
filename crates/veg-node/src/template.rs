@@ -7,6 +7,7 @@ use std::{
     io::{Read, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
+    time::Duration,
 };
 use veg_common::template_store::IMAGE_STORE;
 
@@ -232,7 +233,7 @@ fn settle_image_copy(image: &Path) {
             Err(_) if !image.join("artifacts.json").exists() => return,
             Err(error) => eprintln!("TEMPLATE-IMAGE-COPY-RETRY {attempt}: {error}"),
         }
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        std::thread::sleep(Duration::from_secs(1));
     }
 }
 fn hash_file(path: &Path) -> Result<(u64, String), String> {
@@ -512,6 +513,10 @@ pub(crate) fn ensure() -> Result<(), String> {
     let image = Path::new(IMAGE_STORE);
     settle_image_copy(image);
     let hub = hub_role();
+    // A power cut can leave the last one behind.
+    if unpacking()? {
+        crate::incus::api("DELETE", UNPACKER, None, true)?;
+    }
     let present = crate::workspace::template_fingerprint().is_ok();
     ensure_with(
         present,
@@ -537,6 +542,52 @@ pub(crate) fn ensure() -> Result<(), String> {
     })? {
         println!("TEMPLATE-PRUNED: {removed}");
     }
+    // Only speed is lost without this, so it never fails the template.
+    if let Err(error) = unpack(&current, |method, path, body| {
+        crate::incus::api_within(Duration::from_hours(1), method, path, body, true)
+    }) {
+        eprintln!("TEMPLATE-NOT-UNPACKED: {error}");
+    }
+    Ok(())
+}
+/// The name is not a workspace's, so nothing lists it, starts it or counts its size.
+const UNPACKER: &str = "/instances/template-unpacker";
+pub(crate) fn unpacking() -> Result<bool, String> {
+    Ok(crate::incus::api("GET", UNPACKER, None, true)?.is_some())
+}
+/// Incus unpacks an image into the pool for the first machine made from it: minutes on a slow
+/// disk, while the owner waits. Make that machine now and delete it; the unpacked copy stays.
+/// Canopy shows the template as being installed meanwhile.
+fn unpack(
+    current: &str,
+    mut api: impl FnMut(
+        &str,
+        &str,
+        Option<&serde_json::Value>,
+    ) -> Result<Option<serde_json::Value>, String>,
+) -> Result<(), String> {
+    let unpacked = format!("/storage-pools/workspaces/volumes/image/{current}");
+    if api("GET", &unpacked, None)?.is_some() {
+        return Ok(());
+    }
+    // On a machine that has workspaces the space may be theirs. The next create asks for it.
+    if api("GET", "/instances", None)?.is_none_or(|all| all != serde_json::json!([])) {
+        return Ok(());
+    }
+    let made = api(
+        "POST",
+        "/instances",
+        Some(&serde_json::json!({
+            "name": "template-unpacker", "type": "virtual-machine", "profiles": [],
+            "config": {"security.secureboot": "false", "boot.autostart": "false", "limits.cpu": "1", "limits.memory": "1GiB"},
+            "devices": {"root": {"type": "disk", "path": "/", "pool": "workspaces", "size": "15GiB"}},
+            "source": {"type": "image", "fingerprint": current}
+        })),
+    );
+    let removed = api("DELETE", UNPACKER, None);
+    made?;
+    removed?;
+    println!("TEMPLATE-UNPACKED: {current}");
     Ok(())
 }
 /// Delete older VegetableOS template versions that no workspace is based on.
@@ -924,6 +975,29 @@ mod tests {
             name_export(empty.path()),
             Err("incomplete template export".into())
         );
+    }
+    #[test]
+    fn the_template_is_unpacked_once_before_an_owner_waits_for_it() {
+        let run = |unpacked: bool, others: serde_json::Value| {
+            let mut calls = Vec::new();
+            unpack("abc", |method, path, _| {
+                calls.push(format!("{method} {path}"));
+                if (method, path) == ("GET", "/instances") {
+                    return Ok(Some(others.clone()));
+                }
+                Ok((method == "GET" && unpacked).then(|| serde_json::json!({})))
+            })
+            .unwrap();
+            calls.retain(|call| !call.starts_with("GET"));
+            calls
+        };
+        let none = || serde_json::json!([]);
+        assert_eq!(
+            run(false, none()),
+            ["POST /instances", "DELETE /instances/template-unpacker"]
+        );
+        assert!(run(true, none()).is_empty());
+        assert!(run(false, serde_json::json!(["/1.0/instances/ws-demo"])).is_empty());
     }
     #[test]
     fn prune_keeps_current_used_and_foreign_images() {

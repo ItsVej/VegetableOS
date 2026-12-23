@@ -592,7 +592,7 @@ export function StartWork({
                       (data.resource_availability?.[key] ?? data.capacity[key]) -
                         (key === "size_gib" ? (windows?.system_disk_gib ?? 0) : 0),
                     );
-                    const minimum = windows ? { vcpu: 2, memory_gib: 4, size_gib: 1 }[key] : 1;
+                    const minimum = { vcpu: windows ? 2 : 1, memory_gib: windows ? 4 : 2, size_gib: 1 }[key];
                     const limit = wholeMachine ? available : Math.min(available, ceiling);
                     const amount = wholeMachine ? available : (allocation ?? defaults ?? data.defaults)[key];
                     return (

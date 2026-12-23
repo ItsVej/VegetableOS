@@ -208,8 +208,44 @@ fn request<T: DeserializeOwned>(
     decode(&raw(method, path, body)?, missing_ok)
 }
 
+/// A slow disk can need many minutes. The hub gives up on a machine's answer after 880 seconds.
+const OPERATION_LIMIT: Duration = Duration::from_mins(13);
+
+/// A wait that runs out returns the operation as it is, still running and without an error.
+/// That is slow, not refused: never report work that goes on as failed.
+fn finished(
+    limit: Duration,
+    mut wait: impl FnMut(u64) -> Result<serde_json::Value, String>,
+) -> Result<serde_json::Value, String> {
+    let deadline = Instant::now() + limit;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now()).as_secs();
+        let operation = wait(left.clamp(1, 300))?;
+        let running = operation["status_code"]
+            .as_u64()
+            .is_some_and(|code| (100..200).contains(&code))
+            && operation["err"].as_str() == Some("");
+        if !running {
+            return Ok(operation);
+        }
+        if Instant::now() >= deadline {
+            return Err(crate::workspace::BUSY.into());
+        }
+    }
+}
+
 /// Wait for Incus's async operation over the same fixed root-only Unix socket.
 pub fn api(
+    method: &str,
+    path: &str,
+    body: Option<&serde_json::Value>,
+    missing_ok: bool,
+) -> Result<Option<serde_json::Value>, String> {
+    api_within(OPERATION_LIMIT, method, path, body, missing_ok)
+}
+/// For work that nobody waits for.
+pub(crate) fn api_within(
+    limit: Duration,
     method: &str,
     path: &str,
     body: Option<&serde_json::Value>,
@@ -230,25 +266,15 @@ pub fn api(
     if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         return Err("invalid Incus operation id".into());
     }
-    let wait = || {
+    let operation = finished(limit, |seconds| {
         request::<serde_json::Value>(
             "GET",
-            &format!("/operations/{id}/wait?timeout=300"),
+            &format!("/operations/{id}/wait?timeout={seconds}"),
             None,
             false,
         )?
         .ok_or_else(|| "missing Incus operation".to_string())
-    };
-    let mut operation = wait()?;
-    // A timed-out wait can return a still-running operation with no error.
-    // Large image clones on a loaded node may need one more bounded wait.
-    if operation["status_code"]
-        .as_u64()
-        .is_some_and(|code| (100..200).contains(&code))
-        && operation["err"].as_str() == Some("")
-    {
-        operation = wait()?;
-    }
+    })?;
     if operation["status_code"] != 200 || operation["err"].as_str().is_none_or(|e| !e.is_empty()) {
         return Err(format!(
             "Incus operation did not succeed (status {}): {}",
@@ -319,6 +345,28 @@ fn metrics_text(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn slow_work_is_waited_for_and_never_called_refused() {
+        let running = serde_json::json!({"status_code":103,"err":""});
+        let done = serde_json::json!({"status_code":200,"err":""});
+        let mut answers = vec![
+            done.clone(),
+            running.clone(),
+            running.clone(),
+            running.clone(),
+        ];
+        let operation = finished(Duration::from_mins(13), |seconds| {
+            assert!((1..=300).contains(&seconds));
+            Ok(answers.pop().unwrap())
+        });
+        assert_eq!(operation, Ok(done));
+        assert_eq!(
+            finished(Duration::ZERO, |_| Ok(running.clone())),
+            Err(crate::workspace::BUSY.into())
+        );
+        let failed = serde_json::json!({"status_code":400,"err":"no space"});
+        assert_eq!(finished(Duration::ZERO, |_| Ok(failed.clone())), Ok(failed));
+    }
     #[test]
     fn errors_missing_and_malformed_responses_are_distinct() {
         let resources = decode::<Resources>(

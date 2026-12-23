@@ -301,7 +301,7 @@ fn workspace_sizing_message(message: &str) -> bool {
         "This machine is reserved for a whole-machine workspace. Delete it before creating another."
             | "Use the whole machine requires a machine with no other workspaces."
             | "Machine resources changed. Create the approval again."
-            | "Machine is too small: host reserve leaves less than the minimum 1 CPU and 1 GiB memory."
+            | "Machine is too small: host reserve leaves less than the minimum 1 CPU and 2 GiB memory."
             | "Host reserve leaves less than the minimum 1 GiB workspace disk."
             | "Cannot size whole machine: an existing VM has no fixed CPU limit"
             | "Cannot size whole machine: an existing VM has no fixed memory limit"
@@ -508,7 +508,7 @@ fn whole_machine_refusals_are_closed_and_survive_both_redaction_layers() {
         "This machine is reserved for a whole-machine workspace. Delete it before creating another.",
         "Use the whole machine requires a machine with no other workspaces.",
         "Machine resources changed. Create the approval again.",
-        "Machine is too small: host reserve leaves less than the minimum 1 CPU and 1 GiB memory.",
+        "Machine is too small: host reserve leaves less than the minimum 1 CPU and 2 GiB memory.",
         "Host reserve leaves less than the minimum 1 GiB workspace disk.",
         "Cannot size whole machine: an existing VM has no fixed CPU limit",
         "Cannot size whole machine: an existing VM has no fixed memory limit",

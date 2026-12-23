@@ -55,7 +55,7 @@ impl Request {
             // Whole-machine sizes are always computed by root; typed values are ignored.
             size_gib: self.size_gib.unwrap_or(1),
             vcpu: self.vcpu.unwrap_or(1),
-            memory_gib: self.memory_gib.unwrap_or(1),
+            memory_gib: self.memory_gib.unwrap_or(MIN_MEMORY_GIB),
             t3_connect: self.t3_connect.unwrap_or(true),
             whole_machine,
         };
@@ -84,7 +84,7 @@ impl Create {
             && (self.whole_machine || self.size_gib <= 1024)
             && self.vcpu >= 1
             && (self.whole_machine || self.vcpu <= 64)
-            && self.memory_gib >= 1
+            && self.memory_gib >= MIN_MEMORY_GIB
             && (self.whole_machine || self.memory_gib <= 256)
     }
     pub(crate) fn parameters(&self) -> Result<BTreeMap<String, String>, String> {
@@ -1304,6 +1304,8 @@ fn stale_connect_state_refuses_creation_before_admission_for_both_choices() {
 // Host reserves for whole-machine creation, in CPU threads and GiB. Sizes never auto-resize.
 pub(crate) const NODE_RESERVE: (u16, u16) = (1, 3);
 pub(crate) const HUB_RESERVE: (u16, u16) = (2, 5);
+/// With 1 GiB the workspace's kernel runs out of memory before it has started.
+const MIN_MEMORY_GIB: u16 = 2;
 pub(crate) fn instances() -> Result<Value, String> {
     crate::incus::api(
         "GET",
@@ -1362,8 +1364,8 @@ fn reserved_capacity(
     let reserve = if hub { HUB_RESERVE } else { NODE_RESERVE };
     let cpu = cpu.saturating_sub(reserve.0).saturating_sub(used_cpu);
     let memory = memory.saturating_sub(reserve.1).saturating_sub(used_memory);
-    if cpu < 1 || memory < 1 {
-        return Err("Machine is too small: host reserve leaves less than the minimum 1 CPU and 1 GiB memory.".into());
+    if cpu < 1 || memory < MIN_MEMORY_GIB {
+        return Err("Machine is too small: host reserve leaves less than the minimum 1 CPU and 2 GiB memory.".into());
     }
     Ok((cpu, memory))
 }
@@ -1385,6 +1387,9 @@ fn whole_capacity_for(
     let mut used_cpu = 0_u16;
     let mut used_memory = 0_u64;
     for row in rows.as_array().ok_or("Invalid machine instance listing")? {
+        if row["name"] == "template-unpacker" {
+            continue;
+        }
         let config = &row["expanded_config"];
         // Across every Incus project, including stopped and unmanaged VMs and CI runners.
         used_cpu = used_cpu
