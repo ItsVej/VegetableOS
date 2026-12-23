@@ -27,7 +27,8 @@ fi
 vgchange -ay veg-workspaces
 lvs veg-workspaces/reinstall-sentinel
 # Target-local swap must be released, while unrelated zram stays active.
-lvcreate -L 128M -n reinstall-swap veg-workspaces
+# The pool fills the volume group, so the swap volume lives in the pool.
+lvcreate -V 128M -T veg-workspaces/IncusThinPool -n reinstall-swap
 mkswap /dev/veg-workspaces/reinstall-swap
 swapon /dev/veg-workspaces/reinstall-swap
 swap_device=$(readlink -f /dev/veg-workspaces/reinstall-swap)
