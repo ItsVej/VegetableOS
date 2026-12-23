@@ -11,6 +11,9 @@ use std::{
 
 #[cfg(test)]
 type TestApi = Box<dyn FnMut(&str, &str) -> Result<Option<serde_json::Value>, String>>;
+// The body of the last change that was asked of `TEST_API`.
+#[cfg(test)]
+thread_local! { pub(crate) static TEST_BODY: std::cell::RefCell<Option<serde_json::Value>> = const { std::cell::RefCell::new(None) }; }
 #[cfg(test)]
 thread_local! { pub(crate) static TEST_API: std::cell::RefCell<Option<TestApi>> = const { std::cell::RefCell::new(None) }; }
 
@@ -253,6 +256,9 @@ pub(crate) fn api_within(
 ) -> Result<Option<serde_json::Value>, String> {
     #[cfg(test)]
     if let Some(result) = TEST_API.with(|f| f.borrow_mut().as_mut().map(|f| f(method, path))) {
+        if method != "GET" {
+            TEST_BODY.replace(body.cloned());
+        }
         return result;
     }
     let bytes = raw(method, path, body)?;

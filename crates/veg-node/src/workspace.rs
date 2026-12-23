@@ -964,7 +964,15 @@ fn provision_start(project: &str, running: bool) -> Result<(), String> {
 
 fn terminate(project: &str, instance: &Value) -> Result<(), String> {
     let cleanup = crate::task_token::stop(project, instance["status_code"] == 103);
-    maintenance_stop(project, instance)?;
+    if let Err(error) = maintenance_stop(project, instance) {
+        // It was asked to shut down and went on running.
+        let running = |now: Value| now["status_code"] == 103;
+        if get_instance(project).is_ok_and(|now| now.is_some_and(running)) {
+            eprintln!("veg-node: stop {project}: {error}");
+            return Err(STILL_RUNNING.into());
+        }
+        return Err(error);
+    }
     if instance["status_code"] == 103 {
         println!("WORKSPACE-STOPPED: {project}");
     } else {
@@ -2393,6 +2401,9 @@ pub(crate) fn owner_lifecycle(action: &str, project: &str) -> Result<Value, Stri
             return Err("workspace already running".into());
         }
         allow_command(&[action.into(), project.into()])?;
+        if action == "power-off" {
+            return power_off(project, &instance);
+        }
         lifecycle(action, project)
     })();
     if let Err(reason) = &result {
@@ -2402,9 +2413,21 @@ pub(crate) fn owner_lifecycle(action: &str, project: &str) -> Result<Value, Stri
         serde_json::json!({"status": owner_lifecycle_status(result.as_ref().err().map(String::as_str)), "workspace": project}),
     )
 }
+/// Cuts the power of a workspace that does not hear a request to shut down. Only its owner may,
+/// because work that is not on its disk is lost. Nothing here waits for the guest.
+fn power_off(project: &str, instance: &Value) -> Result<(), String> {
+    if instance["status_code"] == 102 {
+        return Ok(());
+    }
+    let cleanup = crate::task_token::stop(project, false);
+    change_state(project, "stop", 0, true)?;
+    cleanup
+}
+pub(crate) const STILL_RUNNING: &str = "workspace did not shut down";
 fn owner_lifecycle_status(error: Option<&str>) -> &'static str {
     match error {
         None => "ok",
+        Some(STILL_RUNNING) => "still_running",
         Some(e) if e.starts_with("workspace operation already running:") => "busy",
         Some("workspace not found") => "not_found",
         Some("workspace already running") => "already_running",
@@ -2425,6 +2448,7 @@ fn owner_lifecycle_errors_are_closed() {
         (Some("workspace operation already running: locked"), "busy"),
         (Some("workspace not found"), "not_found"),
         (Some("workspace already running"), "already_running"),
+        (Some(STILL_RUNNING), "still_running"),
         (Some("workspace task is paused"), "task_paused"),
         (
             Some(
@@ -2447,7 +2471,7 @@ fn owner_lifecycle_reports_busy_without_touching_incus() {
     let root = tempfile::tempdir().unwrap();
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
     let held = operation_lock().unwrap();
-    for action in ["start", "stop"] {
+    for action in ["start", "stop", "power-off"] {
         assert_eq!(
             owner_lifecycle(action, "demo").unwrap(),
             json!({"status":"busy","workspace":"demo"})
@@ -2456,6 +2480,59 @@ fn owner_lifecycle_reports_busy_without_touching_incus() {
     }
     drop(held);
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+}
+
+#[test]
+fn only_a_power_off_cuts_a_workspace_that_does_not_shut_down() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    let code = std::rc::Rc::new(std::cell::Cell::new(103));
+    let seen = code.clone();
+    crate::incus::TEST_API.with(|f| {
+        *f.borrow_mut() = Some(Box::new(move |method, path| match method {
+            "GET" => Ok(Some(json!({"status_code":seen.get()}))),
+            "PUT" if path.ends_with("/ws-demo/state") => Ok(None),
+            _ => panic!("unexpected Incus request: {method} {path}"),
+        }));
+    });
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let made = calls.clone();
+    crate::panic::EFFECT.with(|e| {
+        *e.borrow_mut() = Some(Box::new(move |name, _| {
+            made.borrow_mut().push(name.to_owned());
+            if name == "stop" {
+                Err("context deadline exceeded".into())
+            } else {
+                Ok(json!("ok"))
+            }
+        }));
+    });
+    // It was asked, and went on running.
+    let running = json!({"status_code":103});
+    assert_eq!(terminate("demo", &running).unwrap_err(), STILL_RUNNING);
+    assert!(calls.borrow().contains(&"stop".to_owned()));
+    code.set(102);
+    assert_ne!(terminate("demo", &running).unwrap_err(), STILL_RUNNING);
+    code.set(103);
+    calls.borrow_mut().clear();
+    // One that is never asked, here for its unexpected configuration, is not said to hang.
+    let status = |action| owner_lifecycle(action, "demo").unwrap()["status"].clone();
+    assert_eq!(status("stop"), "refused");
+    assert!(calls.borrow().is_empty());
+    // Its broker access ends first, the guest is asked nothing, and its power is cut at once.
+    assert_eq!(status("power-off"), "ok");
+    assert_eq!(*calls.borrow(), ["broker-request"]);
+    let cut = json!({"action":"stop","timeout":0,"force":true,"stateful":false});
+    assert_eq!(crate::incus::TEST_BODY.take(), Some(cut));
+    code.set(102);
+    calls.borrow_mut().clear();
+    assert_eq!(status("power-off"), "ok");
+    assert!(calls.borrow().is_empty() && crate::incus::TEST_BODY.take().is_none());
+    crate::incus::TEST_API.with(|f| *f.borrow_mut() = None);
+    crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }
 
 #[test]

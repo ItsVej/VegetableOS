@@ -79,8 +79,10 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
         [verb, name]
             if verb == "workspace-start"
                 || verb == "workspace-stop"
+                || verb == "workspace-power-off"
                 || verb == "windows-start"
-                || verb == "windows-stop" =>
+                || verb == "windows-stop"
+                || verb == "windows-power-off" =>
         {
             crate::workspace::validate_name(name).is_ok()
         }
@@ -275,8 +277,10 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     match args[0].as_str() {
         "workspace-start" => crate::workspace::owner_lifecycle("start", &args[1]),
         "workspace-stop" => crate::workspace::owner_lifecycle("stop", &args[1]),
-        "windows-start" => crate::windows_workspace::lifecycle(true, &args[1]),
-        "windows-stop" => crate::windows_workspace::lifecycle(false, &args[1]),
+        "workspace-power-off" => crate::workspace::owner_lifecycle("power-off", &args[1]),
+        "windows-start" => crate::windows_workspace::lifecycle("start", &args[1]),
+        "windows-stop" => crate::windows_workspace::lifecycle("stop", &args[1]),
+        "windows-power-off" => crate::windows_workspace::lifecycle("power-off", &args[1]),
         "windows-network-show" => crate::workspace_network::show_windows(&args[1]),
         "windows-initial-password" => crate::windows_setup::reveal(&args[1]),
         "bootstrap" => bootstrap_relay(&args[1]),
@@ -788,7 +792,12 @@ fn start_work_control_is_closed() {
 
 #[test]
 fn workspace_lifecycle_grammar_is_owner_only_and_closed() {
-    for verb in ["workspace-start", "workspace-stop"] {
+    for verb in [
+        "workspace-start",
+        "workspace-stop",
+        "workspace-power-off",
+        "windows-power-off",
+    ] {
         assert!(validate(&[verb.into(), "demo".into()]).is_ok());
         for name in ["", "../demo", "Demo", "demo-", "a;b"] {
             assert!(validate(&[verb.into(), name.into()]).is_err());

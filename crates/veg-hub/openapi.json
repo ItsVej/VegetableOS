@@ -3881,7 +3881,7 @@
                 }
               }
             },
-            "description": "Closed owner-safe message: busy, already running, or refused"
+            "description": "Closed owner-safe message: busy, already running, still running, or refused"
           },
           "503": {
             "content": {
@@ -3921,6 +3921,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Cut the power instead of asking the workspace to shut down. Work that is not on its disk is lost.",
+            "in": "query",
+            "name": "force",
+            "schema": {
+              "default": false,
+              "type": "boolean"
             }
           }
         ],
@@ -3968,7 +3977,7 @@
                 }
               }
             },
-            "description": "Closed owner-safe message: busy, already running, or refused"
+            "description": "Closed owner-safe message: busy, already running, still running, or refused"
           },
           "503": {
             "content": {

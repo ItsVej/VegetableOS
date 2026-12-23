@@ -782,6 +782,51 @@ def workspace_crash(fleet):
 
 
 @drill
+def hung_workspace(fleet):
+    """The kernel inside a workspace hangs for good. The owner hears of it, and can turn it off from Canopy.
+    A workspace that only has nothing to do raises no alarm in that time. Takes an hour and a half."""
+    work, idle = Workspace(fleet), Workspace(fleet, fleet.members[1])
+    idle.sh("systemctl disable -q --now work.service")
+    fleet.allow_owner_api()
+    answering(fleet, time.monotonic())
+    node, other = node_id(work.vm), node_id(idle.vm)
+
+    def stuck(node):
+        alerts = fleet.request("GET", f"/owner/nodes/{node}/metrics")["active_alerts"]
+        return [a["workspace"] for a in alerts if a["rule"] == "stuck_vm"]
+
+    def ever_stuck(node):
+        alerts = fleet.request("GET", f"/owner/nodes/{node}/metrics")["alerts"]
+        return any(a["rule"] == "stuck_vm" for a in alerts)
+
+    # Without a restart after a crash, a crash is a hang: the processors stop, and Incus says Running.
+    work.sh("systemd-run --on-active=2 sh -c 'echo 0 >/proc/sys/kernel/panic; "
+            "echo 1 >/proc/sys/kernel/sysrq; echo c >/proc/sysrq-trigger'")
+    log("the kernel inside ws-carrot hangs")
+    _, told = wait("the alert", 5400, lambda: stuck(node), 30)
+    if stuck(node) != ["ws-carrot"]:
+        raise BenchError(f"stuck: {stuck(node)}")
+    log(f"told after {told:.0f}s")
+    path = f"/owner/nodes/{node}/workspaces/carrot"
+    try:
+        fleet.request("POST", f"{path}/stop", None, 880)
+    except BenchError as error:
+        if "is still running" not in str(error):
+            raise
+    else:
+        raise BenchError("a hung kernel shut down when it was asked to")
+    began = time.monotonic()
+    fleet.request("POST", f"{path}/stop?force=true", None, 60)
+    cut = time.monotonic() - began
+    fleet.request("POST", f"{path}/start", None, 880)
+    work.intact(restarted=True)
+    wait("the alert to end", 600, lambda: not stuck(node), 10)
+    if ever_stuck(other) or idle.boot_id() != idle.boot:
+        raise BenchError("the idle workspace did not stay as it was")
+    return {"told_after_seconds": round(told), "turned_off_after_seconds": round(cut)}
+
+
+@drill
 def clean_restart(fleet):
     """The machine restarts. Programs in its workspace may finish first, but not when it is frosted."""
     work = Workspace(fleet)

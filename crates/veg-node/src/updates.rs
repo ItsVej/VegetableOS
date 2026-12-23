@@ -1027,7 +1027,7 @@ fn resume_running() -> Result<(), String> {
         waiting.retain(|instance| {
             let name = instance["name"].as_str().unwrap_or_default();
             let status = if crate::windows_workspace::is_pilot(instance) {
-                start_patiently(&|| crate::windows_workspace::lifecycle(true, name))
+                start_patiently(&|| crate::windows_workspace::lifecycle("start", name))
             } else if let Some(name) = name.strip_prefix("ws-") {
                 start_patiently(&|| ws::owner_lifecycle("start", name))
             } else {
@@ -1103,7 +1103,7 @@ fn resume_updated() -> Result<(), String> {
     for key in ["workspaces", "windows"] {
         for name in names(&restart, key) {
             let status = if key == "windows" {
-                start_patiently(&|| crate::windows_workspace::lifecycle(true, &name))
+                start_patiently(&|| crate::windows_workspace::lifecycle("start", &name))
             } else {
                 start_patiently(&|| ws::owner_lifecycle("start", &name))
             };

@@ -5,7 +5,7 @@ import type * as React from "react";
 import { visibleText } from "@/lib/approval";
 import { useNow } from "@/lib/age";
 import { hubStale, useHubLink } from "@/lib/hub-link";
-import { startWorkQuery, useMachines, useSent, waitingOn } from "@/lib/machines";
+import { metricsQuery, startWorkQuery, useMachines, useSent, waitingOn } from "@/lib/machines";
 import { spaced } from "@/lib/utils";
 import { Icon } from "./shell";
 import { OfflineNote } from "./nodes";
@@ -71,6 +71,10 @@ export function WorkspacePage({
   // An offline machine lists nothing, but the address still names the workspace.
   const shownName = selected || listing.isPending || offline ? visibleText(name, true) : "Workspace";
   const action = useWorkspaceAction(node, name, selected?.state, kind);
+  const metrics = useQuery(metricsQuery(node));
+  const stuck = metrics.data?.active_alerts?.some(
+    (a) => a.rule === "stuck_vm" && a.workspace === (kind ? name : `ws-${name}`),
+  );
   const navigate = useNavigate();
   // A machine lists a workspace as Running as soon as it has booted, long before the start has
   // ended. Until then it is starting, and nothing here offers what only a running one can do.
@@ -137,7 +141,7 @@ export function WorkspacePage({
                 {action.label}
               </Button>
             )}
-            {(!kind || windows?.delete_supported) && (
+            {(!kind || windows?.delete_supported || running) && (
               <Menu
                 label="More actions"
                 items={[
@@ -150,17 +154,24 @@ export function WorkspacePage({
                         },
                       ]
                     : []),
-                  {
-                    label: "Delete workspace…",
-                    danger: true,
-                    onSelect: () =>
-                      void navigate({
-                        to: tabPath("settings"),
-                        params: { node, workspace: name },
-                        search: kind ? { kind } : {},
-                        hash: "danger-zone",
-                      }),
-                  },
+                  ...(running && action.available
+                    ? [{ label: "Turn off now…", danger: true, onSelect: action.turnOff }]
+                    : []),
+                  ...(!kind || windows?.delete_supported
+                    ? [
+                        {
+                          label: "Delete workspace…",
+                          danger: true,
+                          onSelect: () =>
+                            void navigate({
+                              to: tabPath("settings"),
+                              params: { node, workspace: name },
+                              search: kind ? { kind } : {},
+                              hash: "danger-zone",
+                            }),
+                        },
+                      ]
+                    : []),
                 ]}
               />
             )}
@@ -174,6 +185,12 @@ export function WorkspacePage({
         <p className="notice notice-frost" role="alert">
           <strong>{machineName} is frosted.</strong>{" "}
           <a href={`/machines#machine-${encodeURIComponent(node)}`}>Thaw this machine</a>
+        </p>
+      )}
+      {stuck && running && (
+        <p className="notice" role="alert">
+          <strong>{shownName} looks stuck.</strong> It shows no sign of activity. Stop it, then start it
+          again. If it does not stop, choose Turn off now under More actions.
         </p>
       )}
       {listing.isPending && <p role="status">Checking workspaces…</p>}

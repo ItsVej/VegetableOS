@@ -78,7 +78,8 @@ impl Store {
             CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY AUTOINCREMENT,node TEXT NOT NULL,workspace TEXT NOT NULL,rule TEXT NOT NULL,observed INTEGER NOT NULL,bucket INTEGER NOT NULL,UNIQUE(node,workspace,rule,bucket));
             CREATE TABLE IF NOT EXISTS offline(node TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS active(node TEXT NOT NULL,workspace TEXT NOT NULL,rule TEXT NOT NULL,PRIMARY KEY(node,workspace,rule));
-            CREATE TABLE IF NOT EXISTS missing(node TEXT NOT NULL,workspace TEXT NOT NULL,since INTEGER NOT NULL,PRIMARY KEY(node,workspace));").map_err(|e|e.to_string())?;
+            CREATE TABLE IF NOT EXISTS missing(node TEXT NOT NULL,workspace TEXT NOT NULL,since INTEGER NOT NULL,PRIMARY KEY(node,workspace));
+            CREATE TABLE IF NOT EXISTS quiet(node TEXT NOT NULL,workspace TEXT NOT NULL,written REAL NOT NULL,sent REAL NOT NULL,bucket INTEGER NOT NULL,times INTEGER NOT NULL,PRIMARY KEY(node,workspace));").map_err(|e|e.to_string())?;
         // Existing active rows may predate retained history. Preserve unknown start
         // times and measurements rather than claiming a later sample caused them.
         db.execute_batch("CREATE TABLE IF NOT EXISTS power_recovery(node TEXT PRIMARY KEY, samples INTEGER NOT NULL);
@@ -170,8 +171,11 @@ CREATE TABLE IF NOT EXISTS active_details(node TEXT,workspace TEXT,rule TEXT,id 
         tx.execute("INSERT INTO nodes VALUES(?,?) ON CONFLICT(node) DO UPDATE SET last_seen=excluded.last_seen",params![node,now]).map_err(|e|e.to_string())?;
         tx.execute("INSERT INTO samples VALUES(?,?,?,?) ON CONFLICT(node,bucket) DO UPDATE SET observed=excluded.observed,payload=excluded.payload",params![node,now/300,now,serde_json::to_string(&sample).map_err(|e|e.to_string())?]).map_err(|e|e.to_string())?;
         let mut current = alerts::rules(&sample);
-        // Only absence of metrics for a host-reported running VM is a stuck signal.
+        // A running VM is stuck when its metrics are gone, or when it does nothing at all.
         // Idle CPU is never interpreted as stuck. Recovery/removal resets the timer.
+        for name in quiet(&tx, node, &sample, now)? {
+            current.push((name, "stuck_vm"));
+        }
         let mut previous = tx
             .prepare("SELECT workspace FROM missing WHERE node=?")
             .map_err(|e| e.to_string())?;
@@ -208,7 +212,9 @@ CREATE TABLE IF NOT EXISTS active_details(node TEXT,workspace TEXT,rule TEXT,id 
                         |r| r.get(0),
                     )
                     .map_err(|e| e.to_string())?;
-                if now - since >= alerts::STUCK_SECONDS {
+                if now - since >= alerts::STUCK_SECONDS
+                    && !current.iter().any(|(w, r)| w == name && *r == "stuck_vm")
+                {
                     current.push((name.clone(), "stuck_vm"));
                 }
             }
@@ -224,6 +230,7 @@ CREATE TABLE IF NOT EXISTS active_details(node TEXT,workspace TEXT,rule TEXT,id 
             "samples",
             "alerts",
             "missing",
+            "quiet",
             "offline",
             "active",
             "active_details",
@@ -435,6 +442,62 @@ CREATE TABLE IF NOT EXISTS active_details(node TEXT,workspace TEXT,rule TEXT,id 
         Ok(json!(rows))
     }
 }
+/// Workspaces that run but have neither written nor sent a byte for `QUIET_SAMPLES` samples in a
+/// row. Even an idle system writes its log and asks for the time; one that hangs does neither,
+/// while its counters still read well. Samples count, not hours: a laptop that slept is no sign.
+/// A sample without counters, or of a paused workspace, says nothing and changes nothing.
+fn quiet(db: &Connection, node: &str, sample: &Sample, now: i64) -> Result<Vec<String>, String> {
+    let mut stmt = db
+        .prepare("SELECT workspace FROM quiet WHERE node=?")
+        .map_err(|e| e.to_string())?;
+    let known = stmt
+        .query_map([node], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    for name in known {
+        if !sample.workspaces.contains_key(&name) {
+            db.execute(
+                "DELETE FROM quiet WHERE node=? AND workspace=?",
+                params![node, name],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    let mut stuck = Vec::new();
+    for (name, metrics) in &sample.workspaces {
+        let counted = match (
+            metrics.get("metrics_missing"),
+            metrics.get("disk_written_bytes"),
+            metrics.get("network_sent_bytes"),
+        ) {
+            (Some(&0.0), Some(written), Some(sent)) => Some((written, sent)),
+            _ => None,
+        };
+        let times: i64 = if let Some((written, sent)) = counted {
+            db.query_row(
+                "INSERT INTO quiet VALUES(?,?,?,?,?,0) ON CONFLICT(node,workspace) DO UPDATE SET
+                    times=CASE WHEN written<>excluded.written OR sent<>excluded.sent THEN 0
+                        WHEN bucket<>excluded.bucket THEN times+1 ELSE times END,
+                    written=excluded.written,sent=excluded.sent,bucket=excluded.bucket
+                RETURNING times",
+                params![node, name, written, sent, now / 300],
+                |r| r.get(0),
+            )
+        } else {
+            db.query_row(
+                "SELECT coalesce(max(times),0) FROM quiet WHERE node=? AND workspace=?",
+                params![node, name],
+                |r| r.get(0),
+            )
+        }
+        .map_err(|e| e.to_string())?;
+        if times >= alerts::QUIET_SAMPLES {
+            stuck.push(name.clone());
+        }
+    }
+    Ok(stuck)
+}
 fn transitions(
     db: &Connection,
     node: &str,
@@ -533,7 +596,7 @@ fn transitions(
     Ok(())
 }
 fn age_nodes(db: &Connection, now: i64) -> Result<(), String> {
-    for table in ["missing", "offline", "active", "active_details"] {
+    for table in ["missing", "quiet", "offline", "active", "active_details"] {
         db.execute(
             &format!(
                 "DELETE FROM {table} WHERE node IN (SELECT node FROM nodes WHERE last_seen<=?)"
@@ -747,6 +810,105 @@ mod tests {
             .insert("vm".into(), [("metrics_missing".into(), 1.0)].into());
         db.ingest("node", &sample, 1401).unwrap();
         assert!(db.notifications("node", 0).unwrap().is_empty());
+    }
+    #[test]
+    fn a_running_workspace_that_does_nothing_for_an_hour_is_stuck() {
+        let mut db = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let sample = |disk: f64, sent: f64, cpu: f64| {
+            let mut s = Sample::default();
+            s.workspaces.insert(
+                "vm".into(),
+                [
+                    ("metrics_missing".into(), 0.0),
+                    ("disk_written_bytes".into(), disk),
+                    ("network_sent_bytes".into(), sent),
+                    ("cpu_seconds".into(), cpu),
+                ]
+                .into(),
+            );
+            s
+        };
+        let stuck = |db: &Store| {
+            let rules: Vec<_> = db
+                .notifications("node", 0)
+                .unwrap()
+                .into_iter()
+                .filter(|a| a.rule.starts_with("stuck_vm"))
+                .map(|a| (a.workspace, a.rule))
+                .collect();
+            rules
+        };
+        let mut now = 300_000;
+        // Either sign of life is enough, however rare, and a busy CPU is none.
+        for i in 0..30 {
+            let i = f64::from(i);
+            db.ingest("node", &sample((i / 11.0).floor(), 5.0, i), now)
+                .unwrap();
+            now += 300;
+        }
+        for i in 0..30 {
+            db.ingest("node", &sample(2.0, 6.0 + f64::from(i / 11), 9.0), now)
+                .unwrap();
+            now += 300;
+        }
+        assert!(stuck(&db).is_empty());
+        // Many samples within five minutes count once, and time nobody measured does not count.
+        db.ingest("node", &sample(3.0, 9.0, 9.0), now).unwrap();
+        for _ in 0..50 {
+            db.ingest("node", &sample(3.0, 9.0, 9.0), now + 1).unwrap();
+        }
+        now += 36_000;
+        for i in 0..11 {
+            db.ingest("node", &sample(3.0, 9.0, f64::from(i)), now)
+                .unwrap();
+            now += 300;
+        }
+        assert!(stuck(&db).is_empty());
+        db.ingest("node", &sample(3.0, 9.0, 99.0), now).unwrap();
+        assert_eq!(stuck(&db), [("vm".to_owned(), "stuck_vm".to_owned())]);
+        // It says so once, and takes it back when the workspace works again.
+        db.ingest("node", &sample(3.0, 9.0, 99.0), now + 300)
+            .unwrap();
+        assert_eq!(stuck(&db).len(), 1);
+        // One failed reading is no recovery.
+        let mut unread = Sample::default();
+        unread.workspaces.insert("vm".into(), [].into());
+        db.ingest("node", &unread, now + 301).unwrap();
+        assert_eq!(stuck(&db).len(), 1);
+        db.ingest("node", &sample(4.0, 9.0, 99.0), now + 600)
+            .unwrap();
+        db.ingest("node", &sample(4.0, 9.0, 99.0), now + 900)
+            .unwrap();
+        assert_eq!(stuck(&db).iter().filter(|a| a.1 == "stuck_vm").count(), 1);
+        // A stopped workspace starts afresh.
+        for i in 0..9 {
+            db.ingest("node", &sample(4.0, 9.0, 99.0), now + 1200 + i * 300)
+                .unwrap();
+        }
+        db.ingest("node", &Sample::default(), now + 3900).unwrap();
+        for i in 0..12 {
+            db.ingest("node", &sample(4.0, 9.0, 99.0), now + 4200 + i * 300)
+                .unwrap();
+        }
+        assert_eq!(stuck(&db).iter().filter(|a| a.1 == "stuck_vm").count(), 1);
+        // A frosted machine still reads the counters of its paused workspaces, which stand still.
+        let mut paused = sample(5.0, 9.0, 99.0);
+        db.ingest("node", &paused, now + 7800).unwrap();
+        paused
+            .workspaces
+            .get_mut("vm")
+            .unwrap()
+            .remove("metrics_missing");
+        for i in 0..20 {
+            db.ingest("node", &paused, now + 8100 + i * 300).unwrap();
+        }
+        assert_eq!(stuck(&db).iter().filter(|a| a.1 == "stuck_vm").count(), 1);
+        db.forget("node").unwrap();
+        let left: i64 = db
+            .db
+            .query_row("SELECT count(*) FROM quiet", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
     }
     #[test]
     fn rollups_pruning_and_liveness() {

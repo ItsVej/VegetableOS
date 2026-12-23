@@ -91,6 +91,23 @@ export const modelsQuery = {
   retry: false,
 } as const;
 
+/** What a machine measured, and what needs attention on it now. */
+export const metricsQuery = (node: string) => ({
+  queryKey: ["metrics", node],
+  queryFn: () =>
+    request("GET", `/owner/nodes/${encodeURIComponent(node)}/metrics`) as Promise<{
+      points: { observed_at: number; metrics: Record<string, number> }[];
+      workspaces: string[];
+      alerts?: { id: number }[];
+      active_alerts?: ActiveAlert[];
+    }>,
+  retry: false,
+  refetchInterval: 60000,
+});
+export type ActiveAlert = { id: number; rule: string; workspace?: string };
+/** An alert names a workspace as its machine does: a Linux one with "ws-" before its name. */
+export const alertWorkspace = (alert: ActiveAlert) => alert.workspace?.replace(/^ws-/, "");
+
 /**
  * The PC a machine runs inside, for one that `veg machine add` put on a PC its owner keeps using.
  * Such a machine is a virtual one: its disk serial says so, and its model names the PC.

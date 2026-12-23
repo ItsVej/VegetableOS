@@ -5,8 +5,11 @@ import { visibleText } from "@/lib/approval";
 import { spaced } from "@/lib/utils";
 import { hubStale, useHubLink } from "@/lib/hub-link";
 import {
+  type ActiveAlert,
   adoptionQuery,
+  alertWorkspace,
   keptIn,
+  metricsQuery,
   modelsQuery,
   setRefusedCreate,
   startWorkQuery,
@@ -254,29 +257,19 @@ function lastReport(machine: Machine, now: number) {
   return machine.last_seen ? `Last report ${ago(machine.last_seen * 1000, now)}` : "Has not reported yet";
 }
 /** What an alert means, in the fewest words that tell the owner where to look. */
-function alertReason(rule: string) {
+function alertReason(alert: ActiveAlert) {
+  const { rule } = alert;
   if (rule.includes("offline")) return "Offline";
   if (rule.includes("pool") || rule.includes("disk")) return "Disk almost full";
   if (rule.includes("memory")) return "Memory under pressure";
   if (rule === "battery_low") return "Battery low";
   if (rule === "on_battery") return "On battery";
   if (rule === "snapshots_stale") return "Checkpoints are out of date";
-  if (rule === "stuck_vm") return "A workspace is stuck";
+  if (rule === "stuck_vm") return `${alertWorkspace(alert) || "A workspace"} looks stuck`;
   return "Needs attention";
 }
 function MachineMeters({ node, quiet, onAlert }: { node: string; quiet: ReactNode; onAlert: () => void }) {
-  const metrics = useQuery({
-    queryKey: ["metrics", node],
-    queryFn: () =>
-      request("GET", `/owner/nodes/${encodeURIComponent(node)}/metrics`) as Promise<{
-        points: { observed_at: number; metrics: Record<string, number> }[];
-        workspaces: string[];
-        alerts?: { id: number }[];
-        active_alerts?: { id: number; rule: string }[];
-      }>,
-    retry: false,
-    refetchInterval: 60000,
-  });
+  const metrics = useQuery(metricsQuery(node));
   // A notification links to its alert. Open that machine once, then let the address name the
   // machine instead: closing the sheet stays closed, and a reload still finds it.
   const open = useRef(onAlert);
@@ -313,7 +306,7 @@ function MachineMeters({ node, quiet, onAlert }: { node: string; quiet: ReactNod
       )}
       {active[0] && (
         <button type="button" className="alert-badge-btn" onClick={onAlert}>
-          {alertReason(active[0].rule)}
+          {alertReason(active[0])}
           {active.length > 1 && ` and ${active.length - 1} more`}
         </button>
       )}
@@ -720,14 +713,7 @@ function WorkspaceCardFoot({ node, name, state }: { node: string; name: string; 
 }
 
 function MachineHealthDetails({ node }: { node: string }) {
-  const query = useQuery({
-    queryKey: ["metrics", node],
-    queryFn: () =>
-      request("GET", `/owner/nodes/${encodeURIComponent(node)}/metrics`) as Promise<{
-        active_alerts?: { id: number; rule: string }[];
-      }>,
-    retry: false,
-  });
+  const query = useQuery(metricsQuery(node));
   const active = query.data?.active_alerts ?? [];
   // Not known yet is said; all well is not.
   if (query.isPending) return <p role="status">Checking this machine…</p>;
@@ -740,9 +726,10 @@ function MachineHealthDetails({ node }: { node: string }) {
       ) : (
         <ul>
           {active.map((a) => (
-            <li key={`${a.id}-${a.rule}`}>
-              {alertReason(a.rule)}
-              {alertReason(a.rule) === "Disk almost full" &&
+            <li key={`${a.id}-${a.rule}-${a.workspace}`}>
+              {alertReason(a)}
+              {a.rule === "stuck_vm" && ". Open it to stop it or turn it off."}
+              {alertReason(a) === "Disk almost full" &&
                 ". Delete a workspace you no longer need, or clear files inside one."}
             </li>
           ))}

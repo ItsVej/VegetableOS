@@ -2,6 +2,8 @@
 use veg_common::monitoring::Sample;
 pub const OFFLINE_SECONDS: i64 = 180;
 pub const STUCK_SECONDS: i64 = 300;
+/// Samples of five minutes, so an hour.
+pub const QUIET_SAMPLES: i64 = 12;
 /// Fixed rule identifiers are also the notification hook's payload: no guest text.
 pub fn rules(sample: &Sample) -> Vec<(String, &'static str)> {
     let mut alerts = Vec::new();

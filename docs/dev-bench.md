@@ -77,6 +77,8 @@ cargo xtask itest fleet drill --image=candidate passkey-used quick-answers
 cargo xtask itest fleet drill --image=candidate slow-disk
 # The kernel inside a workspace crashes; the workspace must restart by itself:
 cargo xtask itest fleet drill --image=candidate workspace-crash
+# It hangs instead; the owner must hear of it, and be able to turn it off (an hour and a half):
+cargo xtask itest fleet drill --image=candidate hung-workspace
 # A restart lets programs in a workspace finish, and never resumes a frosted one:
 cargo xtask itest fleet drill --image=candidate clean-restart
 # A Windows workspace works on through an update. Needs your own exported Windows image, which stays
