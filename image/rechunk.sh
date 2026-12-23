@@ -5,8 +5,8 @@ set -euo pipefail
 image=$1
 output=$2
 # The host FROM is the single source of truth for the chunkah tool image.
-builder=$(sed -nE 's/^FROM (quay[.]io\/fedora\/fedora-bootc:44@sha256:[0-9a-f]{64}) AS host$/\1/p' image/Containerfile)
-[[ "$builder" =~ ^quay.io/fedora/fedora-bootc:44@sha256:[0-9a-f]{64}$ ]] || {
+builder=$(sed -nE 's/^FROM (quay[.]io\/fedora\/fedora-bootc:45@sha256:[0-9a-f]{64}) AS host$/\1/p' image/Containerfile)
+[[ "$builder" =~ ^quay.io/fedora/fedora-bootc:45@sha256:[0-9a-f]{64}$ ]] || {
     echo 'Expected exactly one digest-pinned Fedora host FROM in image/Containerfile' >&2; exit 1;
 }
 config=$(docker image inspect --format '{{json .Config}}' "$image")

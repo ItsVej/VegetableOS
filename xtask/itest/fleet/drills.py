@@ -338,10 +338,8 @@ systemctl daemon-reload; systemctl start vegetableos-model-route.service""", 180
 class WindowsWorkspace:
     """A Windows workspace on a member, from the owner's private image, with something writing in it."""
 
-    def __init__(self, fleet, vm):
-        if not pathlib.Path("/work/files/windows-11").exists():
-            raise BenchError("put an exported private Windows image at files/windows-11; see docs/dev-bench.md")
-        self.vm = vm
+    def __init__(self, fleet, vm, old):
+        self.fleet, self.vm, self.old = fleet, vm, old
         vm.shutdown()
         vm.memory = 10240
         vm.start()
@@ -349,38 +347,69 @@ class WindowsWorkspace:
         log("importing the Windows image")
         vm.sh(f"curl -fsS -o /var/tmp/windows.tar.zst {fleet.files.url}/windows-11 && "
               "incus image import /var/tmp/windows.tar.zst --alias windows-11-pro -q; rm /var/tmp/windows.tar.zst", 3600)
-        for name in ("windows-unattend.xml", "windows-work.ps1"):
-            text = pathlib.Path(__file__).with_name(name).read_text()
-            target = {"windows-unattend.xml": "Autounattend.xml", "windows-work.ps1": "work.ps1"}[name]
-            vm.sh(f"mkdir -p /var/tmp/setup; printf %s {shlex.quote(text)} >/var/tmp/setup/{target}")
-        vm.sh("cd /var/tmp && xorriso -as mkisofs -quiet -J -R -V VEGSETUP -o setup.iso setup && "
-              "incus storage volume import workspaces setup.iso drill-setup --type=iso -q", 120)
         fleet.allow_owner_api()
         answering(fleet, time.monotonic())
         self.path = f"/owner/nodes/{node_id(vm)}/workspaces"
         fleet.request("POST", self.path, {"name": "desk", "template": "windows-11-pro", "vcpu": 2, "memory_gib": 4,
                                           "size_gib": 1, "windows_license_reviewed": True}, 880)
-        # Sets itself up from the disc once. The machine itself refuses to start a workspace that has one.
-        vm.sh("incus config device add win-desk setup disk pool=workspaces source=drill-setup io.bus=usb readonly=true "
-              "&& incus start win-desk", 120)
-        log("Windows sets itself up")
-        self.seen = {"boot": 0, "lines": 0}
-        self.intact(1800)
-        vm.sh("incus stop win-desk --timeout=300 && incus config device remove win-desk setup", 330)
+        # The image already runs one command while Windows sets itself up; this adds another.
+        # All else is the owner's way.
+        disk, windows = "/dev/veg-workspaces/virtual-machines_win--desk.block", "/var/tmp/windows"
+        answers = f"{windows}/Windows/Panther/unattend.xml"
+        text = vm.sh(f"mkdir -p {windows}; lvchange -ay -K {disk} && losetup -fP {disk} && sleep 1 && "
+                     f"mount.ntfs-3g $(losetup -j {disk} -O name -n)p3 {windows} && cat {answers}", 120)
+        end = "</RunSynchronous>"
+        if text.count(end) != 1:
+            raise BenchError(f"the Windows image runs no command of its own: {text}")
+        text = text.replace(end, '<RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>powershell.exe '
+                            f'-NoProfile -ExecutionPolicy Bypass -File C:\\work.ps1</Path></RunSynchronousCommand>{end}')
+        work = pathlib.Path(__file__).with_name("windows-work.ps1").read_text()
+        vm.sh(f"printf %s {shlex.quote(text)} >{answers} && printf %s {shlex.quote(work)} >{windows}/work.ps1 && "
+              f"umount {windows} && losetup -d $(losetup -j {disk} -O name -n) && lvchange -an {disk}", 120)
         fleet.request("POST", f"{self.path}/win-desk/start?kind=windows", None, 880)
+        log("Windows sets itself up")
+        wait("Windows to finish its setup", 2400, lambda: "SETUP_COMPLETE:" in self.console() and vm.sh(
+            "systemctl is-active vegetableos-windows-setup@win-desk || true").strip() == "inactive", 10)
+        began = time.monotonic()
+        wait("Windows to shut down", 900, self.stopped, 10)
+        log(f"Windows shut down in {time.monotonic() - began:.0f}s")
+        fleet.request("POST", f"{self.path}/win-desk/start?kind=windows", None, 880)
+        self.seen, self.started = {"lines": 0}, None
         self.intact()
         fleet.forbid_owner_api()
         log("a Windows workspace is at work")
 
+    def stopped(self):
+        """Press Stop. Old releases give Windows a minute, and it needs more just after its setup: press again."""
+        try:
+            self.fleet.request("POST", f"{self.path}/win-desk/stop?kind=windows", None, 880)
+        except BenchError as refused:
+            if not self.old:
+                raise RuntimeError(f"Stop: {refused}") from refused  # Which wait() does not try again.
+            log(f"Stop: {refused}")
+        return self.vm.sh("incus list win-desk -f csv -c s").strip() == "STOPPED"
+
+    def console(self):
+        return self.vm.sh("incus console win-desk --show-log 2>/dev/null || true")
+
+    def reports(self):
+        return re.findall(r"VEG_DRILL (\{.*?\})", self.console())
+
+    def note(self):
+        """What it has written by now has to be there later."""
+        self.seen = json.loads(self.reports()[-1])
+
     def intact(self, timeout=600):
         """It started again, was shut down properly before that, and has everything that it wrote."""
         def told():
-            report = re.findall(r"VEG_DRILL (\{.*?\})", self.vm.sh("incus console win-desk --show-log 2>/dev/null || true"))
-            report = json.loads(report[-1]) if report else self.seen
-            return report if report["boot"] > self.seen["boot"] else None
-        now, _ = wait("the Windows workspace to work on", timeout, told, 5)
+            started = json.loads(self.vm.sh("incus query /1.0/instances/win-desk"))
+            if started["status"] != "Running" or started["last_used_at"] == self.started:
+                return None
+            report = self.reports()
+            return (json.loads(report[-1]), started["last_used_at"]) if report else None
+        (now, self.started), _ = wait("the Windows workspace to work on", timeout, told, 5)
         log(f"Windows: {now}")
-        if not now["intact"] or now["lines"] < self.seen["lines"]:
+        if not now["intact"] or now["lines"] <= self.seen["lines"]:
             raise BenchError(f"the Windows workspace lost or damaged work: {now} after {self.seen}")
         if now["cut"]:
             raise BenchError("Windows was cut off instead of shut down")
@@ -391,18 +420,24 @@ class WindowsWorkspace:
 def update_windows(fleet):
     """The owner updates the hub over SSH, then the others from Canopy. A Windows workspace works on after it,
     and after an ordinary restart of its machine."""
+    if not pathlib.Path("/work/files/windows-11").exists():
+        raise BenchError("put an exported private Windows image at files/windows-11; see docs/dev-bench.md")
+    old = fleet.running == "base"
     fleet.update(fleet.target, [fleet.hub])  # First, because the old hub hangs over and over.
-    work = WindowsWorkspace(fleet, fleet.members[0])
+    work = WindowsWorkspace(fleet, fleet.members[0], old)
     fleet.release(fleet.target, f"v0.2.0-bench.{int(time.time())}")
     fleet.trust_bench_releases()
     fleet.allow_owner_api()
     answering(fleet, time.monotonic())
+    work.note()
     new, started = fleet.files.digest(fleet.target), time.monotonic()
     fleet.approve_update(new)
     wait("the others to run and keep the new version", 45 * 60, lambda: set(fleet.versions().values()) == {new}
          and {fleet_state(vm) for vm in fleet.members} == {"healthy"}, 10)
     seconds = time.monotonic() - started
     work.intact()
+    time.sleep(60)
+    work.note()
     fleet.reboot(work.vm)
     work.intact()
     return {"others_updated_seconds": round(seconds)}

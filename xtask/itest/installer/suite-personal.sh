@@ -45,7 +45,7 @@ base=(-accel kvm -machine q35 -cpu host -m 6144 -smp 4 -display none -no-reboot 
 cp --reflink=auto --sparse=always s9-personal.iso s9-stick.img
 # A larger writable USB stick also proves that the GPT backup need not be at
 # the physical device's end. No keyboard input or SMBIOS credentials at install.
-truncate -s 4G s9-stick.img
+truncate -s +1G s9-stick.img
 cp "$ovmf/OVMF_VARS.fd" s9.vars
 timeout --foreground -k 30 1200 qemu-system-x86_64 "${base[@]}" -monitor none -nic none \
   -serial file:s9-install.serial.log -drive if=pflash,format=raw,file=s9.vars \

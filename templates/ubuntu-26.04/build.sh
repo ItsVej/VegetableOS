@@ -81,6 +81,9 @@ print('TEMPLATE-PARTITIONS PASS: only partition 1 size grew; root ends last; dis
 PARTITIONS
 # Bound the loop to the partition, excluding the backup GPT during ext4 growth.
 read -r offset length < <(sfdisk --json root.raw | python3 -c 'import json,sys; d=json.load(sys.stdin)["partitiontable"]; p=d["partitions"][0]; assert p["name"] == "cloudimg-rootfs"; print(p["start"]*d["sectorsize"],p["size"]*d["sectorsize"])')
+# A loop device the kernel adds after this container started has no node in its /dev.
+read -r free _ < <(losetup --find)
+[[ -b $free ]] || mknod "$free" b 7 "${free#/dev/loop}"
 loop=$(losetup --find --show --offset "$offset" --sizelimit "$length" root.raw)
 rc=0
 e2fsck -pf "$loop" || rc=$?
