@@ -147,44 +147,7 @@
   --fs-2xl: 34px;
   --r-panel: 14px;
 }
-/* Dark: forced, or following the system unless light is forced. */
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #141412;
-  --card: #1c1b18;
-  --card-2: #23221e;
-  --border: #35332e;
-  --border-strong: #78756c;
-  --text: #ece8df;
-  --text-2: #b8b4a9;
-  --text-3: #a29e93;
-  --primary: #7cbe8e; /* pod light */
-  --primary-hover: #8fcb9f;
-  --primary-soft: #1c2a22;
-  --primary-text: #7cbe8e;
-  --on-primary: #141412;
-  --amber: #d0a054;
-  --amber-soft: #2a2419;
-  --amber-text: #d0a054;
-  --panic: #8db5cc;
-  --panic-soft: #1a242a;
-  --panic-text: #a6c7da;
-  --danger: #e8907f;
-  --danger-action: #b8412f;
-  --danger-soft: #2e1b18;
-  --ok: #7cbe8e;
-  --ok-soft: #1c2a22;
-  --ok-text: #7cbe8e;
-  --info: #a6c7da;
-  --info-soft: #1a242a;
-  --track: #2b2a26;
-  --ring: #aaa69b;
-  --shadow-color: 0 0 0;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.25);
-  --shadow-hover: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 30px -14px rgb(0 0 0 / 0.6);
-  --shadow-pop: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 1px 2px rgb(0 0 0 / 0.4);
-  --scrim: rgb(0 0 0 / 0.6);
-}
+/* Dark follows the system. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
@@ -337,15 +300,6 @@ pre,
   stroke-linecap: round;
   stroke-linejoin: round;
   flex: none;
-}
-.ic.sm {
-  width: 16px;
-  height: 16px;
-}
-.ic.lg {
-  width: 28px;
-  height: 28px;
-  stroke-width: 1.5;
 }
 .small {
   font-size: 13px;
@@ -629,21 +583,6 @@ dd {
   background: var(--ok);
   color: var(--ok);
   animation: breathe 2.4s var(--ease-out) infinite;
-}
-#monitoring article + article {
-  border-top: 1px solid var(--border);
-  padding-top: 24px;
-  margin-top: 24px;
-}
-table {
-  width: 100%;
-  font-size: 13px;
-  text-align: left;
-}
-td,
-th {
-  padding: 8px;
-  border-bottom: 1px solid var(--border);
 }
 .auth {
   display: grid;
@@ -1981,15 +1920,6 @@ button[data-variant="default"]:disabled {
   min-width: 0;
   max-width: 100%;
 }
-.workspace-delete input {
-  max-width: 100%;
-}
-
-.workspace-delete fieldset {
-  min-width: 0;
-  margin: 12px 0;
-  padding: 12px;
-}
 
 /* Recovery shares the sign-in card, but its commands need room to wrap. */
 .auth-card:has(.console-recovery) {
@@ -2929,26 +2859,6 @@ button[data-slot="button"][data-size="icon-lg"] {
 .settings-row code {
   color: var(--text);
 }
-.confirm {
-  margin: 16px 0 0;
-  padding: 18px 20px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--card-2);
-  display: grid;
-  gap: 12px;
-}
-.confirm > h3 {
-  font-size: var(--fs-md);
-  font-weight: 600;
-}
-.confirm > p {
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-}
-.confirm > label {
-  margin: 0;
-}
 .confirm-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2979,10 +2889,6 @@ button[data-slot="button"][data-size="icon-lg"] {
 }
 .danger-zone .panel-head h2 {
   color: var(--danger);
-}
-.danger-zone .workspace-delete fieldset {
-  margin-top: 16px;
-  padding: 16px;
 }
 
 /* Workspace cards on the list page */
@@ -4413,9 +4319,6 @@ button[data-slot="button"][data-variant="ghost"] {
   box-shadow: none;
 }
 /* Disabled outline buttons stay legible in dark mode. */
-:root[data-theme="dark"] button[data-slot="button"][data-variant="outline"]:disabled {
-  opacity: 0.6;
-}
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) button[data-slot="button"][data-variant="outline"]:disabled {
     opacity: 0.6;
