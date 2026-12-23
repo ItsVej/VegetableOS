@@ -4,5 +4,6 @@ After=incus.service veg-broker.service
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/veg-node update-worker apply
-TimeoutStartSec=15min
+# Workspaces stop one after another, and Windows may take five minutes. The hub waits 40.
+TimeoutStartSec=30min
 UMask=0077
