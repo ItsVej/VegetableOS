@@ -12,6 +12,18 @@ trap 'rc=$?; res "$scenario" FAIL; exit "$rc"' ERR
 ovmf=/usr/share/edk2/ovmf
 base=(-accel kvm -machine q35 -cpu host -m 6144 -smp 4 -display none -monitor none -nic user,model=virtio-net-pci -no-reboot -drive if=pflash,format=raw,readonly=on,file="$ovmf/OVMF_CODE.fd")
 stick=(-device qemu-xhci -drive if=none,id=U,format=raw,file=s12-stick.img -device usb-storage,drive=U,bootindex=0)
+# Every byte of the stick, except that systemd-boot 262 keeps a new random seed in its own partition.
+stick_checksum() {
+  local start size
+  read -r start size < <(sfdisk --json s12-stick.img | python3 -c 'import json,sys; p=json.load(sys.stdin)["partitiontable"]["partitions"][1]; print(p["start"]*512, p["size"]*512)')
+  rm -rf s12-esp; mkdir s12-esp
+  mcopy -s -i "s12-stick.img@@$start" '::/*' s12-esp
+  [[ -s s12-esp/EFI/BOOT/BOOTX64.EFI ]]
+  rm -f s12-esp/loader/random-seed
+  { head -c "$start" s12-stick.img; tail -c "+$((start + size + 1))" s12-stick.img
+    find s12-esp -type f -print0 | sort -z | xargs -0 sha256sum; } | sha256sum
+  rm -rf s12-esp
+}
 # Positive control without exposing the credential values.
 python3 /suite/fleet-proof.py before s12-personal.iso | tee s12-before-proof.txt
 python3 /suite/reuse-loop.py prepare /work/veg-cli /work/s12-config.toml /iso/installer.iso /work/s12-stick.img | tee s12-reuse-proof.txt
@@ -27,11 +39,11 @@ for role in hub node; do
     grep -q 'Fleet hub claimed: hub block erased; claim marker and identity readback verified' s12-hub-install.serial.log
     python3 /suite/fleet-proof.py after s12-stick.img | tee s12-after-proof.txt
     python3 /suite/reuse-loop.py claim /work/veg-cli /work/s12-config.toml /iso/installer.iso /work/s12-stick.img | tee -a s12-reuse-proof.txt
-    sha256sum s12-stick.img > s12-claimed-stick.sha256
+    stick_checksum > s12-claimed-stick.sha256
   else
     grep -q 'Fleet stick already claimed: installing node' s12-node-install.serial.log
     if grep -q 'Fleet hub claimed:' s12-node-install.serial.log; then false; fi
-    sha256sum --check s12-claimed-stick.sha256
+    [[ $(stick_checksum) == "$(<s12-claimed-stick.sha256)" ]]
   fi
   DRILL_OWNER_KEY=/work/s12-claim-public.txt DRILL_SECRETS=/work/s12-secrets.txt creds /suite/fleet-inspect.sh
   timeout --foreground -k 30 600 qemu-system-x86_64 "${base[@]}" -smbios type=1,product=FAKE-Model \

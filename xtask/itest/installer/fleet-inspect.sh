@@ -101,6 +101,9 @@ journalctl --sync
 # tunnel secret and Wi-Fi representations are included, as in S11.
 journalctl --no-pager -a -o export >/run/s12-journal.txt
 if grep -a -F -l -f "$CREDENTIALS_DIRECTORY/fixture-secrets" /run/s12-journal.txt; then false; else [[ $? = 1 ]]; fi
+# The kernel refuses the first open of a composefs file over 2 GiB after a boot: overlayfs
+# loads its verity data without O_LARGEFILE. Every later open works, so do the first one here.
+find /usr -xdev -type f -size +2G -exec sh -c 'for file; do head -c 1 "$file" >/dev/null 2>&1 || :; done' _ {} +
 if grep -r -a -F -l -f "$CREDENTIALS_DIRECTORY/fixture-secrets" /usr /sysroot/composefs; then false; else [[ $? = 1 ]]; fi
 find -H /etc /var /root "$(bootctl --print-esp-path)" -xdev -type f \
   ! -path "$state" ! -path "$private" ! -name 00000000-0000-0000-0000-000000000000.json \

@@ -196,6 +196,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
         "templates/ubuntu-26.04/tools.json",
     ]))?;
     if args.is_empty() {
+        // build.py assembles the disk in this image and never pulls it.
+        itest::build_suite(&root)?;
         execute(
             Command::new("python3")
                 .current_dir(&root)

@@ -140,6 +140,32 @@ class CacheTest(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     verify(cache, lock)
 
+    def test_replaced_upstream_index_comes_from_the_checkout(self):
+        artifacts = json.loads((DEFINITION / 'downloads.json').read_text())['artifacts']
+        # Brave replaces these at the same URL; only the deb has its version in its name.
+        moving = [a for a in artifacts if 'brave-browser-apt-release' in a['url']
+                  and not a['name'].endswith('.deb')]
+        self.assertEqual([a['name'] for a in moving],
+                         ['brave-browser-archive-keyring.gpg', 'brave-InRelease', 'brave-Packages'])
+        with tempfile.TemporaryDirectory() as directory, \
+                patch('build.subprocess.run', side_effect=AssertionError('network')):
+            cache = pathlib.Path(directory)
+            for artifact in moving:
+                (cache / artifact['name']).write_bytes(b'index of the previous release')
+                fetch(cache, artifact)
+                self.assertEqual(hashlib.sha256((cache / artifact['name']).read_bytes()).hexdigest(),
+                                 artifact['sha256'])
+                with self.assertRaisesRegex(ValueError, 'checksum mismatch in checkout'):
+                    fetch(cache, {**artifact, 'sha256': '0' * 64})
+                with self.assertRaisesRegex(ValueError, 'unsafe download lock'):
+                    fetch(cache, {**artifact, 'file': '../' + artifact['name']})
+            package, = (a for a in artifacts if a.get('browser') == 'brave')
+            index = (cache / 'brave-Packages').read_text()
+            entry, = (s for s in index.split('\n\n') if s.startswith('Package: brave-browser\n')
+                      and f"\nVersion: {package['version']}\n" in s)
+            self.assertIn('SHA256: ' + package['sha256'], entry)
+            self.assertIn(hashlib.sha256(index.encode()).hexdigest(), (cache / 'brave-InRelease').read_text())
+
     def test_brave_package_payload_and_policy_lock(self):
         from brave import payload
         with tempfile.TemporaryDirectory() as directory:
