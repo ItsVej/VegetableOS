@@ -678,6 +678,7 @@ fn media_bootstrap_registers_once_and_refuses_wrong_expired_locked_and_replayed_
         let config = crate::bootstrap::Bootstrap {
             hash: crate::bootstrap::hash(code).unwrap(),
             expires: if mode == 1 { 1 } else { now().unwrap() + 1000 },
+            replaces: None,
         };
         if mode == 1 {
             assert!(store.bootstrap_start(&config, code, RP, ORIGIN).is_err());
@@ -705,16 +706,26 @@ fn media_bootstrap_registers_once_and_refuses_wrong_expired_locked_and_replayed_
             let response = registration_response(&key, true, &local);
             store.registration_finish(&response, None).unwrap();
             assert!(store.bootstrap_start(&config, code, RP, ORIGIN).is_err());
-            assert!(store.bootstrap_finish(&response).is_err());
+            assert!(
+                store
+                    .bootstrap_finish(&config, &response, || Ok(()))
+                    .is_err()
+            );
             continue;
         }
         let stale = registration_response(&key, true, &options);
         let options = store.bootstrap_start(&config, code, RP, ORIGIN).unwrap();
-        assert!(store.bootstrap_finish(&stale).is_err());
+        assert!(store.bootstrap_finish(&config, &stale, || Ok(())).is_err());
         let response = registration_response(&key, true, &options);
-        store.bootstrap_finish(&response).unwrap();
+        store
+            .bootstrap_finish(&config, &response, || Ok(()))
+            .unwrap();
         assert!(store.has_owner().unwrap());
-        assert!(store.bootstrap_finish(&response).is_err());
+        assert!(
+            store
+                .bootstrap_finish(&config, &response, || Ok(()))
+                .is_err()
+        );
         assert!(store.bootstrap_start(&config, code, RP, ORIGIN).is_err());
     }
     let logs = capture.0.lock().unwrap();
@@ -757,12 +768,15 @@ fn bootstrap_canonicalization_and_malformed_input_do_not_burn_attempts() {
     let config = crate::bootstrap::Bootstrap {
         hash: crate::bootstrap::hash(code).unwrap(),
         expires: now().unwrap() + 1000,
+        replaces: None,
     };
     let local = store.registration_start(RP, ORIGIN).unwrap();
     let key = PKey::generate_ed25519().unwrap();
     assert!(
         store
-            .bootstrap_finish(&registration_response(&key, true, &local))
+            .bootstrap_finish(&config, &registration_response(&key, true, &local), || Ok(
+                ()
+            ))
             .is_err()
     );
     for malformed in ["", "bad", "z".repeat(32).as_str(), &"a".repeat(33)] {
@@ -790,15 +804,16 @@ fn concurrent_bootstrap_starts_only_latest_can_finish() {
     let dir = tempfile::tempdir().unwrap();
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let config = crate::bootstrap::Bootstrap {
+        hash: crate::bootstrap::hash("0123456789abcdef0123456789abcdef").unwrap(),
+        expires: now().unwrap() + 1000,
+        replaces: None,
+    };
     let jobs: Vec<_> = (0..2)
         .map(|_| {
             let mut store = Store::open(dir.path(), "hub").unwrap();
-            let barrier = barrier.clone();
+            let (barrier, config) = (barrier.clone(), config.clone());
             std::thread::spawn(move || {
-                let config = crate::bootstrap::Bootstrap {
-                    hash: crate::bootstrap::hash("0123456789abcdef0123456789abcdef").unwrap(),
-                    expires: now().unwrap() + 1000,
-                };
                 barrier.wait();
                 store
                     .bootstrap_start(&config, "0123456789abcdef0123456789abcdef", RP, ORIGIN)
@@ -810,7 +825,7 @@ fn concurrent_bootstrap_starts_only_latest_can_finish() {
     let mut store = Store::open(dir.path(), "hub").unwrap();
     let state: String = store
         .db
-        .query_row("SELECT value FROM registration WHERE id=1", [], |r| {
+        .query_row("SELECT value FROM bootstrap_ceremony WHERE id=1", [], |r| {
             r.get(0)
         })
         .unwrap();
@@ -828,11 +843,19 @@ fn concurrent_bootstrap_starts_only_latest_can_finish() {
         .unwrap();
     assert!(
         store
-            .bootstrap_finish(&registration_response(&key, true, &options[1 - latest]))
+            .bootstrap_finish(
+                &config,
+                &registration_response(&key, true, &options[1 - latest]),
+                || Ok(())
+            )
             .is_err()
     );
     store
-        .bootstrap_finish(&registration_response(&key, true, &options[latest]))
+        .bootstrap_finish(
+            &config,
+            &registration_response(&key, true, &options[latest]),
+            || Ok(()),
+        )
         .unwrap();
 }
 
@@ -865,7 +888,7 @@ fn separate_sign_in_counters_and_root_pin_refresh() {
     let pin = f.store.export_owner().unwrap();
     sign_in.sync_sign_in_owner(&pin).unwrap();
     let challenge = [42; 48];
-    sign_in.verify_sign_in(RP, ORIGIN, &challenge, serde_json::to_value(f.sign_client(&serde_json::to_vec(&json!({"type":"webauthn.get","challenge":Base64UrlSafeData::from(challenge.to_vec()),"origin":ORIGIN})).unwrap(), RP, 5, 1)).unwrap()).unwrap();
+    let verified = sign_in.verify_sign_in(RP, ORIGIN, &challenge, serde_json::to_value(f.sign_client(&serde_json::to_vec(&json!({"type":"webauthn.get","challenge":Base64UrlSafeData::from(challenge.to_vec()),"origin":ORIGIN})).unwrap(), RP, 5, 1)).unwrap()).unwrap();
     let after = serde_json::to_value(sign_in.export_owner().unwrap()).unwrap();
     assert_eq!(
         serde_json::to_value(f.store.export_owner().unwrap()).unwrap(),
@@ -883,6 +906,8 @@ fn separate_sign_in_counters_and_root_pin_refresh() {
         serde_json::to_value(sign_in.export_owner().unwrap()).unwrap(),
         serde_json::to_value(next).unwrap()
     );
+    // A sign-in counts for the passkey that signed it, also when another one is pinned by now.
+    verified.matches_media(&pin.media_pin().unwrap()).unwrap();
 }
 
 #[test]
@@ -1377,4 +1402,125 @@ fn node_rotation_browser_fixture() {
     }
     let expected: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(fixture, expected);
+}
+
+#[test]
+fn a_lost_passkey_is_replaced_on_every_machine_and_stays_replaced() {
+    let code = "dead-beef-0123-4567-89ab-cdef-0123-4567";
+    let expires = now().unwrap() + 900;
+    let mut hub = Fixture::new(false);
+    let lost = hub.store.export_owner().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut member = Store::open(&dir.path().join("auth"), "node-b").unwrap();
+    assert!(member.recover_owner(&lost).is_err(), "only replaces a pin");
+    member.pin_owner(&lost).unwrap();
+    // One approval was used and one is still open when the passkey is lost.
+    let used = hub.issue();
+    let approval = hub.good(&used, 1);
+    hub.store.consume_at(&used, &approval, 100).unwrap();
+    let open = hub
+        .store
+        .issue("restore", "project", BTreeMap::new(), 300)
+        .unwrap();
+    // The attempts of the first setup are used up.
+    hub.store
+        .db
+        .execute("INSERT INTO bootstrap_attempts VALUES(1,5)", [])
+        .unwrap();
+    // A code that root did not tie to this very passkey replaces nothing.
+    let mut config = crate::bootstrap::Bootstrap {
+        hash: crate::bootstrap::hash(code).unwrap(),
+        expires,
+        replaces: None,
+    };
+    let store = &mut hub.store;
+    assert!(store.bootstrap_start(&config, code, RP, ORIGIN).is_err());
+    config = store.allow_recovery(config.hash, expires).unwrap();
+    assert!(store.bootstrap_pending(&config).unwrap());
+    assert!(!store.replaced_owner().unwrap());
+    let wrong = "00000000000000000000000000000000";
+    assert!(store.bootstrap_start(&config, wrong, RP, ORIGIN).is_err());
+    assert_eq!(store.bootstrap_attempts_left().unwrap(), 4);
+    let options = store.bootstrap_start(&config, code, RP, ORIGIN).unwrap();
+    let new = PKey::generate_ed25519().unwrap();
+    // An ordinary replacement that starts meanwhile needs the old passkey. The code does not
+    // finish it, and refusing it leaves the published passkey alone.
+    let ordinary = store.registration_start(RP, ORIGIN).unwrap();
+    let ordinary = registration_response(&new, true, &ordinary);
+    let untouched = || panic!("nothing was verified");
+    assert!(
+        store
+            .bootstrap_finish(&config, &ordinary, untouched)
+            .is_err()
+    );
+    let response = registration_response(&new, true, &options);
+    // Nothing changes when the published passkey cannot be withdrawn first.
+    let stuck = || Err("read-only".into());
+    assert!(store.bootstrap_finish(&config, &response, stuck).is_err());
+    assert!(!store.replaced_owner().unwrap());
+    store
+        .bootstrap_finish(&config, &response, || Ok(()))
+        .unwrap();
+    assert!(store.replaced_owner().unwrap());
+    let pin = store.export_owner().unwrap();
+    assert_ne!(pin.credential.cred_id, lost.credential.cred_id);
+    // The code worked once, also when the machine lost power before it was put away.
+    assert!(!store.bootstrap_pending(&config).unwrap());
+    assert!(store.bootstrap_start(&config, code, RP, ORIGIN).is_err());
+    assert!(
+        store
+            .bootstrap_finish(&config, &response, || Ok(()))
+            .is_err()
+    );
+    // Install media still names the lost passkey; the hub must keep starting with it.
+    store
+        .matches_bootstrap_media(&lost.media_pin().unwrap())
+        .unwrap();
+
+    assert!(member.recover_owner(&pin).unwrap());
+    assert!(
+        !member.recover_owner(&pin).unwrap(),
+        "asking again is harmless"
+    );
+    // A hub restored from an old copy cannot bring the lost passkey back.
+    assert!(member.recover_owner(&lost).is_err());
+    assert!(hub.store.recover_owner(&lost).is_err());
+    let mut elsewhere = pin.clone();
+    elsewhere.rp = "other.example.com".into();
+    elsewhere.origin = "https://other.example.com".into();
+    assert!(member.recover_owner(&elsewhere).is_err());
+    // The lost passkey approves nothing and a used approval stays used.
+    let approval = hub.good(&open, 2);
+    assert!(hub.store.consume(&open, &approval).is_err());
+    let owner = Fixture {
+        dir: tempfile::tempdir().unwrap(),
+        store: member,
+        key: new,
+        ed: true,
+    };
+    let again = owner.good(&used, 1);
+    let error = hub.store.consume_at(&used, &again, 100).unwrap_err();
+    assert!(error.to_string().contains("already consumed"));
+    let approval = owner.good(&open, 1);
+    hub.store.consume(&open, &approval).unwrap();
+}
+
+#[test]
+fn recovery_ends_a_passkey_replacement_that_was_under_way() {
+    let mut old = Fixture::new(false);
+    let next = Fixture::new(false);
+    let response = registration(&mut old.store, &next.key, false);
+    let candidate = old.store.rotation_candidate(&response).unwrap();
+    let op = old
+        .store
+        .issue_rotation(&candidate, &["node-a".into()])
+        .unwrap();
+    let pin = Fixture::new(true).store.export_owner().unwrap();
+    assert!(old.store.recover_owner(&pin).unwrap());
+    assert!(!old.store.rotation_active().unwrap());
+    assert!(
+        old.store
+            .finish_rotation(&candidate, &op, &old.good(&op, 1), &next.good(&op, 1))
+            .is_err()
+    );
 }

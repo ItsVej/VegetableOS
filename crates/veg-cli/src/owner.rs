@@ -6,7 +6,7 @@ use crate::cloudflare::files::Output;
 use crate::workspace::{classify_ssh_error, default_ssh_config, hub_alias};
 use veg_common::validation::valid_dns;
 
-pub const USAGE: &str = "usage: veg owner register-start <exact-pwa-hostname> <https-origin> [--config <path>] [--out <path>]; register-finish <registration.json> [--config <path>]; approval-dismiss <request-id>";
+pub const USAGE: &str = "usage: veg owner recover [--finish]; register-start <exact-pwa-hostname> <https-origin> [--config <path>] [--out <path>]; register-finish <registration.json> [--config <path>]; approval-dismiss <request-id>";
 
 pub(crate) trait SshTransport {
     fn preflight(&self, config: &Path, hub: &str) -> Result<(), String>;
@@ -17,6 +17,58 @@ pub(crate) trait SshTransport {
         remote_args: &[&str],
         stdin: Option<&[u8]>,
     ) -> Result<std::process::Output, String>;
+    /// The SSH options that make another machine see the same key as the hub.
+    fn identity(&self, _config: &Path, _hub: &str) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+    /// Like `execute`, for a machine that the SSH configuration does not name.
+    fn execute_as(
+        &self,
+        config: &Path,
+        destination: &str,
+        _identity: &[String],
+        remote_args: &[&str],
+        stdin: Option<&[u8]>,
+    ) -> Result<std::process::Output, String> {
+        self.execute(config, destination, remote_args, stdin)
+    }
+}
+
+/// `ssh` with the owner's configuration, up to the destination.
+fn ssh(config: &Path, identity: &[String]) -> std::process::Command {
+    let mut command = std::process::Command::new("ssh");
+    command.arg("-F").arg(config).args(identity);
+    command.args(["-o", "ForwardAgent=no", "-o", "ServerAliveInterval=15"]);
+    command
+}
+/// The installer's own setup gives the owner's key to `Host veg-hub-*` only. Read what applies to
+/// the hub, so that a machine reached by address is offered the same key.
+pub(crate) fn hub_identity(config: &Path, hub: &str) -> Result<Vec<String>, String> {
+    let output = ssh(config, &[])
+        .args(["-G", hub])
+        .output()
+        .map_err(|e| format!("cannot run ssh: {e}"))?;
+    if !output.status.success() {
+        return Err("cannot read the hub's SSH settings".into());
+    }
+    let home = std::env::home_dir().unwrap_or_default();
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .filter(|(key, value)| match *key {
+            // Without a setting, ssh lists every default name. Those that are not there only make noise.
+            "identityfile" => {
+                value.contains('%')
+                    || value
+                        .strip_prefix("~/")
+                        .map_or_else(|| PathBuf::from(value), |rest| home.join(rest))
+                        .exists()
+            }
+            "identityagent" | "identitiesonly" => true,
+            _ => false,
+        })
+        .map(|(key, value)| format!("-o{key}=\"{value}\""))
+        .collect())
 }
 
 pub(crate) struct SystemSshTransport;
@@ -33,12 +85,29 @@ impl SshTransport for SystemSshTransport {
         remote_args: &[&str],
         stdin: Option<&[u8]>,
     ) -> Result<std::process::Output, String> {
+        self.execute_as(config, hub, &[], remote_args, stdin)
+    }
+
+    fn identity(&self, config: &Path, hub: &str) -> Result<Vec<String>, String> {
+        hub_identity(config, hub)
+    }
+
+    fn execute_as(
+        &self,
+        config: &Path,
+        hub: &str,
+        identity: &[String],
+        remote_args: &[&str],
+        stdin: Option<&[u8]>,
+    ) -> Result<std::process::Output, String> {
         use std::io::IsTerminal;
         let is_term = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
 
-        let mut cmd = std::process::Command::new("ssh");
-        cmd.arg("-F").arg(config);
-        cmd.args(["-o", "ForwardAgent=no"]);
+        let mut cmd = ssh(config, identity);
+        if hub.contains('@') {
+            // A machine reached by address, without a sign-in in between: it answers or it is off.
+            cmd.args(["-o", "ConnectTimeout=10"]);
+        }
         if is_term {
             cmd.stderr(std::process::Stdio::inherit());
         } else {
@@ -98,6 +167,7 @@ pub(crate) fn run_with_transport<T: SshTransport>(
 ) -> Result<(), String> {
     let action = args.first().map(String::as_str);
     match action {
+        Some("recover") => crate::lost_passkey::run(transport, &args[1..]),
         Some("register-start") => handle_register_start(transport, &args[1..]),
         Some("register-finish") => handle_register_finish(transport, &args[1..]),
         Some("approval-dismiss") => match &args[1..] {
@@ -458,6 +528,41 @@ mod tests {
             *self.last_stdin.borrow_mut() = stdin.map(<[u8]>::to_vec);
             self.execute_result.borrow().clone()
         }
+    }
+
+    #[test]
+    fn a_machine_reached_by_address_gets_the_key_that_the_hub_gets() {
+        let dir = tempfile::tempdir().unwrap();
+        let (config, key) = (dir.path().join("config"), dir.path().join("owner key"));
+        std::fs::write(&key, "").unwrap();
+        // As the installer writes it, before the owner's own settings.
+        std::fs::write(
+            &config,
+            format!(
+                "Host veg-hub-*\n  IdentityFile \"{}\"\n  IdentityFile {}/gone\n  IdentitiesOnly yes\nHost *\n",
+                key.display(),
+                dir.path().display()
+            ),
+        )
+        .unwrap();
+        let hub = "veg-hub-00000000-0000-0000-0000-000000000001";
+        let identity = hub_identity(&config, hub).unwrap();
+        // `ssh -G` only reads the configuration; nothing connects.
+        let effective = |identity: &[String]| {
+            let output = ssh(&config, identity)
+                .args(["-G", "sam@192.168.1.9"])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let offered = format!("identityfile {}\n", key.display());
+        assert!(!effective(&[]).contains(&offered));
+        let effective = effective(&identity);
+        assert!(effective.contains(&offered), "{effective}");
+        assert!(!effective.contains("gone"));
+        assert!(effective.contains("identitiesonly yes\n"));
+        assert!(effective.contains("hostname 192.168.1.9\n"));
     }
 
     fn write_test_ssh_config(dir: &Path) -> PathBuf {

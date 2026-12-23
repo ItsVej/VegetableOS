@@ -6,7 +6,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-it.each(["cancelled", "failed"])("keeps the code when WebAuthn is %s", async (failure) => {
+const cancelled =
+  "Passkey creation was cancelled or interrupted. Your setup code was not used up — choose Create your passkey to try again.";
+it.each([
+  ["Error", cancelled],
+  ["NotAllowedError", cancelled],
+  ["InvalidStateError", "This device already has your current passkey. Sign in with it."],
+])("keeps the code when WebAuthn fails with %s", async (name, message) => {
   vi.stubGlobal("location", { origin: "https://owner.example.test", hostname: "owner.example.test" });
   const fetch = vi.fn().mockResolvedValue({
     ok: true,
@@ -20,7 +26,7 @@ it.each(["cancelled", "failed"])("keeps the code when WebAuthn is %s", async (fa
     }),
   });
   vi.stubGlobal("fetch", fetch);
-  const create = vi.fn().mockRejectedValue(new Error(failure));
+  const create = vi.fn().mockRejectedValue(Object.assign(new Error(), { name }));
   Object.defineProperty(navigator, "credentials", { configurable: true, value: { create } });
   render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
   fireEvent.change(screen.getByLabelText("Setup code"), {
@@ -37,9 +43,7 @@ it.each(["cancelled", "failed"])("keeps the code when WebAuthn is %s", async (fa
     }),
   );
   expect(screen.getByLabelText("Setup code")).toHaveValue("DEAD-BEEF-0123-4567-89AB-CDEF-0123-4567");
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Passkey creation was cancelled or interrupted. Your setup code was not used up — choose Create your passkey to try again.",
-  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
   fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
 });
@@ -74,6 +78,8 @@ it("signs in automatically after node-verified registration", async () => {
   const create = vi.fn().mockResolvedValue(null);
   Object.defineProperty(navigator, "credentials", { configurable: true, value: { create } });
   const onSignedIn = vi.fn();
+  Object.assign(window.location, { search: "?new-passkey", pathname: "/" });
+  const leave = vi.spyOn(window.history, "replaceState");
   render(<Authentication credentialId="" setCredentialId={vi.fn()} onSignedIn={onSignedIn} />);
   fireEvent.change(screen.getByLabelText("Setup code"), {
     target: { value: "0123456789abcdef0123456789abcdef" },
@@ -81,6 +87,7 @@ it("signs in automatically after node-verified registration", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));
   await waitFor(() => expect(onSignedIn).toHaveBeenCalledOnce());
   expect(signIn).toHaveBeenCalledOnce();
+  expect(leave).toHaveBeenCalledWith(null, "", "/");
   expect(create.mock.calls[0]?.[0].publicKey.extensions).toBeUndefined();
   expect(create.mock.calls[0]?.[0].publicKey.authenticatorSelection.userVerification).toBe("required");
   vi.restoreAllMocks();
@@ -118,6 +125,8 @@ it("offers sign in after finish succeeds but sign in fails", async () => {
     configurable: true,
     value: { create: vi.fn().mockResolvedValue(null) },
   });
+  Object.assign(window.location, { search: "?new-passkey", pathname: "/" });
+  const leave = vi.spyOn(window.history, "replaceState");
   const done = vi.fn();
   render(<Authentication credentialId="" setCredentialId={vi.fn()} onSignedIn={done} />);
   fireEvent.change(screen.getByLabelText("Setup code"), {
@@ -125,6 +134,8 @@ it("offers sign in after finish succeeds but sign in fails", async () => {
   });
   fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Your passkey is set up — sign in");
+  // Reloading now offers signing in instead of asking for the used code.
+  expect(leave).toHaveBeenCalledWith(null, "", "/");
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
   await waitFor(() => expect(done).toHaveBeenCalledOnce());
   expect(signIn).toHaveBeenCalledTimes(2);
@@ -269,6 +280,14 @@ it("sustained 503 status shows startup unavailable with Check again and rechecks
   expect(screen.queryByText(/temporarily unreachable/)).toBeNull();
 });
 
+it("offers signing in when the code was used and its page is gone", async () => {
+  vi.stubGlobal("location", { search: "?new-passkey", pathname: "/" });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
+  expect(await screen.findByText(/still starting/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/");
+});
+
 it("confirmed expired or 0 attempts definitively offers root-console recovery without check again", async () => {
   vi.stubGlobal(
     "fetch",
@@ -329,5 +348,50 @@ it("checks owner status after a lost registration response instead of promising 
   expect(await screen.findByRole("button", { name: "Sign in" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Create your passkey" })).toBeNull();
   expect(screen.getByRole("alert")).toHaveTextContent("may already be registered");
+  vi.restoreAllMocks();
+});
+
+it.each([
+  ["used", 503, "may work already"],
+  ["still good", 200, "was not saved"],
+])("a replacement without an answer keeps the form when the code is %s", async (_, status, message) => {
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "createOwnerCredential").mockResolvedValue({} as PublicKeyCredential);
+  vi.spyOn(passkey, "credentialJSON").mockReturnValue({
+    id: "AQ",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AQ", attestationObject: "AQ", transports: [] },
+  });
+  vi.stubGlobal("location", {
+    origin: "https://owner.example.test",
+    hostname: "owner.example.test",
+    pathname: "/",
+    search: "?new-passkey",
+  });
+  let finished = false;
+  const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+    const action = JSON.parse(String(init?.body)).action;
+    if (action === "finish") {
+      finished = true;
+      throw new Error("response lost");
+    }
+    if (action !== "status") return { ok: true, json: async () => ({ publicKey: {} }) };
+    const code = finished ? status : 200;
+    return { ok: code === 200, status: code, json: async () => ({ attempts_left: 5 }) };
+  });
+  vi.stubGlobal("fetch", fetch);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText("Setup code"), {
+    target: { value: "0123456789abcdef0123456789abcdef" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Create your passkey" })).toBeEnabled());
+  expect(screen.getByLabelText("Setup code")).toHaveValue("0123456789abcdef0123456789abcdef");
+  expect(screen.queryAllByRole("button", { name: "Sign in" })).toHaveLength(status === 503 ? 1 : 0);
+  // The owner's old passkey exists either way, so its status says nothing here.
+  expect(fetch.mock.calls.some(([url]) => url === "/auth/status")).toBe(false);
   vi.restoreAllMocks();
 });

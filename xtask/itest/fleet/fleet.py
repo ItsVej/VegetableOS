@@ -134,9 +134,11 @@ systemctl restart vegetableos-fleet-agent.service""", 120)
         shutil.copy(self.dir / "owner-ssh", key)
         key.chmod(0o600)
         user = self.hub.sh("cat /etc/vegetableos/owner-user 2>/dev/null || echo root").strip()
-        options = f"  User {user}\n  IdentityFile {key}\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\n"
+        options = f"  User {user}\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  LogLevel ERROR\n"
         (home / "config").write_text(
-            f"Host veg-hub-00000000-0000-4000-8000-000000000019\n  HostName {self.hub.ip}\nHost *\n{options}")
+            # Like the setup wizard, name the key for the hub only.
+            f"Host veg-hub-00000000-0000-4000-8000-000000000019\n  HostName {self.hub.ip}\n  IdentityFile {key}\n"
+            f"Host *\n{options}")
 
         def veg(*arguments, code=None):
             result = subprocess.run(

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError, request } from "@/lib/api";
+import { replacingPasskey } from "@/lib/new-passkey";
 import { FirstRun, SignIn } from "./shell";
 
 export function Entry({ children }: { children: ReactNode }) {
@@ -67,7 +68,7 @@ export function Entry({ children }: { children: ReactNode }) {
           ) : status.error &&
             !(status.error instanceof ApiError && [401, 403].includes(status.error.status)) ? (
             <p role="alert">Couldn't reach your garden — try again</p>
-          ) : status.data && !status.data.owner ? (
+          ) : status.data && (!status.data.owner || replacingPasskey()) ? (
             <FirstRun onSuccess={refresh} />
           ) : (
             <SignIn onSuccess={refresh} buttonRef={signInButton} overlay={entered} />

@@ -155,6 +155,42 @@ fn owner(tx: &Transaction<'_>) -> Result<Owner> {
     let data: String = tx.query_row("SELECT value FROM owner WHERE id=1", [], |r| r.get(0))?;
     Ok(serde_json::from_str(&data)?)
 }
+/// A setup code registers the first owner, or replaces exactly the one it was made for.
+fn bootstraps(db: &Connection, config: &crate::bootstrap::Bootstrap) -> Result<bool> {
+    let pinned: Option<String> = db
+        .query_row("SELECT value FROM owner WHERE id=1", [], |r| r.get(0))
+        .optional()?;
+    let pinned = match pinned {
+        Some(owner) => Some(serde_json::from_str::<Owner>(&owner)?.media_pin()?.cose_key),
+        None => None,
+    };
+    Ok(pinned == config.replaces)
+}
+/// Whether this machine once trusted that passkey and has replaced it since.
+fn superseded(db: &Connection, pin: &crate::install_config::fleet::OwnerPin) -> Result<bool> {
+    let mut query = db.prepare("SELECT value FROM owner_history")?;
+    for row in query.query_map([], |r| r.get::<_, String>(0))? {
+        if serde_json::from_str::<Owner>(&row?)?
+            .matches_media(pin)
+            .is_ok()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+/// Consumed approvals stay consumed. A replacement that was under way ends here: its candidate
+/// was approved by the passkey that is gone.
+fn replace_lost(tx: &Transaction<'_>, lost: &Owner, pin: &str) -> Result<()> {
+    tx.execute(
+        "INSERT OR IGNORE INTO owner_history VALUES(?1)",
+        [serde_json::to_string(lost)?],
+    )?;
+    tx.execute("UPDATE owner SET value=?1 WHERE id=1", [pin])?;
+    tx.execute("DELETE FROM registration", [])?;
+    tx.execute("DELETE FROM rotation_candidate", [])?;
+    Ok(())
+}
 fn verify(
     tx: &Transaction<'_>,
     op: &Operation,
@@ -259,7 +295,8 @@ impl Store {
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch("PRAGMA synchronous=FULL; PRAGMA journal_mode=DELETE;
             CREATE TABLE IF NOT EXISTS bootstrap_attempts(id INTEGER PRIMARY KEY CHECK(id=1), attempts INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS bootstrap_registration(id INTEGER PRIMARY KEY CHECK(id=1));
+            DROP TABLE IF EXISTS bootstrap_registration;
+            CREATE TABLE IF NOT EXISTS bootstrap_ceremony(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL, expires INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS owner(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pending(id BLOB PRIMARY KEY NOT NULL, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS consumed(id BLOB PRIMARY KEY NOT NULL);
@@ -330,7 +367,8 @@ impl Store {
             "allowCredentials": [{"type":"public-key", "id":pin.credential.cred_id}]
         }}))
     }
-    /// Verify sign-in only. This cannot consume or create any pending operation.
+    /// Verify sign-in only. This cannot consume or create any pending operation. Returns the
+    /// passkey that signed: the pin can be another one right after.
     /// # Errors
     /// Rejects invalid assertions, RP/origin mismatches and operation-sized challenges.
     pub fn verify_sign_in(
@@ -339,7 +377,7 @@ impl Store {
         origin: &str,
         challenge: &[u8],
         assertion: serde_json::Value,
-    ) -> Result<()> {
+    ) -> Result<Owner> {
         self.sign_in_options(rp, origin, challenge)?;
         let assertion: PublicKeyCredential = serde_json::from_value(assertion)?;
         let tx = self
@@ -359,7 +397,7 @@ impl Store {
             [serde_json::to_string(&pin)?],
         )?;
         tx.commit()?;
-        Ok(())
+        Ok(pin)
     }
     /// Issue a durable, bounded pending action using a node-generated random id.
     /// # Errors
@@ -548,10 +586,14 @@ impl Store {
         rp: &str,
         origin: &str,
     ) -> Result<CreationChallengeResponse> {
-        Self::registration_start_on(&self.db, rp, origin)
+        Self::registration_start_on(&self.db, "registration", now()? + 120, rp, origin)
     }
+    /// A ceremony that a setup code allowed has its own table, so that no other registration can
+    /// finish as one.
     fn registration_start_on(
         db: &Connection,
+        table: &str,
+        expires: u64,
         rp: &str,
         origin: &str,
     ) -> Result<CreationChallengeResponse> {
@@ -571,17 +613,17 @@ impl Store {
             .credential_algorithms(vec![COSEAlgorithm::ES256, COSEAlgorithm::EDDSA]);
         let (challenge, state) = engine.generate_challenge_register(builder)?;
         db.execute(
-            "INSERT OR REPLACE INTO registration VALUES (1,?1,?2)",
+            &format!("INSERT OR REPLACE INTO {table} VALUES (1,?1,?2)"),
             params![
                 serde_json::to_string(&(rp, origin, state))?,
-                i64::try_from(now()? + 120)?
+                i64::try_from(expires)?
             ],
         )?;
         Ok(challenge)
     }
     /// Media-authorized first registration; attempts persist until console recovery.
     /// # Errors
-    /// Refuses existing owners, expired codes, replay and more than five attempts.
+    /// Refuses owners the code may not replace, expired codes, replay and more than five attempts.
     pub fn bootstrap_start(
         &mut self,
         config: &crate::bootstrap::Bootstrap,
@@ -594,8 +636,7 @@ impl Store {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let owner: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM owner)", [], |r| r.get(0))?;
-        if owner || now()? >= config.expires {
+        if !bootstraps(&tx, config)? || now()? >= config.expires {
             return Err("bootstrap unavailable; use the root-console fallback".into());
         }
         tx.execute("INSERT OR IGNORE INTO bootstrap_attempts VALUES(1,0)", [])?;
@@ -619,11 +660,8 @@ impl Store {
             return Err("bootstrap refused".into());
         }
         // The code authorizes replacement: only the latest ceremony can finish.
-        let options = Self::registration_start_on(&tx, rp, origin)?;
-        tx.execute(
-            "INSERT OR REPLACE INTO bootstrap_registration VALUES(1)",
-            [],
-        )?;
+        let expires = config.expires.min(now()? + 120);
+        let options = Self::registration_start_on(&tx, "bootstrap_ceremony", expires, rp, origin)?;
         tx.commit()?;
         Ok(options)
     }
@@ -642,26 +680,93 @@ impl Store {
             .unwrap_or(0);
         Ok(5_u32.saturating_sub(attempts))
     }
-    /// Complete only the media-authorized ceremony; pin insertion is atomic.
+    /// Whether the code still has its passkey to register. It works once: afterwards the pinned
+    /// owner is no longer the one it was made for.
     /// # Errors
-    /// Refuses missing ceremonies, existing owners and invalid WebAuthn responses.
-    pub fn bootstrap_finish(&mut self, response: &RegisterPublicKeyCredential) -> Result<()> {
+    /// Reports storage failures.
+    pub fn bootstrap_pending(&self, config: &crate::bootstrap::Bootstrap) -> Result<bool> {
+        bootstraps(&self.db, config)
+    }
+    /// Whether the passkey pinned here took the place of an earlier one.
+    /// # Errors
+    /// Reports storage failures.
+    pub fn replaced_owner(&self) -> Result<bool> {
+        Ok(self
+            .db
+            .query_row("SELECT EXISTS(SELECT 1 FROM owner_history)", [], |r| {
+                r.get(0)
+            })?)
+    }
+    /// Root only, reached with the owner's own SSH key: let a new setup code replace the pinned
+    /// passkey, which is lost.
+    /// # Errors
+    /// Refuses a machine without an owner and storage errors.
+    pub fn allow_recovery(
+        &mut self,
+        hash: [u8; 32],
+        expires: u64,
+    ) -> Result<crate::bootstrap::Bootstrap> {
+        let replaces = Some(self.export_owner()?.media_pin()?.cose_key);
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM owner)", [], |r| r.get(0))?;
-        let authorized: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM bootstrap_registration)",
-            [],
-            |r| r.get(0),
-        )?;
-        if exists || !authorized {
+        tx.execute("DELETE FROM bootstrap_attempts", [])?;
+        tx.execute("DELETE FROM bootstrap_ceremony", [])?;
+        tx.commit()?;
+        Ok(crate::bootstrap::Bootstrap {
+            hash,
+            expires,
+            replaces,
+        })
+    }
+    /// Root only, reached with the owner's own SSH key: pin the passkey that replaced a lost one
+    /// on the hub. Returns false if it is pinned already.
+    /// # Errors
+    /// Refuses an unpinned machine, another RP or origin, and a passkey replaced before.
+    pub fn recover_owner(&mut self, pin: &Owner) -> Result<bool> {
+        let key = pin.media_pin()?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = owner(&tx)?;
+        if current.matches_media(&key).is_ok() {
+            return Ok(false);
+        }
+        if current.rp != pin.rp || current.origin != pin.origin {
+            return Err("the passkey belongs to another Canopy address".into());
+        }
+        if superseded(&tx, &key)? {
+            return Err("this machine already replaced that passkey".into());
+        }
+        replace_lost(&tx, &current, &serde_json::to_string(pin)?)?;
+        tx.commit()?;
+        Ok(true)
+    }
+    /// Complete only the media-authorized ceremony; the pin changes atomically. `withdraw` runs
+    /// once the response is verified, right before that.
+    /// # Errors
+    /// Refuses missing ceremonies, owners the code may not replace and invalid responses.
+    pub fn bootstrap_finish(
+        &mut self,
+        config: &crate::bootstrap::Bootstrap,
+        response: &RegisterPublicKeyCredential,
+        withdraw: impl FnOnce() -> std::result::Result<(), String>,
+    ) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !bootstraps(&tx, config)? {
             return Err("bootstrap unavailable".into());
         }
-        let pin = candidate(&tx, response)?;
-        tx.execute("INSERT INTO owner VALUES(1,?1)", [pin])?;
-        tx.execute("DELETE FROM registration", [])?;
-        tx.execute("DELETE FROM bootstrap_registration", [])?;
+        let pin = candidate(&tx, "bootstrap_ceremony", response)?;
+        if config.replaces.is_some() {
+            replace_lost(&tx, &owner(&tx)?, &pin)?;
+        } else {
+            tx.execute("INSERT INTO owner VALUES(1,?1)", [pin])?;
+            tx.execute("DELETE FROM registration", [])?;
+        }
+        tx.execute("DELETE FROM bootstrap_ceremony", [])?;
+        withdraw()?;
         tx.commit()?;
         Ok(())
     }
@@ -673,7 +778,7 @@ impl Store {
         response: &RegisterPublicKeyCredential,
     ) -> Result<Operation> {
         let tx = self.db.transaction()?;
-        let candidate = candidate(&tx, response)?;
+        let candidate = candidate(&tx, "registration", response)?;
         drop(tx);
         self.issue(
             "rotate-owner",
@@ -695,7 +800,7 @@ impl Store {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let candidate = candidate(&tx, response)?;
+        let candidate = candidate(&tx, "registration", response)?;
         let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM owner)", [], |r| r.get(0))?;
         if exists {
             let (op, assertion) = rotation.ok_or("rotation requires pinned key approval")?;
@@ -729,7 +834,7 @@ impl Store {
         if active {
             return Err("finish the saved replacement before creating another".into());
         }
-        let candidate = candidate(&tx, response)?;
+        let candidate = candidate(&tx, "registration", response)?;
         let current = owner(&tx)?;
         let record = serde_json::json!({"candidate":serde_json::from_str::<Owner>(&candidate)?,"oldId":current.credential.cred_id,"nodes":[],"candidate_json":candidate});
         tx.execute(
@@ -875,14 +980,8 @@ impl Store {
         if self.export_owner()?.matches_media(pin).is_ok() {
             return Ok(());
         }
-        let mut query = self.db.prepare("SELECT value FROM owner_history")?;
-        for row in query.query_map([], |r| r.get::<_, String>(0))? {
-            if serde_json::from_str::<Owner>(&row?)?
-                .matches_media(pin)
-                .is_ok()
-            {
-                return Ok(());
-            }
+        if superseded(&self.db, pin)? {
+            return Ok(());
         }
         Err("media pin is not in the signed rotation history".into())
     }
@@ -1057,9 +1156,13 @@ fn now() -> Result<u64> {
 #[cfg(test)]
 mod tests;
 
-fn candidate(tx: &Transaction<'_>, response: &RegisterPublicKeyCredential) -> Result<String> {
+fn candidate(
+    tx: &Transaction<'_>,
+    table: &str,
+    response: &RegisterPublicKeyCredential,
+) -> Result<String> {
     let (data, expiry): (String, i64) = tx.query_row(
-        "SELECT value,expires FROM registration WHERE id=1",
+        &format!("SELECT value,expires FROM {table} WHERE id=1"),
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;

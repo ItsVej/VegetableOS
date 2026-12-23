@@ -93,7 +93,11 @@ pub(crate) fn break_glass(project: &str, snapshot: &str) -> Result<(), String> {
         project,
         snapshot,
     )?;
-    audit(dir, project, snapshot).map_err(|e| e.to_string())?;
+    audit(
+        dir,
+        &serde_json::json!({"event":"break-glass-restore","project":project,"snapshot":snapshot}),
+    )
+    .map_err(|e| e.to_string())?;
     let status = std::process::Command::new("/usr/bin/logger")
         .args([
             "-t",
@@ -134,7 +138,7 @@ fn audit_ledger(
     )?;
     Ok(())
 }
-fn audit(dir: &Path, project: &str, snapshot: &str) -> std::io::Result<()> {
+pub(crate) fn audit(dir: &Path, event: &serde_json::Value) -> std::io::Result<()> {
     use std::{
         io::Write,
         os::unix::fs::{MetadataExt, OpenOptionsExt},
@@ -157,11 +161,10 @@ fn audit(dir: &Path, project: &str, snapshot: &str) -> std::io::Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(std::io::Error::other)?
         .as_secs();
-    writeln!(
-        file,
-        "{}",
-        serde_json::json!({"event":"break-glass-restore", "uid":0, "time":time, "project":project, "snapshot":snapshot})
-    )?;
+    let mut line = event.clone();
+    line["uid"] = 0.into();
+    line["time"] = time.into();
+    writeln!(file, "{line}")?;
     file.sync_all()?;
     std::fs::File::open(dir)?.sync_all()
 }
@@ -221,6 +224,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     }
     match args {
         [action] if action == "sync-owner" => sync_owner(),
+        [action, ..] if action.starts_with("recover-") => {
+            println!("{}", crate::owner_recovery::run(args)?);
+            Ok(())
+        }
         [action, workspace, id, rest @ ..] if action == "egress" => actions::egress(workspace, id, rest),
         [action, config, binding, rest @ ..] if action == "publish" => actions::publish(config, binding, rest),
         [action] if action == "export-owner" => {
@@ -380,6 +387,9 @@ pub(crate) fn rotation(verb: &str, body: Option<&str>) -> Result<serde_json::Val
                 {
                     return Err("unrecorded hub candidate".into());
                 }
+                if role.trim() == "hub" && crate::owner_recovery::code_is_open()? {
+                    return Err("a lost passkey is being replaced; try again later".into());
+                }
                 store.finish_rotation(
                     &candidate,
                     &operation,
@@ -441,8 +451,9 @@ mod tests {
     #[test]
     fn break_glass_audit_is_private_and_appends() {
         let dir = tempfile::tempdir().unwrap();
-        audit(dir.path(), "p", "a").unwrap();
-        audit(dir.path(), "p", "b").unwrap();
+        for snapshot in ["a", "b"] {
+            audit(dir.path(), &serde_json::json!({"snapshot":snapshot})).unwrap();
+        }
         let path = dir.path().join("break-glass.jsonl");
         assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
         let data = std::fs::read_to_string(&path).unwrap();
@@ -453,6 +464,8 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["snapshot"], "a");
         assert_eq!(rows[1]["snapshot"], "b");
+        assert_eq!(rows[1]["uid"], 0);
+        assert!(rows[1]["time"].as_u64().unwrap() > 0);
     }
     #[test]
     fn break_glass_ledger_is_trusted_and_failure_prevents_restore() {

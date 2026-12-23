@@ -53,7 +53,7 @@ veg-node approve register-finish registration.json
 > [!IMPORTANT]
 > **Distinction between First-Node Bootstrap and Lost Passkeys**:
 > - **First-Node Setup**: On an unpinned node, `register-start` requires `--first-node`; it generates new WebAuthn options for bootstrapping the fleet owner.
-> - **Lost Already-Pinned Passkey**: If the fleet owner has already been pinned and the passkey is lost, `register-finish` will refuse replacement without an assertion from the existing credential. Try a synced copy or backup of that same pinned passkey. Workspace snapshots cannot recover ownership, and the authorization database must never be deleted or rolled back: its counters and consumed operation IDs protect against replay. If no usable copy of the pinned credential remains, this fleet has no supported in-place passkey replacement. Reprovisioning requires a separately prepared verified installer and a deliberate backup/data-migration plan; it may erase local data and does not undo pushes, messages or spend. Do not assume the already-consumed fleet stick can provision a new hub.
+> - **Lost Already-Pinned Passkey**: use [`veg owner recover`](#i-lost-my-passkey). `register-finish` still refuses to replace a pinned owner without the existing credential's assertion. Never delete or roll back the authorization database: its counters and consumed operation IDs protect against replay.
 
 The registration options expire after 120 seconds. UP (User Presence) and UV (User Verification) are strictly mandatory. The RP ID must match the exact HTTPS origin hostname. The initial registration is trusted local bootstrap, not a remotely accessible first-writer-wins endpoint.
 
@@ -65,8 +65,8 @@ sign: kind `rotate-owner`, target `owner`, node identity, and parameter
 record (RP, origin and complete credential). The node issues a fresh random 32-byte ID and a bounded expiry,
 and persists the canonical operation as pending. Finishing registration revalidates the candidate and
 consumes the old key's approval in the same transaction as replacing the pin.
-Replay IDs remain consumed across rotations. The root bootstrap CLI deliberately
-does not offer an unsigned rotation escape hatch; rotation uses this library API.
+Replay IDs remain consumed across rotations. Only [recovery of a lost
+passkey](#i-lost-my-passkey) replaces a pin without the old key.
 
 ## Canonical operation and verification
 
@@ -448,11 +448,61 @@ stops the VM and atomically removes its forwarding rules; there is no general
 established-connection bypass. A failed update leaves the VM stopped. Restore
 still covers the local disk only, not data already sent or remote effects.
 
+## I lost my passkey
+
+First try a synced copy: a password manager may have it on another device. If none
+is left, run this on the computer you set up your fleet with:
+
+```sh
+veg owner recover
+```
+
+It shows a Canopy address and a code. Open the address, enter the code and make
+your new passkey. The command then tells every machine to trust it and lists each
+one. Machines and workspaces keep running; you sign in to Canopy again.
+
+It reaches the hub as `veg` always does and the other machines over your local
+network, with your SSH key. If a machine was off, it still trusts the lost passkey.
+Turn it on and run:
+
+```sh
+veg owner recover --finish
+```
+
+If the hub does not know where a machine is, add `--machine lode@192.168.1.20`.
+The machine itself checks that it is one of those the hub lists.
+The command names the machines it changed; no other machine is done. One that you
+let back into the fleet later may still trust the lost passkey: run
+`veg owner recover --finish` again after it is back.
+`--finish` makes no new passkey. If your code expired before you made one, run
+`veg owner recover` again.
+
+SSH may ask whether you trust a machine you have not connected to before; answer yes
+if it is on your own network.
+
+If a machine cannot be reached over SSH after you made the new passkey, use its
+console: `sudo veg-node approve export-owner` on the hub writes the new passkey,
+`sudo veg-node approve recover-owner <file>` on the other machine trusts it. A
+recovery starts only with an SSH key. If you lost that too, sign in at the hub's
+console and [add a new key](owner-user.md) first.
+
+The `veg` command, the hub and every other machine need a release that has this. On
+a machine, `sudo veg-node approve recover-owner` answers with a usage line that
+names `recover-owner` if it does. Updating a machine through Canopy takes a passkey
+it trusts, so update the fleet while you still have yours.
+
+Make new install sticks afterwards: old ones carry the lost passkey. If you ever
+rebuild the hub from a copy made before the recovery, it trusts the lost passkey
+again and the other machines refuse that; run `veg owner recover` once more.
+
+Your SSH key is the authority here. [Why that is safe, and what an attacker could
+do](decisions/lost-passkey.md).
+
 ## Replace my passkey
 
 In Canopy open **Settings → Safety & account → Replace my passkey**. Keep the current
-passkey available: every replaced machine refuses it immediately. A lost current
-passkey still requires trusted console recovery; an owner session cannot replace it.
+passkey available: every replaced machine refuses it immediately. If you no longer
+have it, see [I lost my passkey](#i-lost-my-passkey); an owner session cannot replace it.
 
 1. Create a replacement with the local node's `registration_start` options, at the
    pinned RP ID and exact origin. The node validates the response before exporting
@@ -506,8 +556,7 @@ sticks that carry the old owner pin before joining more machines**; new nodes
 still enforce their exact media pin and cannot silently accept its replacement.
 
 Neither the fleet MCP, guests, Access nor an owner session can supply the old key's
-signature. There is no unsigned replacement or bootstrap escape hatch. Replacing
-a lost credential is still outside this flow; follow the recovery guidance above.
+signature.
 
 ### Abandoning or restarting a partial replacement
 
@@ -523,7 +572,7 @@ The owner can create a fresh replacement after archiving, or choose **Archived
 replacements** to resume the retained candidate later. A fresh or resumed flow
 reads each machine’s current credential ID. If machines trust different keys,
 Canopy asks for each distinct CURRENT key over the same batch, as well as the new
-key’s proof. A lost current key on any machine still requires console recovery.
+key’s proof. If a machine's current key is lost, use [recovery](#i-lost-my-passkey) instead.
 Keep both keys when archiving a partial result. Adoption can resume after the
 active record is archived; future replacement includes the then-current fleet.
 The browser’s **Discard cached view** control changes only local public state;
