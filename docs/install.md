@@ -141,6 +141,9 @@ rm vegetableos.iso
 
 ## Add more PCs
 
+To add a PC with Linux that you keep using, see [add a PC you keep using](keep-using-a-pc.md). It needs no stick. For a PC
+that VegetableOS may erase, read on.
+
 Your first PC is the hub. Other PCs join it and run more workspaces. On your own computer, install
 [cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/),
 which lets `veg` reach your hub, and make a new stick:

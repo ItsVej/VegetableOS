@@ -5,7 +5,7 @@ use std::{
     path::Path,
 };
 use veg_common::install_config::{InstallConfig, Storage, fleet::MediaConfig};
-mod add;
+pub(crate) mod add;
 mod device;
 use zeroize::Zeroizing;
 

@@ -5,13 +5,22 @@ use std::{
     net::Ipv4Addr,
     path::{Path, PathBuf},
 };
+mod add;
+mod pc;
 mod run;
 
 /// Root owns this file and the service only reads it. It holds no secrets.
 const CONFIG: &str = "/etc/vegetableos-machine.json";
 const RUNTIME: &str = "/run/vegetableos-machine";
 const FENCE: &str = include_str!("machine/fence.nft");
-const USAGE: &str = "usage: veg machine run";
+const USAGE: &str = "usage: veg machine add [<its ssh name>] [--memory <GB>]
+       veg machine status [<its ssh name>]
+       veg machine remove [<its ssh name>]
+
+  add     Let a PC that you keep using join your garden, inside a virtual machine. Run it on the
+          computer where you set up your hub. Without a name it adds that computer itself.
+  status  What the machine on that PC does, and how much it uses.
+  remove  Erase the machine and its workspaces. The PC's own system and files stay.";
 
 /// What the PC gives to its virtual machine.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -64,6 +73,18 @@ enum State {
     Expired,
 }
 impl State {
+    /// The service wrote this. Its virtual machine must not be able to control a terminal.
+    fn read() -> Option<Self> {
+        let text = fs::read(Path::new(RUNTIME).join("state")).ok()?;
+        let plain = |text: String| text.chars().filter(|c| !c.is_control()).collect();
+        Some(match serde_json::from_slice(&text).ok()? {
+            Self::Waiting(key) => Self::Waiting(plain(key)),
+            Self::Running(name) => Self::Running(plain(name)),
+            Self::Retrying(reason) => Self::Retrying(plain(reason)),
+            Self::Failed(reason) => Self::Failed(plain(reason)),
+            state => state,
+        })
+    }
     fn write(&self) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         let (path, new) = (
@@ -119,6 +140,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         ["here", "fence"] => fence().inspect_err(|e| {
             let _ = State::Retrying(e.clone()).write();
         }),
+        ["here", verb, rest @ ..] => pc::run(verb, rest),
+        ["add", rest @ ..] => std::process::exit(add::add(rest)?),
+        [verb @ ("status" | "remove"), rest @ ..] if rest.len() < 2 => {
+            std::process::exit(add::later(verb, rest.first().copied())?)
+        }
         _ => Err(USAGE.into()),
     }
 }

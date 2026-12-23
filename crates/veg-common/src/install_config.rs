@@ -104,7 +104,7 @@ const ROOT_GIB: u64 = 100;
 /// 44 GiB hold three images that share nothing while an update is staged (19), the old and new
 /// template in Incus (8), a template the owner imported on the hub while it is replaced (8) and
 /// the journal at its limit (4). Two versions of a normal release take about half of that.
-const SMALL_ROOT_GIB: u64 = 44;
+pub const SMALL_ROOT_GIB: u64 = 44;
 impl Storage {
     /// # Errors
     /// Unknown versions and roots outside 32–1024 GiB are refused.
@@ -115,7 +115,8 @@ impl Storage {
         Ok(())
     }
     /// The smallest disk, in GiB, that holds this root and this pool.
-    const fn threshold(root_gib: u64, pool_gib: u64) -> u64 {
+    #[must_use]
+    pub const fn threshold(root_gib: u64, pool_gib: u64) -> u64 {
         root_gib + BOOT_GIB + pool_gib
     }
     /// What must be left for the pool beside this root.

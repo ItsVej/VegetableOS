@@ -5,14 +5,14 @@ use crate::{
     workspace::{classify_ssh_error, default_ssh_config, hub_alias},
 };
 use std::path::{Path, PathBuf};
-use veg_common::install_config::{Network, Target, fleet::FleetConfig};
+use veg_common::install_config::{Network, Storage, Target, fleet::FleetConfig};
 use zeroize::Zeroizing;
 
 pub(super) const USAGE: &str =
     "usage: veg iso add [--iso <installer>] [--out <file>] [--ssh-config <file>] [--plain]";
 
 /// The hub's settings, with a fresh join secret. The hub lets it in for seven days.
-fn invitation(
+pub(crate) fn invitation(
     transport: &impl SshTransport,
     config: &Path,
     hub: &str,
@@ -36,15 +36,19 @@ fn invitation(
             .into()
     })
 }
-fn settings(
+pub(crate) fn settings(
     mut stick: FleetConfig,
     target: Target,
     network: Network,
+    storage: Option<Storage>,
 ) -> Result<Zeroizing<String>, String> {
     if stick.hub.is_some() || stick.claim.is_none() {
         return Err("Refusing settings that would make a second hub.".into());
     }
     stick.fleet.install.target = target;
+    if storage.is_some() {
+        stick.fleet.install.storage = storage;
+    }
     stick.fleet.network = network;
     stick.validate()?;
     toml::to_string_pretty(&stick)
@@ -88,7 +92,7 @@ pub(super) fn run(args: &[String]) -> Result<(), String> {
     wizard::add(iso, media.out, plain, |target, network| {
         let stick = invitation(&SystemSshTransport, &ssh_config, hub)?;
         let expires = stick.join.expires_at;
-        settings(stick, target, network).map(|text| (text, expires))
+        settings(stick, target, network, None).map(|text| (text, expires))
     })
     .map_err(|e| e.to_string())
 }
@@ -154,7 +158,7 @@ mod tests {
         let reply = serde_json::to_vec(&fleet).unwrap();
         let stick = ask(reply.clone(), 0).unwrap();
         let blank = || Target::Blank(Blank::Blank);
-        let text = settings(stick, blank(), Network::default()).unwrap();
+        let text = settings(stick, blank(), Network::default(), None).unwrap();
         let MediaConfig::Fleet(written) = MediaConfig::parse(&text).unwrap() else {
             panic!("fleet expected")
         };
@@ -170,6 +174,6 @@ mod tests {
         );
         fleet.hub = hub;
         fleet.claim = None;
-        assert!(settings(fleet, blank(), Network::default()).is_err());
+        assert!(settings(fleet, blank(), Network::default(), None).is_err());
     }
 }
