@@ -39,11 +39,12 @@ The new hub then updates the other machines from Canopy as usual:
 
 ```sh
 sudo bootc switch ghcr.io/itsvej/vegetableos@sha256:DIGEST
-sudo systemctl reboot
+sudo incus admin shutdown --force && sudo systemctl reboot
 ```
 
-This one start has no automatic way back. `sudo bootc rollback` and another restart return
-to the old version.
+Those releases cut their workspaces off at a restart. The second line lets the hub's own
+workspaces shut down first; the new version starts them again. This one start
+has no automatic way back. `sudo bootc rollback` and another restart return to the old version.
 
 Only the manifest's registry reference with `@sha256:…` is passed to `bootc switch`.
 Tags are never upgrade inputs. Stage persists a durable pending-health marker before bootc can create a deployment, and does not reboot. Apply stops workspace task

@@ -1,7 +1,7 @@
 [Unit]
 Description=Start the workspaces that ran before this restart
 ConditionKernelCommandLine=!veg.install
-After=vegetableos-update-health.service vegetableos-incus-boot.service veg-broker.service vegetableos-fleet-agent.service
+After=vegetableos-update-health.service vegetableos-incus-boot.service veg-broker.service vegetableos-model-route.service vegetableos-fleet-agent.service
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/veg-node update-resume

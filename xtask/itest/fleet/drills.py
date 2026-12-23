@@ -131,8 +131,7 @@ def flaky_wifi(fleet):
 
 def reporting_since(fleet, moment):
     """Every machine has reported to the hub since a moment of time.monotonic()."""
-    ages = fleet.report_ages()
-    return len(ages) == len(fleet.vms) and max(ages.values()) < time.monotonic() - moment
+    return fleet.all_fresh(time.monotonic() - moment)
 
 
 @drill
@@ -191,7 +190,8 @@ count() { lvs --noheadings -o lv_name veg-workspaces | grep -c carrot; }
 before=$(count)
 export -f count; export before
 nohup bash -c 'until [ "$(count)" -gt "$before" ]; do :; done; echo b >/proc/sysrq-trigger' >/dev/null 2>&1 &
-systemctl start --no-block vegetableos-snapshots.service""", check=False)
+# A snapshot skips its turn while the workspace is busy with something else.
+nohup sh -c 'while :; do systemctl start vegetableos-snapshots.service; sleep 5; done' >/dev/null 2>&1 &""", check=False)
     before = work.boot
     wait("the machine to lose power during the snapshot", 180, lambda: work.boot_id() != before, 3)
     work.intact(restarted=True)
@@ -269,7 +269,23 @@ def update(fleet):
 def update_hub_first(fleet):
     """From a release whose hub hangs: the owner updates the hub over SSH once, then the others from Canopy.
     A version that cannot work goes back by itself first, to the old release and its older system."""
-    fleet.update(fleet.target, [fleet.hub])  # From here on, a hub that hangs is a failure.
+    fleet.hub.shutdown()
+    fleet.hub.memory = 8704  # A hub keeps 5 GiB for itself.
+    fleet.hub.start()
+    fleet.hub.wait_boot()
+    # A hub starts workspaces once the owner turned models on, which needs a real subscription.
+    # A member has the same broker from the start.
+    config = fleet.members[0].sh("cat /etc/vegetableos/broker/config.json")
+    fleet.hub.sh(f"umask 077; printf %s {shlex.quote(config)} >/etc/vegetableos/broker/config.json; "
+                 "mkdir -p /etc/systemd/system/multi-user.target.wants; "
+                 "ln -s /usr/lib/systemd/system/veg-broker.service /etc/systemd/system/multi-user.target.wants/; "
+                 "systemctl daemon-reload; systemctl start veg-broker.service", 60)
+    # One machine is quiet enough for the old hub to stay up while its own workspace is made.
+    fleet.plug_members(False)
+    own = Workspace(fleet, fleet.hub, old=True)
+    fleet.plug_members(True)
+    fleet.update(fleet.target, [fleet.hub], first="incus admin shutdown --force")  # As in docs/updates.md.
+    own.intact(restarted=True)  # From here on, a hub that hangs is a failure.
     first = first_to_update(fleet)
     work = Workspace(fleet, first, old=True)
     old = fleet.versions()[first.name]
@@ -320,7 +336,7 @@ class WindowsWorkspace:
         answering(fleet, time.monotonic())
         self.path = f"/owner/nodes/{node_id(vm)}/workspaces"
         fleet.request("POST", self.path, {"name": "desk", "template": "windows-11-pro", "vcpu": 2, "memory_gib": 4,
-                                          "size_gib": 1}, 880)
+                                          "size_gib": 1, "windows_license_reviewed": True}, 880)
         # Sets itself up from the disc once. The machine itself refuses to start a workspace that has one.
         vm.sh("incus config device add win-desk setup disk pool=workspaces source=drill-setup io.bus=usb readonly=true "
               "&& incus start win-desk", 120)
@@ -676,7 +692,7 @@ def slow_disk(fleet):
     # Minutes of work on such a disk. It must be done before the owner asks for a workspace.
     wait("the workspace template to be unpacked", 300,
          lambda: "images_" in vm.sh("lvs --noheadings -o lv_name veg-workspaces"), 10)
-    if json.loads(vm.sh("incus query /1.0/instances")):
+    if vm.sh("incus list -f csv -c n 2>/dev/null").strip():  # Its first use greets on stderr.
         raise BenchError("the template unpacker is still there")
     # What a worn 2.5-inch disk reaches: 100 MB/s, and 250 reads and writes a second.
     vm.qmp("block_set_io_throttle", device="root", bps=100_000_000, bps_rd=0, bps_wr=0, iops=250, iops_rd=0, iops_wr=0)

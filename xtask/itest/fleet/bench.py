@@ -75,7 +75,7 @@ def drill(name, image=None, target=None):
             fleet.update(image)
         record["measured"] = drills.ALL[name](fleet)
         for vm in fleet.vms:  # A fleet that reports can still have a service that does not work.
-            if fleet.target and vm.running():
+            if fleet.target and vm.running() and fleet.hub.running():  # Without the hub, reports fail.
                 settled(vm)
         record["result"] = "pass"
     except Exception as error:  # Every failure is a result; keep the disks and say why.
