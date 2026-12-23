@@ -704,6 +704,10 @@ export function ChatGPT({
       focusStatus.current = false;
     }
   });
+  // An approval that is gone, given or not, is no longer waited for.
+  useEffect(() => {
+    if (!pending) setMessage("");
+  }, [pending]);
   const client = useQueryClient();
   const path = `/owner/nodes/${encodeURIComponent(node)}`;
   const act = useCallback(

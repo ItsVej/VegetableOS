@@ -450,7 +450,7 @@ it("lists checkpoints, prepares a restore for approval and links a frosted machi
 });
 
 /** A machine the hub is still waiting on for a start of "test", and the page of that workspace. */
-async function starting() {
+async function starting(kind?: "windows") {
   const machine = { state: "Ready", frozen: false };
   const json = (body: unknown) => new Response(JSON.stringify(body));
   vi.stubGlobal(
@@ -463,12 +463,15 @@ async function starting() {
         : json({
             frozen: machine.frozen,
             // A frosted machine keeps reporting its VMs as running.
-            workspaces: [{ ...workspace, state: machine.frozen ? "Running" : "Stopped" }],
+            [kind ? "windows_pilots" : "workspaces"]: [
+              { ...workspace, state: machine.frozen ? "Running" : "Stopped" },
+            ],
             operations: [{ workspace: "test", action: "start", started_at: 1, waited: 5 }],
           });
     }),
   );
-  const client = mount("/workspaces/node-one/test/setup").options.context.queryClient;
+  const client = mount(`/workspaces/node-one/test/setup${kind ? "?kind=windows" : ""}`).options.context
+    .queryClient;
   const title = (await screen.findByRole("heading", { level: 1, name: "test" })).parentElement!;
   await waitFor(() => expect(title).toHaveTextContent("Starting…"));
   return {
@@ -493,14 +496,19 @@ it("says a machine is offline while a start on it is still being followed", asyn
   expect(title).toHaveTextContent("Starting…");
 });
 
-it("says Frosted over a start that a frost overtook, and claims no more than that", async () => {
-  const { machine, title, again } = await starting();
-  machine.frozen = true;
-  await again();
-  await waitFor(() => expect(title).toHaveTextContent("Frosted"));
-  expect(title).not.toHaveTextContent("Starting…");
-  // The machine calls itself frosted before it has stopped anything.
-  expect(screen.getByRole("link", { name: "Thaw this machine" }).closest("p")).toHaveTextContent(
-    /^Carrot is frosted\. Thaw this machine$/,
-  );
-});
+it.each([undefined, "windows"] as const)(
+  "says Frosted over a start that a frost overtook, and claims no more than that (%s)",
+  async (kind) => {
+    const { machine, title, again } = await starting(kind);
+    expect(screen.getByText(/This workspace is starting/)).toBeVisible();
+    machine.frozen = true;
+    await again();
+    await waitFor(() => expect(title).toHaveTextContent("Frosted"));
+    expect(title).not.toHaveTextContent("Starting…");
+    expect(screen.queryByText(/This workspace is starting/)).toBeNull();
+    // The machine calls itself frosted before it has stopped anything.
+    expect(screen.getByRole("link", { name: "Thaw this machine" }).closest("p")).toHaveTextContent(
+      /^Carrot is frosted\. Thaw this machine$/,
+    );
+  },
+);

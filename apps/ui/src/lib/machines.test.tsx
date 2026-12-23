@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import type { Setup } from "@/components/start-work";
-import { LOST_AFTER, useMachines, waitingOn } from "./machines";
+import { LOST_AFTER } from "./api";
+import { useMachines, waitingOn } from "./machines";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();

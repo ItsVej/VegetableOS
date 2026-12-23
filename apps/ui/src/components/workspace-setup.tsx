@@ -32,7 +32,7 @@ export function WorkspaceSetupTab({
 }
 
 function WindowsSetup({ node, name }: { node: string; name: string }) {
-  const { windows, starting, stopping } = useWorkspace(node, name);
+  const { windows, starting, stopping, listing } = useWorkspace(node, name);
   const machine = useMachineNames()(node);
   if (!windows) return null;
   const stopped = windows.state === "Stopped";
@@ -43,7 +43,9 @@ function WindowsSetup({ node, name }: { node: string; name: string }) {
           <h2 id="t3-code-title">Open this workspace in T3 Code</h2>
           <p>Use T3 Connect to open the Windows workspace from your computer or phone.</p>
         </div>
-        <NotRunning starting={starting} stopping={stopping} stopped={stopped} />
+        {listing.data?.frozen !== true && (
+          <NotRunning starting={starting} stopping={stopping} stopped={stopped} />
+        )}
         <WindowsConnectionGuide node={node} workspaceName={name} />
       </section>
       <section className="panel" aria-labelledby="windows-desktop">

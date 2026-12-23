@@ -98,7 +98,7 @@ it("panic is one-way and requires confirmation; cancellation restores focus", as
   fireEvent.click(trigger);
   fireEvent.click(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!);
   await waitFor(() => expect(run).toHaveBeenCalledOnce());
-  expect(await screen.findByRole("status")).toHaveTextContent("Frost sent");
+  expect(await screen.findByRole("status")).toHaveTextContent("Every machine is frosted.");
   expect(screen.getByRole("status")).toHaveFocus();
 });
 
@@ -184,19 +184,19 @@ it("says nothing it does not know when a frost fails without a report", async ()
     fireEvent.click(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!);
     fireEvent.click(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!);
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      /^Canopy could not confirm the frost\. Check every machine\. Dismiss$/,
+      /^Canopy could not confirm the frost\. Agents may still be running, even on machines that show Frosted\. Frost everything again now\. Dismiss$/,
     );
     view.unmount();
   }
 });
 
-it("lets go of 'Frost sent' once the machines' own labels say it", async () => {
+it("lets go of its success once the machines' own labels say it", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     render(<Panic run={vi.fn().mockResolvedValue([])} />);
     fireEvent.click(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!);
     fireEvent.click(screen.getAllByRole("button", { name: /^Frost everything/ }).at(-1)!);
-    expect(await screen.findByRole("status")).toHaveTextContent("Frost sent");
+    expect(await screen.findByRole("status")).toHaveTextContent("Every machine is frosted.");
     await act(() => vi.advanceTimersByTimeAsync(10_100));
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   } finally {

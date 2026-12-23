@@ -1,5 +1,5 @@
 import { type QueryClient, useQueries, useQuery } from "@tanstack/react-query";
-import { request } from "./api";
+import { LOST_AFTER, request } from "./api";
 import type { Routing } from "@/components/account-routing";
 import type { Setup } from "@/components/start-work";
 import type { Machine } from "@/components/vegetables";
@@ -133,12 +133,6 @@ export function setRefusedCreate(client: QueryClient, node: string, refused: Ref
   client.setQueryData<RefusedCreate | null>(refusedKey(node), refused);
 }
 
-/**
- * Seconds after which a wait on a settled workspace is given up as lost. The hub lets a new
- * request take such a wait's place from the same moment: `LOST_AFTER` in
- * crates/veg-hub/src/api/lifecycle.rs is this number, and a test holds the two together.
- */
-export const LOST_AFTER = 360;
 /**
  * The start or stop a workspace's machine is still at, as the hub lists it. The hub keeps a wait
  * for fifteen minutes, also when the machine restarted midway and will never answer. Past the

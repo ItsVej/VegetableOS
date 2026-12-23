@@ -161,18 +161,14 @@ export function Panic({
               try {
                 await run();
                 setFailed(false);
-                setMessage(
-                  node
-                    ? `Frost sent. ${machineName ?? node} shows Frosted once it confirms.`
-                    : "Frost sent. Each machine shows Frosted once it confirms.",
-                );
+                setMessage(node ? `${machineName ?? node} is frosted.` : "Every machine is frosted.");
               } catch (e) {
                 setFailed(true);
                 setMessage(
                   frostReport(e, nameOf) ??
                     (node
-                      ? `Canopy could not confirm that ${machineName ?? node} is frosted. Check that machine.`
-                      : "Canopy could not confirm the frost. Check every machine."),
+                      ? `Canopy could not confirm that ${machineName ?? node} is frosted. Agents may still be running there, even if it shows Frosted. Frost it again now.`
+                      : "Canopy could not confirm the frost. Agents may still be running, even on machines that show Frosted. Frost everything again now."),
                 );
               } finally {
                 onSettled?.();

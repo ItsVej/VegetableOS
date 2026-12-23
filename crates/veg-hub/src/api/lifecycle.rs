@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 /// answers, and its wait stays here until the relay gives up at fifteen minutes. Canopy offers
 /// the workspace again once a wait is older than this and the machine reports the workspace as
 /// settled, so a new request must be able to take the entry over from then on. Canopy's
-/// `LOST_AFTER` in apps/ui/src/lib/machines.ts is the same number; a UI test reads this line.
+/// `LOST_AFTER` in apps/ui/src/lib/api.ts is the same number; a UI test reads this line.
 pub(super) const LOST_AFTER: u64 = 360;
 
 type Key = (String, String);

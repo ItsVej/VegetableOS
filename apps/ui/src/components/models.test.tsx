@@ -3,17 +3,25 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { api } from "@/lib/api";
 import { Models } from "./models";
 
-vi.mock("./start-work", () => ({
-  ChatGPT: ({ node, routeActive, signedIn }: { node: string; routeActive?: boolean; signedIn?: boolean }) => (
-    <>
-      <p>Sign in on {node}</p>
-      <p>{signedIn ? "Codex connected" : "Codex disconnected"}</p>
-      {routeActive && <span>Route active</span>}
-    </>
-  ),
-}));
+const panel = vi.hoisted(() => ({ real: false }));
+vi.mock("./start-work", async (original) => {
+  const { ChatGPT } = await original<typeof import("./start-work")>();
+  return {
+    ChatGPT: (props: Parameters<typeof ChatGPT>[0]) =>
+      panel.real ? (
+        <ChatGPT {...props} />
+      ) : (
+        <>
+          <p>Sign in on {props.node}</p>
+          <p>{props.signedIn ? "Codex connected" : "Codex disconnected"}</p>
+          {props.routeActive && <span>Route active</span>}
+        </>
+      ),
+  };
+});
 afterEach(() => {
   cleanup();
+  panel.real = false;
   vi.unstubAllGlobals();
 });
 /** The shell keeps the list of requests that wait for the owner; Models only reads it. */
@@ -397,62 +405,70 @@ it("says a request to turn models on is waiting for exactly as long as one is", 
   expect(fetcher.mock.calls.filter(([path]) => String(path).endsWith("/model-route"))).toHaveLength(1);
 });
 
-it("offers no second request while it asks whether an approval turned models on", async () => {
-  const request = {
-    node: "hub",
-    canonical: {
-      digest: "d".repeat(64),
-      operation: {
-        kind: "model-route",
-        node: "hub",
-        target: "broker",
-        parameters: {},
-        id: [1],
-        expires: 4102444800,
+it.each([
+  ["claude", "Turn on models", "Checking whether models are on…"],
+  ["codex", "Turn on ChatGPT", "Signed in. Whether models are on is unknown."],
+])(
+  "offers no second request while it asks whether an approval turned models on (%s)",
+  async (provider, turnOn, unsure) => {
+    panel.real = true;
+    const request = {
+      node: "hub",
+      canonical: {
+        digest: "d".repeat(64),
+        operation: {
+          kind: "model-route",
+          node: "hub",
+          target: "broker",
+          parameters: {},
+          id: [1],
+          expires: 4102444800,
+        },
       },
-    },
-  };
-  let waiting: unknown[] = [request];
-  let on = false;
-  // The hub's answer about the route, held until the test lets it go.
-  let held: (() => void) | undefined;
-  const json = (body: unknown) =>
-    new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
-  const fetcher = vi.fn(async (path: string) => {
-    if (path === "/owner/nodes") return json([{ node: "hub", name: "Hub", role: "hub", state: "Ready" }]);
-    if (path === "/owner/approvals") return json(waiting);
-    if (path.endsWith("/start-work")) {
-      if (held) await new Promise<void>((resolve) => (held = resolve));
-      return json({ chatgpt: { state: on ? "done" : "not started" }, workspaces: [] });
-    }
-    return json({
-      accounts: [{ provider: "claude", name: "Claude account 1" }],
-      models: [],
-      models_available: true,
+    };
+    let waiting: unknown[] = [request];
+    let on = false;
+    // The hub's answer about the route, held until the test lets it go.
+    let held: (() => void) | undefined;
+    const json = (body: unknown) =>
+      new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+    const fetcher = vi.fn(async (path: string) => {
+      if (path === "/owner/nodes") return json([{ node: "hub", name: "Hub", role: "hub", state: "Ready" }]);
+      if (path === "/owner/approvals") return json(waiting);
+      if (path.endsWith("/start-work")) {
+        if (held) await new Promise<void>((resolve) => (held = resolve));
+        return json({ chatgpt: { state: on ? "done" : "not started" }, workspaces: [] });
+      }
+      return json({
+        accounts: [{ provider, name: "Account 1" }],
+        models: [],
+        models_available: true,
+      });
     });
-  });
-  vi.stubGlobal("fetch", fetcher);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const again = () => act(() => client.refetchQueries({ queryKey: ["approvals"] }));
-  const routes = () => fetcher.mock.calls.filter(([path]) => String(path).endsWith("/start-work")).length;
-  render(
-    <QueryClientProvider client={client}>
-      <Shell />
-    </QueryClientProvider>,
-  );
-  expect(await screen.findByText(/Waiting for your approval/)).toBeVisible();
-  // Approved on another device. The route this page holds is from before: it asks again, and
-  // says nothing it does not know while the hub has not answered.
-  const asked = routes();
-  held = () => {};
-  waiting = [];
-  on = true;
-  await again();
-  expect(await screen.findByText("Checking whether models are on…")).toBeVisible();
-  expect(routes()).toBe(asked + 1);
-  expect(screen.queryByRole("button", { name: "Turn on models" })).toBeNull();
-  await act(async () => held?.());
-  await waitFor(() => expect(screen.queryByText("Checking whether models are on…")).toBeNull());
-  expect(screen.queryByRole("button", { name: "Turn on models" })).toBeNull();
-  expect(screen.queryByText(/Models are off/)).toBeNull();
-});
+    vi.stubGlobal("fetch", fetcher);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const again = () => act(() => client.refetchQueries({ queryKey: ["approvals"] }));
+    const routes = () => fetcher.mock.calls.filter(([path]) => String(path).endsWith("/start-work")).length;
+    render(
+      <QueryClientProvider client={client}>
+        <Shell />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/Waiting for your approval/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: turnOn })).toBeNull();
+    // Approved on another device. The route this page holds is from before: it asks again, and
+    // says nothing it does not know while the hub has not answered.
+    const asked = routes();
+    held = () => {};
+    waiting = [];
+    on = true;
+    await again();
+    expect(await screen.findByText(unsure)).toBeVisible();
+    expect(routes()).toBe(asked + 1);
+    expect(screen.queryByRole("button", { name: turnOn })).toBeNull();
+    await act(async () => held?.());
+    await waitFor(() => expect(screen.queryByText(unsure)).toBeNull());
+    expect(screen.queryByRole("button", { name: turnOn })).toBeNull();
+    expect(screen.queryByText(/Models are off/)).toBeNull();
+  },
+);

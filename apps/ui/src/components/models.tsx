@@ -61,20 +61,22 @@ export function Models() {
   // A request that is gone was approved, dismissed or ran out. Until the hub says which, this
   // page offers no second one: the route it holds may be from before the approval.
   const [was, setWas] = useState(asked);
-  const [settling, setSettling] = useState(false);
+  const [undecided, setSettling] = useState(false);
+  // Coming back from Approvals, the route it holds is from before the visit.
+  const settling = undecided || (route.isFetching && !route.isFetchedAfterMount);
   if (was !== asked) {
     setWas(asked);
     if (was) setSettling(true);
   }
   const { refetch } = route;
   useEffect(() => {
-    if (!settling) return;
+    if (!undecided) return;
     let current = true;
     void refetch().finally(() => current && setSettling(false));
     return () => {
       current = false;
     };
-  }, [settling, refetch]);
+  }, [undecided, refetch]);
   async function turnOn() {
     if (!hub) return;
     setBusy(true);
@@ -242,7 +244,8 @@ export function Models() {
                 requireCodexLogin
                 signedIn={codexSignedIn}
                 routeActive={!route.isError && route.data?.chatgpt?.state === "done"}
-                routeKnown={!route.isError && !!route.data?.chatgpt}
+                routeKnown={!route.isError && !!route.data?.chatgpt && !(off && settling)}
+                pending={asked}
                 onVerified={() => {
                   void inventory.refetch();
                   void route.refetch();

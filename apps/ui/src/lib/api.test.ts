@@ -1,4 +1,4 @@
-import { ApiError, HubUnreachable, request } from "./api";
+import { ApiError, HubUnreachable, LOST_AFTER, request } from "./api";
 import { hubLinkForTests, hubStale, resetHubLinkForTests } from "./hub-link";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -69,7 +69,7 @@ describe("a hub that does not answer", () => {
   it("lets a write wait as long as the hub lets a machine take", async () => {
     vi.stubGlobal("fetch", silent());
     let settled = false;
-    const result = request("POST", "/owner/nodes/hub/workspaces/demo/start").catch((e: unknown) => {
+    const result = request("POST", "/owner/nodes/hub/workspaces/demo/checkpoint").catch((e: unknown) => {
       settled = true;
       return e;
     });
@@ -78,6 +78,17 @@ describe("a hub that does not answer", () => {
     await vi.advanceTimersByTimeAsync(30_000);
     expect(await result).toBeInstanceOf(HubUnreachable);
   });
+  it.each(["start", "stop?kind=windows"])(
+    "follows a %s in the hub's list after six minutes",
+    async (action) => {
+      vi.stubGlobal("fetch", silent());
+      const result = request("POST", `/owner/nodes/hub/workspaces/demo/${action}`).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(LOST_AFTER * 1000);
+      expect(await result).toMatchObject({ reason: "timeout" });
+      // The machine was silent, not the hub.
+      expect(hubStale(hubLinkForTests())).toBe(false);
+    },
+  );
   it("counts a failed connection as silence and the next answer as recovery", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
     await expect(request("GET", "/owner/nodes")).rejects.toMatchObject({ reason: "network" });

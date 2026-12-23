@@ -28,8 +28,19 @@ export class HubUnreachable extends Error {
     );
   }
 }
+/**
+ * Seconds after which a wait on a settled workspace is given up as lost. The hub lets a new
+ * request take such a wait's place from the same moment: `LOST_AFTER` in
+ * crates/veg-hub/src/api/lifecycle.rs is this number, and a test holds the two together.
+ */
+export const LOST_AFTER = 360;
 // Reads are quick or broken. A write may wait for a machine, which the hub allows 15 minutes.
 const TIMEOUT_MS = { GET: 20_000, POST: 930_000 };
+// Starts and stops are followed in the hub's own list, so their answer is not waited for longer
+// than that list trusts a machine that went silent.
+const LIFECYCLE = /^\/owner\/nodes\/[^/]+\/workspaces\/[^/]+\/(?:start|stop)(?:\?|$)/;
+const timeout = (method: "GET" | "POST", path: string) =>
+  LIFECYCLE.test(path) ? LOST_AFTER * 1000 : TIMEOUT_MS[method];
 /**
  * Whether a response shows the hub is serving. A 5xx to a read is not service, with one
  * exception: on a machine's own path the hub may be reporting that it cannot reach that machine,
@@ -54,7 +65,7 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
   // A timer rather than AbortSignal.timeout, so the request ends even when the hub accepts the
   // connection and then says nothing.
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), TIMEOUT_MS[method]);
+  const timer = setTimeout(() => abort.abort(), timeout(method, path));
   let response: Response;
   try {
     response = await fetch(path, {
@@ -84,7 +95,6 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
   if (!response.ok) {
     // Approval and workspace conflicts expose closed owner-safe messages. 5xx/52x bodies may come
     // from Cloudflare (a slow start can exceed its ~100 s limit), so they are never shown.
-    const lifecycle = /^\/owner\/nodes\/[^/]+\/workspaces\/[^/]+\/(?:start|stop)$/.test(path);
     // Node refusals for these owner actions are short plain text; React renders them escaped.
     // 401/403/429 may be Cloudflare Access pages, so only hub (400) and node (409) refusals qualify.
     const explained =
@@ -106,7 +116,7 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
         (response.status === 409 && path === "/owner/approvals") ||
         (path === "/owner/instructions" && response.status >= 400 && response.status < 500) ||
         (path === "/owner/passkey" && [400, 409].includes(response.status)) ||
-        (lifecycle && [404, 409].includes(response.status)) ||
+        (LIFECYCLE.test(path) && [404, 409].includes(response.status)) ||
         (/^\/owner\/nodes\/[^/]+\/workspace-delete$/.test(path) &&
           response.status >= 400 &&
           response.status < 500))
