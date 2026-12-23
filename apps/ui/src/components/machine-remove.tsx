@@ -4,7 +4,7 @@ import { api } from "@/lib/api";
 import { Button } from "./ui/button";
 import type { Machine } from "./vegetables";
 
-export function MachineRemove({ machine }: { machine: Machine | undefined }) {
+export function MachineRemove({ machine, pc }: { machine: Machine | undefined; pc?: string | undefined }) {
   const client = useQueryClient();
   const [state, setState] = useState<"" | "busy" | "ready" | "failed">("");
   if (!machine || machine.role === "hub" || !machine.member) return null;
@@ -25,6 +25,12 @@ export function MachineRemove({ machine }: { machine: Machine | undefined }) {
       <Button variant="outline" disabled={state === "busy"} onClick={() => void prepare()}>
         Remove {name} from the fleet
       </Button>
+      {pc && (
+        <p className="muted">
+          To take VegetableOS off {pc} as well, run <code>veg machine remove {pc}</code> on the computer where
+          you set up your hub. Either order works.
+        </p>
+      )}
       <p role="status">
         {state === "ready" && (
           <>

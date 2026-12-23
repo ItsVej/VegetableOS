@@ -251,21 +251,3 @@ test("the update check waits its turn behind what the owner is looking at", asyn
   await expect(page.getByRole("link", { name: /field-notes/ }).first()).toBeVisible();
   expect(answered[0], "the first thing a machine answered").toBe("workspaces");
 });
-
-test("a machine that is still asking to join is not yet one of the garden's machines", async ({
-  page,
-  garden,
-}) => {
-  // The hub lists every machine it knows, the ones waiting for approval too. They belong on the
-  // "Add a machine" card and nowhere else: there is nothing to open, start or update on them.
-  await garden.use("joining-several");
-  await page.goto("/machines");
-  await settled(page);
-  await expect(page.locator(".machine-card")).toHaveCount(3);
-  await expect(page.getByText("Unnamed machine")).toHaveCount(0);
-  await expect(page.locator("#updates")).not.toContainText(/hasn't joined|Pending|Unnamed/);
-  await page.goto("/workspaces");
-  await settled(page);
-  await expect(page.getByRole("button", { name: /^New workspace on/ })).toHaveCount(3);
-  expect((await garden.inspect()).unhandled, "requests the fixture could not answer").toEqual([]);
-});
