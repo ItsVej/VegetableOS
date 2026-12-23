@@ -41,6 +41,8 @@ export type Machine = {
    * hands it requests and waits, as it does for a machine that lost power a moment ago.
    */
   silent?: boolean;
+  /** The workspace here that hangs: it never shuts down when it is asked to. */
+  hung?: string;
   workspaces: Workspace[];
   gauges: {
     cpu_percent: number;
@@ -533,7 +535,7 @@ export function nodeMetrics(m: Machine): NodeMetrics {
         node: m.node,
         observed_at: last,
         rule,
-        workspace: "",
+        workspace: rule === "stuck_vm" ? `ws-${m.hung}` : "",
       })),
     ],
     active_alerts: m.alerts.map((rule, i) => ({
@@ -543,7 +545,7 @@ export function nodeMetrics(m: Machine): NodeMetrics {
       node: m.node,
       observed_at: last,
       rule,
-      workspace: "",
+      workspace: rule === "stuck_vm" ? `ws-${m.hung}` : "",
     })),
   };
 }

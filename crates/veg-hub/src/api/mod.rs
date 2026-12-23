@@ -2107,6 +2107,9 @@ enum WorkspaceKind {
 #[derive(Deserialize)]
 struct WorkspaceQuery {
     kind: Option<WorkspaceKind>,
+    /// Stop only: cut the power instead of asking the workspace to shut down.
+    #[serde(default)]
+    force: bool,
 }
 
 async fn start_workspace(
@@ -2121,7 +2124,8 @@ async fn stop_workspace(
     Path((n, name)): Path<(String, String)>,
     Query(query): Query<WorkspaceQuery>,
 ) -> Result<Value> {
-    workspace_action(s, n, name, "stop", query).await
+    let action = if query.force { "power-off" } else { "stop" };
+    workspace_action(s, n, name, action, query).await
 }
 async fn workspace_action(
     s: Shared,
@@ -2141,12 +2145,12 @@ async fn workspace_action(
         Some(WorkspaceKind::Windows) => "windows",
         None => "workspace",
     };
-    let action: &'static str = if action == "start" { "start" } else { "stop" };
-    let waiting = lifecycle::begin(&n, &name, action);
+    let verb = format!("{prefix}-{action}");
+    let waiting = lifecycle::begin(&n, &name, if action == "start" { "start" } else { "stop" });
     // Wait in a task of its own: the machine carries on when the owner's request goes away,
     // and the wait must stay listed until the machine answers.
     let value = tokio::spawn(async move {
-        let result = node(s, n, vec![format!("{prefix}-{action}"), name]).await;
+        let result = node(s, n, vec![verb, name]).await;
         drop(waiting);
         result
     })
@@ -2154,10 +2158,13 @@ async fn workspace_action(
     .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, String::new()))
     .and_then(|result| result)
     .map_err(|(code, _)| {
-        (
-            code,
-            "Workspace result unknown. Refresh its state before trying again.".into(),
-        )
+        let message = if action == "power-off" && code == StatusCode::CONFLICT {
+            // A machine on an older release does not know the request.
+            "Nothing was turned off. Update this machine first, then try again."
+        } else {
+            "Workspace result unknown. Refresh its state before trying again."
+        };
+        (code, message.into())
     })?;
     workspace_result(value)
 }
@@ -2173,6 +2180,10 @@ fn workspace_result(value: Json<Value>) -> Result<Value> {
             "Workspace not found. Refresh the workspace list.",
         ),
         Some("already_running") => (StatusCode::CONFLICT, "This workspace is already running."),
+        Some("still_running") => (
+            StatusCode::CONFLICT,
+            "This workspace did not shut down in time and is still running. Try again, or open it and choose Turn off now under More actions.",
+        ),
         Some("task_paused") => (
             StatusCode::CONFLICT,
             "This workspace's task is paused. Clear the pause on the machine's sheet, under Frost and thaw, with your passkey before starting it.",
@@ -2204,16 +2215,19 @@ mod workspace_lifecycle_tests {
     use tower::ServiceExt;
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines)] // One table of results.
     async fn owner_workspace_actions_relay_closed_results() {
-        for action in ["start", "stop"] {
+        for action in ["start", "stop", "power-off"] {
             for (status, expected) in [
                 ("ok", 200),
                 ("busy", 409),
+                ("still_running", 409),
                 ("not_found", 404),
                 ("already_running", 409),
                 ("task_paused", 409),
                 ("upgrade_required", 409),
                 ("private secret", 409),
+                ("unknown to an older release", 409),
             ] {
                 let inbox: Shared = Arc::default();
                 inbox
@@ -2223,8 +2237,13 @@ mod workspace_lifecycle_tests {
                     .seen
                     .insert("a".into(), crate::rollup::now());
                 let app = router_session(inbox.clone(), "/unused".into(), 0);
-                let query = if status == "ok" { "?kind=windows" } else { "" };
-                let uri = format!("/owner/nodes/a/workspaces/demo/{action}{query}");
+                let query = if status == "ok" { "?kind=windows" } else { "?" };
+                let path = if action == "power-off" {
+                    format!("stop{query}&force=true")
+                } else {
+                    format!("{action}{query}")
+                };
+                let uri = format!("/owner/nodes/a/workspaces/demo/{path}");
                 let call = tokio::spawn(async move {
                     app.oneshot(
                         Request::builder()
@@ -2263,13 +2282,26 @@ mod workspace_lifecycle_tests {
                 crate::aggregate::exchange(
                     &mut *inbox.lock().await,
                     "a",
-                    &json!({"id":command["id"],"result":{"status":status,"workspace":"demo"}}),
+                    &if status.starts_with("unknown") {
+                        json!({"id":command["id"],"result":{"error":"control refused"}})
+                    } else {
+                        json!({"id":command["id"],"result":{"status":status,"workspace":"demo"}})
+                    },
                 );
                 let response = call.await.unwrap();
                 assert_eq!(response.status().as_u16(), expected);
                 let body = to_bytes(response.into_body(), 16384).await.unwrap();
                 let said = String::from_utf8_lossy(&body);
                 assert!(!said.contains("secret"));
+                if status.starts_with("unknown") {
+                    assert_eq!(
+                        said.contains("Update this machine first"),
+                        action == "power-off"
+                    );
+                }
+                if status == "still_running" {
+                    assert!(said.contains("Turn off now"));
+                }
                 if status == "task_paused" {
                     // Canopy names that part of the machine's sheet "Frost and thaw".
                     assert!(
@@ -2404,7 +2436,10 @@ mod workspace_lifecycle_tests {
                         "a".into(),
                         name.into(),
                         action,
-                        WorkspaceQuery { kind: None }
+                        WorkspaceQuery {
+                            kind: None,
+                            force: false
+                        }
                     )
                     .await
                     .unwrap_err()
@@ -2722,10 +2757,10 @@ mod workspace_network_tests {
                     stream.write_all(json!({"result":result}).to_string().as_bytes()).await.unwrap();
                 }
             };
-            let client = workspace_network_set(State(Arc::default()),Path(("hub".into(),"demo".into())),Query(WorkspaceQuery { kind: None }),Json(json!({"other_workspaces":false,"local_network":true,"internet":true})));
+            let client = workspace_network_set(State(Arc::default()),Path(("hub".into(),"demo".into())),Query(WorkspaceQuery { kind: None, force: false }),Json(json!({"other_workspaces":false,"local_network":true,"internet":true})));
             let ((),result) = tokio::time::timeout(std::time::Duration::from_secs(3), async {tokio::join!(server,client)}).await.unwrap();
             assert!(result.is_ok(),"{result:?}");
-            assert!(workspace_network_set(State(Arc::default()),Path(("hub".into(),"demo".into())),Query(WorkspaceQuery { kind: None }),Json(json!({"other_workspaces":false,"local_network":true,"internet":true,"control_addresses":[]}))).await.is_err());
+            assert!(workspace_network_set(State(Arc::default()),Path(("hub".into(),"demo".into())),Query(WorkspaceQuery { kind: None, force: false }),Json(json!({"other_workspaces":false,"local_network":true,"internet":true,"control_addresses":[]}))).await.is_err());
         }).await;
     }
 }

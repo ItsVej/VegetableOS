@@ -171,3 +171,44 @@ test("a signed-out owner who lost the passkey is shown the way back, not first-t
   await expect(page.getByText(/veg owner recover/)).toBeVisible();
   await shot(page, "sign-in--lost-passkey");
 });
+
+test("a workspace that hangs is named, and can be turned off when it does not stop", async ({
+  page,
+  garden,
+}) => {
+  await garden.use("normal");
+  await garden.change({ machine: { [HUB]: { hung: "shop", alerts: ["stuck_vm"] } } });
+  await page.goto("/machines");
+  await settled(page);
+  await page.getByRole("button", { name: "shop looks stuck" }).click();
+  const sheet = page.getByRole("complementary", { name: "Machine details" });
+  await expect(sheet).toContainText("shop looks stuck. Open it to stop it or turn it off.");
+  await page.goto(`/workspaces/${HUB}/shop/setup`);
+  await settled(page);
+  const stuck = page.getByRole("alert").filter({ hasText: "shop looks stuck" });
+  await expect(stuck).toBeVisible();
+  await shot(page, "attention--workspace-stuck");
+
+  const more = page.getByRole("button", { name: "More actions" });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Stop workspace shop" }).click();
+  await expect(page.getByText(/did not shut down in time and is still running/)).toBeVisible();
+
+  // Cutting the power loses work, so it asks first, and "no" changes nothing.
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await more.click();
+  await shot(page, "attention--workspace-turn-off");
+  await page.getByRole("menuitem", { name: "Turn off now…" }).click();
+  await expect(page.locator(".workspace-header")).toContainText("Running");
+  let asked = "";
+  page.once("dialog", (dialog) => {
+    asked = dialog.message();
+    void dialog.accept();
+  });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Turn off now…" }).click();
+  await expect(page.getByText("Workspace shop stopped.")).toBeVisible();
+  expect(asked).toContain("anything it has not yet saved is lost");
+  await expect(page.locator(".workspace-header")).toContainText("Stopped");
+  await expect(stuck).toHaveCount(0);
+});

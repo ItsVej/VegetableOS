@@ -72,17 +72,19 @@ export function useWorkspaceAction(node: string, name: string, state?: string, k
     );
   }, [waiting, sent, state, name]);
 
-  async function run() {
+  /** Forced, a stop cuts the power instead of asking the workspace to shut down. */
+  async function run(force = false) {
     if (working) return;
-    const asked = action;
+    const asked = force ? "stop" : action;
     let answered = false;
+    const query = [kind === "windows" && "kind=windows", force && "force=true"].filter(Boolean).join("&");
     setSent(client, node, name, asked);
     setAlert("");
     setFinished(undefined);
     try {
       await request(
         "POST",
-        `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(name)}/${asked}${kind === "windows" ? "?kind=windows" : ""}`,
+        `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(name)}/${asked}${query ? `?${query}` : ""}`,
       );
       following.current = undefined;
       answered = true;
@@ -108,12 +110,19 @@ export function useWorkspaceAction(node: string, name: string, state?: string, k
     if (answered) setFinished(asked);
     setSent(client, node, name);
   }
+  function turnOff() {
+    const sure = window.confirm(
+      `Turn off ${name} now? This cuts its power, and anything it has not yet saved is lost. Use it only when Stop does not work.`,
+    );
+    if (sure) void run(true);
+  }
   const verb = busy ? (action === "start" ? "Starting" : "Stopping") : action === "start" ? "Start" : "Stop";
   return {
     action,
     available,
     busy,
-    run,
+    run: () => run(),
+    turnOff,
     message: alert || news,
     failed: !!alert,
     label: busy ? `${verb}…` : verb,

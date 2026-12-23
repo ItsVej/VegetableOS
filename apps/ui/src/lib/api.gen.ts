@@ -2861,7 +2861,7 @@ export interface paths {
           };
           content?: never;
         };
-        /** @description Closed owner-safe message: busy, already running, or refused */
+        /** @description Closed owner-safe message: busy, already running, still running, or refused */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2902,7 +2902,10 @@ export interface paths {
      */
     post: {
       parameters: {
-        query?: never;
+        query?: {
+          /** @description Cut the power instead of asking the workspace to shut down. Work that is not on its disk is lost. */
+          force?: boolean;
+        };
         header?: never;
         path: {
           node: string;
@@ -2948,7 +2951,7 @@ export interface paths {
           };
           content?: never;
         };
-        /** @description Closed owner-safe message: busy, already running, or refused */
+        /** @description Closed owner-safe message: busy, already running, still running, or refused */
         409: {
           headers: {
             [name: string]: unknown;

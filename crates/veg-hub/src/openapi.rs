@@ -103,6 +103,14 @@ pub fn spec() -> Value {
     extend_paths(&mut spec);
     spec
 }
+fn extend_stop(spec: &mut Value) {
+    if let Some(parameters) =
+        spec["paths"]["/owner/nodes/{node}/workspaces/{name}/stop"]["post"]["parameters"]
+            .as_array_mut()
+    {
+        parameters.push(json!({"name":"force","in":"query","description":"Cut the power instead of asking the workspace to shut down. Work that is not on its disk is lost.","schema":{"type":"boolean","default":false}}));
+    }
+}
 fn extend_paths(spec: &mut Value) {
     spec["paths"]["/owner/nodes/{node}/workspaces/{name}/windows-initial-password"]["get"]["responses"]
         ["200"] = json!({"description":"Owner-session-only initial Windows credential. Never cache or log.","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["username","password"],"properties":{"username":{"type":"string","const":"veg"},"password":{"type":"string","format":"password"}}}}}});
@@ -146,8 +154,9 @@ fn extend_paths(spec: &mut Value) {
         spec["paths"][&path]["post"]["responses"]["404"] =
             json!({"description":"Workspace not found"});
         spec["paths"][&path]["post"]["responses"]["409"]["description"] =
-            json!("Closed owner-safe message: busy, already running, or refused");
+            json!("Closed owner-safe message: busy, already running, still running, or refused");
     }
+    extend_stop(spec);
     let path = "/owner/nodes/{node}/workspaces";
     spec["paths"][path]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["name"],"properties":{"whole_machine":{"type":"boolean","description":"Defaults to true when size_gib, vcpu and memory_gib are all omitted. The node computes fixed sizes and keeps host headroom."},"t3_connect":{"type":"boolean","default":true},"windows_license_reviewed":{"type":"boolean","description":"The owner reviewed and accepted the Windows license terms for this workspace."},"name":{"type":"string","pattern":"^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$"},"template":{"type":"string","description":"Defaults to the node's current template."},"size_gib":{"type":"integer","minimum":1,"maximum":1024},"vcpu":{"type":"integer","minimum":1,"maximum":64},"memory_gib":{"type":"integer","minimum":2,"maximum":256}}}}}});
     spec["paths"][path]["post"]["responses"]["200"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["status","workspace","t3_connect"],"properties":{"status":{"const":"created"},"workspace":{"type":"string"},"t3_connect":{"type":"boolean"}},"description":"Created directly for the signed-in owner session; the workspace is stopped until started."});

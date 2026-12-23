@@ -50,6 +50,13 @@ share overlapping guest subnets. They do not grant a shell on the host.
 Use normal authorized `git` and `gh` commands for repository work. The host publisher
 and fleet CI are retired from this workflow; their existing data is retained.
 
+## A workspace that hangs
+
+Canopy tells you when a running workspace has written and sent nothing for an hour. Open
+it, stop it and start it again. A workspace that hangs may not hear the request to shut
+down. Then choose **Turn off now** under **More actions**: it cuts the power, so anything
+not yet saved is lost. Files on its disk stay.
+
 ## Maintenance and recovery
 
 A CLI update is separate from **Replace system disk**. System replacement takes a

@@ -254,8 +254,9 @@ pub(crate) fn create_locked(request: &crate::start_work::Request) -> Result<Valu
     Ok(json!({"status":"created","workspace":name,"t3_connect":false}))
 }
 
-pub(crate) fn lifecycle(start: bool, name: &str) -> Result<Value, String> {
+pub(crate) fn lifecycle(action: &str, name: &str) -> Result<Value, String> {
     workspace::validate_name(name)?;
+    let start = action == "start";
     let result = (|| -> Result<&str, String> {
         let _lock = workspace::operation_lock()?;
         let path = format!("/instances/{name}");
@@ -316,7 +317,18 @@ pub(crate) fn lifecycle(start: bool, name: &str) -> Result<Value, String> {
             }
             crate::net::ensure()?;
         }
-        set_state(name, start)?;
+        if action == "power-off" {
+            power_off(name)?;
+        } else if let Err(error) = set_state(name, start) {
+            let now = api("GET", &path, None, true).ok().flatten();
+            if !start && now.is_some_and(|i| i["status_code"] == 103) {
+                eprintln!("Windows workspace {name} did not shut down: {error}");
+                // It is in use again: it may restart itself, and a late shutdown still ends it.
+                stop_requested(name, false)?;
+                return Ok("still_running");
+            }
+            return Err(error);
+        }
         if pending_setup {
             let unit = format!("vegetableos-windows-setup@{name}.service");
             if let Err(error) = workspace::command_status(
@@ -377,6 +389,18 @@ pub(crate) fn set_state(name: &str, start: bool) -> Result<(), String> {
         "PUT",
         &format!("/instances/{name}/state"),
         Some(&json!({"action":action,"timeout":60,"force":false,"stateful":false})),
+        false,
+    )?;
+    Ok(())
+}
+
+/// Cuts the power of a Windows that does not hear a request to shut down. For its owner only.
+fn power_off(name: &str) -> Result<(), String> {
+    stop_requested(name, true)?;
+    api(
+        "PUT",
+        &format!("/instances/{name}/state"),
+        Some(&json!({"action":"stop","timeout":0,"force":true,"stateful":false})),
         false,
     )?;
     Ok(())
@@ -446,20 +470,25 @@ fn running_pilot_with_drift_can_be_stopped() {
         "config":{"user.vegetableos.windows-pilot":"true"},"expanded_config":{"image.os":"Windows"},
         "expanded_devices":{"unexpected":{"type":"nic"}}
     });
+    let hangs = std::rc::Rc::new(std::cell::Cell::new(false));
+    let hung = hangs.clone();
     crate::incus::TEST_API.with(|slot| {
         *slot.borrow_mut() = Some(Box::new(move |method, path| match (method, path) {
             ("GET", "/instances?recursion=1") => Ok(Some(json!([instance]))),
             ("GET", "/instances/win11-pilot") => Ok(Some(instance.clone())),
+            ("PUT", "/instances/win11-pilot/state") if hung.get() => {
+                Err("context deadline exceeded".into())
+            }
             ("PUT", "/instances/win11-pilot/state") => Ok(Some(json!({}))),
             _ => panic!("unexpected Incus request: {method} {path}"),
         }));
     });
     assert_eq!(running().unwrap(), ["win11-pilot"]);
     assert_eq!(
-        lifecycle(true, "win11-pilot").unwrap()["status"],
+        lifecycle("start", "win11-pilot").unwrap()["status"],
         "isolation_changed"
     );
-    assert_eq!(lifecycle(false, "win11-pilot").unwrap()["status"], "ok");
+    assert_eq!(lifecycle("stop", "win11-pilot").unwrap()["status"], "ok");
     assert_eq!(
         guest_restart_check("win11-pilot").unwrap_err(),
         "Windows workspace stop requested"
@@ -467,6 +496,24 @@ fn running_pilot_with_drift_can_be_stopped() {
     assert!(guest_restart_check("other-workspace").is_ok());
     stop_requested("win11-pilot", false).unwrap();
     assert!(guest_restart_check("win11-pilot").is_ok());
+    // A cut-off Windows stays off as well, and one that did not shut down says so.
+    assert_eq!(
+        lifecycle("power-off", "win11-pilot").unwrap()["status"],
+        "ok"
+    );
+    let cut = json!({"action":"stop","timeout":0,"force":true,"stateful":false});
+    assert_eq!(crate::incus::TEST_BODY.take(), Some(cut));
+    assert!(guest_restart_check("win11-pilot").is_err());
+    hangs.set(true);
+    assert_eq!(
+        lifecycle("stop", "win11-pilot").unwrap()["status"],
+        "still_running"
+    );
+    assert!(guest_restart_check("win11-pilot").is_ok());
+    assert_eq!(
+        lifecycle("power-off", "win11-pilot").unwrap()["status"],
+        "refused"
+    );
     crate::incus::TEST_API.with(|slot| *slot.borrow_mut() = None);
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }

@@ -411,10 +411,13 @@ fn workspace_metrics() -> Result<BTreeMap<String, Metrics>, String> {
         }
         let name = instance["name"].as_str().ok_or("missing instance name")?;
         crate::workspace::validate_name(name)?;
-        if !scrape_ok || (!workspaces.contains_key(name) && workspaces.len() >= 32) {
+        if !workspaces.contains_key(name) && workspaces.len() >= 32 {
             continue;
         }
         let metrics = workspaces.entry(name.into()).or_default();
+        if !scrape_ok {
+            continue; // It runs, and nothing else is known of it now.
+        }
         metrics.insert(
             "metrics_missing".into(),
             if metrics.contains_key("memory_total_bytes") && metrics.contains_key("cpu_seconds") {

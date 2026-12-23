@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "a653c473f740042f1acea13b9bc50ddb7349930346c31ca791c67ebb7128a0c3",
+  "grammar_sha256": "ae9f87b2a23142b8f487e168dc7ac1b4f4938227400025491ce6f4afda0bf357",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -403,6 +403,17 @@
       "kernel_modules": [],
       "sysctl_writes": []
     },
+    "workspace-power-off": {
+      "writes": [
+        "/run/vegetableos/workspace.lock",
+        "/run/vegetableos",
+        "/var/lib/vegetableos/snapshots",
+        "/var/lib/vegetableos"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
     "prepare-t3-connect": {
       "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos/authorization"],
       "services": [],
@@ -727,6 +738,12 @@
       "sysctl_writes": []
     },
     "windows-stop": {
+      "writes": ["/run/vegetableos/workspace.lock"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "windows-power-off": {
       "writes": ["/run/vegetableos/workspace.lock"],
       "services": [],
       "kernel_modules": [],

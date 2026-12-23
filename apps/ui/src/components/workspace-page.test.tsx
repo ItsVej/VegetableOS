@@ -161,6 +161,25 @@ it("starts from the header, then stops from the actions menu, refreshing the sta
   expect(await screen.findByRole("button", { name: "Start workspace test" })).toBeVisible();
 });
 
+it("turns a Windows workspace off only after the owner has confirmed it", async () => {
+  const fetch = stub({ state: "Running" });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  mount("/workspaces/node-one/test/setup?kind=windows");
+  const turnOff = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Turn off now…" }));
+  };
+  const path = "/owner/nodes/node-one/workspaces/test/stop?kind=windows&force=true";
+  await turnOff();
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Turn off test now?"));
+  expect(fetch.mock.calls.some(([url]) => url === path)).toBe(false);
+  confirm.mockReturnValue(true);
+  await turnOff();
+  expect(await screen.findByText("Workspace test stopped.")).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith(path, expect.objectContaining({ method: "POST" }));
+  confirm.mockRestore();
+});
+
 it.each([
   [409, "This machine is busy with another workspace operation. Try again shortly."],
   [404, "Workspace not found. Refresh the workspace list."],

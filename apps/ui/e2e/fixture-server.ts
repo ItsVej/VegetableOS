@@ -430,6 +430,16 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
         : json({ status: "ok", workspace: workspace.name });
     }
     if (method === "POST" && action === "stop") {
+      if (machine.hung === workspace.name && !/[?&]force=true(&|$)/.test(req.url ?? ""))
+        return send(
+          res,
+          409,
+          "This workspace did not shut down in time and is still running. Try again, or open it and choose Turn off now under More actions.",
+        );
+      if (machine.hung === workspace.name) {
+        delete machine.hung;
+        machine.alerts = machine.alerts.filter((rule) => rule !== "stuck_vm");
+      }
       workspace.state = "Stopped";
       return json({ status: "ok", workspace: workspace.name });
     }
