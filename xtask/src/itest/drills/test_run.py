@@ -73,7 +73,7 @@ class EvidenceTests(unittest.TestCase):
                 run.validate(step, 0, text)
 
     def test_inventory_and_restore_count(self):
-        self.assertEqual(len({d['id'] for d in run.INVENTORY}), 12)
+        self.assertEqual(len({d['id'] for d in run.INVENTORY}), 11)
         self.assertEqual(len(next(d for d in run.INVENTORY if d['id'] == 'restore')['live']), 10)
         for drill in run.INVENTORY:
             self.assertTrue(drill['hermetic'] or drill['live'])

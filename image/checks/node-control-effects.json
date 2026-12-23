@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "3c7d42e4804c4add5088b43d7f7136430aed31bb3d570423522a799f05b7e3c7",
+  "grammar_sha256": "a653c473f740042f1acea13b9bc50ddb7349930346c31ca791c67ebb7128a0c3",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -226,19 +226,6 @@
       "kernel_modules": [],
       "sysctl_writes": []
     },
-    "apply/publish": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/authorization/owner.sqlite3",
-        "/var/lib/vegetableos/ledger.sqlite",
-        "/run/vegetableos"
-      ],
-      "services": [
-        "publisher paths: generated root-validated ReadWritePaths under /var/lib (control.rs tests)"
-      ],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
     "fleet/nodes": {
       "writes": [],
       "services": [],
@@ -416,34 +403,6 @@
       "kernel_modules": [],
       "sysctl_writes": []
     },
-    "github-connect": {
-      "writes": ["/etc/vegetableos/github"],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "prepare-github-connect": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/etc/vegetableos/github",
-        "/var/lib/vegetableos/authorization/owner.sqlite3",
-        "/var/lib/vegetableos/ledger.sqlite"
-      ],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "apply/github-connect": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/etc/vegetableos/github",
-        "/var/lib/vegetableos/authorization/owner.sqlite3",
-        "/var/lib/vegetableos/ledger.sqlite"
-      ],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
     "prepare-t3-connect": {
       "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos/authorization"],
       "services": [],
@@ -499,62 +458,6 @@
         "/var/lib/vegetableos/windows-credentials"
       ],
       "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "prepare-repository-binding": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/authorization/owner.sqlite3",
-        "/etc/vegetableos/github/operation.lock"
-      ],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "apply/repository-bind": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/authorization/owner.sqlite3",
-        "/etc/vegetableos/github",
-        "/etc/vegetableos/publisher",
-        "/etc/vegetableos/publisher-receivers",
-        "/var/lib/vegetableos/publisher",
-        "/etc/systemd/system/multi-user.target.wants",
-        "/dev/mapper/control",
-        "/dev/veg-workspaces/veg-publisher-<workspace>",
-        "/run/lock/lvm",
-        "/run/lvm",
-        "/var/lib/private/vegetableos-publisher-<workspace>"
-      ],
-      "services": [
-        "veg-publisher@<workspace>.service",
-        "veg-publisher-init@<workspace>.service",
-        "daemon-reload",
-        "generate/start receiver exact-LV mount"
-      ],
-      "kernel_modules": [],
-      "sysctl_writes": [],
-      "devices": [
-        "validated workspaces pool PV (LVM metadata)",
-        "node-owned receiver LV (mkfs only after create)"
-      ]
-    },
-    "apply/repository-unbind": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/authorization/owner.sqlite3",
-        "/etc/vegetableos/github",
-        "/etc/vegetableos/publisher",
-        "/etc/vegetableos/publisher-receivers",
-        "/var/lib/vegetableos/publisher",
-        "/etc/systemd/system/multi-user.target.wants"
-      ],
-      "services": [
-        "veg-publisher@<workspace>.service",
-        "veg-publisher-init@<workspace>.service",
-        "daemon-reload"
-      ],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -860,7 +763,6 @@
     "clock_hostname_kernel_logs": "No writes in closed node-control verbs.",
     "network": "nftables uses allowed netlink; Incus uses the allowed Unix socket.",
     "services": "Service operations are delegated to systemd; writable paths remain bounded per verb.",
-    "receiver_storage": "Node-owned tagged thin LV; mkfs only after create in this apply; persistent UUID mount via systemd generator. Host devices remain visible to root control; fixed grammar and validated pool select targets, no devices enter guests.",
     "workspace_network": "Decision 65: Network settings stop the workspace, audit, persist root-owned JSON, then atomically replace nftables. Grants pin hub addresses and the adoption bind from a local-only hub root read. nft -c precedes persistence; failure restores the previous grant. The fixed routing service enables workspace forwarding only with a checked box and host uplinks only with LAN/internet grants; all-off restores forwarding=0. Other guest links remain disabled. Non-workspace transit is denied; NetworkManager reconnects reapply this conditional routing. Node-control retains ProtectKernelTunables=yes. No guest, fleet MCP or Assistant setter."
   },
   "root_only": {}

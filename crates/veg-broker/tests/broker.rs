@@ -756,7 +756,6 @@ fn gemini_gateway_roundtrip(stream: bool, body: &serde_json::Value) {
 fn muse_catalog_is_authenticated_and_uses_adapter_availability() {
     for mode in [
         "owner",
-        "runner",
         "unapproved",
         "unserved",
         "outage",
@@ -771,11 +770,7 @@ fn muse_catalog_is_authenticated_and_uses_adapter_availability() {
         }
         config.upstream = Some(format!("http://{}", upstream.server_addr()));
         let mut broker = Broker::open_owned(config, owner(dir.path())).unwrap();
-        let mut token = if mode == "runner" {
-            broker.issue_runner("ci-models", 1200).unwrap()
-        } else {
-            broker.issue("ws", "task", 60).unwrap()
-        };
+        let mut token = broker.issue("ws", "task", 60).unwrap();
         if mode == "unauthenticated" {
             token = "invalid".into();
         }
@@ -828,7 +823,7 @@ fn muse_catalog_is_authenticated_and_uses_adapter_availability() {
             );
             let body: serde_json::Value =
                 serde_json::from_str(&response.body_mut().read_to_string().unwrap()).unwrap();
-            if ["owner", "runner", "unapproved"].contains(&mode) {
+            if ["owner", "unapproved"].contains(&mode) {
                 assert_eq!(body["data"].as_array().unwrap().len(), 1);
                 assert_eq!(body["data"][0]["id"], veg_common::MUSE_MODEL);
                 assert_eq!(

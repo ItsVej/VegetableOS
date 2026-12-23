@@ -465,6 +465,33 @@ fn private_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `private_file` that also has group root and no second hard link.
+pub(crate) fn sole_private_file(path: &Path) -> Result<()> {
+    private_file(path)?;
+    let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if meta.gid() != 0 || meta.nlink() != 1 {
+        return Err(format!(
+            "{} must have group root and a single link",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn sole_private_file_refuses_links_and_unsafe_owners() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("key");
+    fs::write(&key, "secret").unwrap();
+    fs::set_permissions(&key, fs::Permissions::from_mode(0o600)).unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&key, &link).unwrap();
+    // Everything below a world-writable directory is refused, even for root.
+    for path in [&key, &link, &dir.path().join("absent")] {
+        assert!(sole_private_file(path).is_err());
+    }
+}
+
 fn check_access_acknowledgement() -> Result<()> {
     let config = Path::new("/etc/cloudflared/config.yml");
     let ack = Path::new("/etc/cloudflared/ACCESS-POLICY-VERIFIED");

@@ -15,7 +15,6 @@ path = "src/main.rs"
 [dependencies]
 http-body-util = "0.1"
 futures-util = "0.3"
-veg-vej = { path = "../veg-vej" }
 veg-common = { workspace = true, features = ["authz"] }
 serde.workspace = true
 rusqlite = { version = "0.41", features = ["bundled"] }

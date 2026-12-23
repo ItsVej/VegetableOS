@@ -167,7 +167,7 @@ unit; a changed UUID/hostname also invalidates an earlier acknowledgement.
   reviewed diff.
 
 NetworkManager-wait-online is masked, so `network-online.target` is reached immediately
-without waiting for connectivity. Later cloudflared, hub, node API and GARM services
+without waiting for connectivity. Later cloudflared, hub and node API services
 must retry network operations and must not rely on `After=network-online.target`
 for readiness. Hub discovery polls once a second without advertising while the
 IPv4 default route is missing or ambiguous; a selected bridge or loopback fails

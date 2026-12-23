@@ -31,8 +31,7 @@ export function affectedResourceLink(op: Operation): { href: string; label: stri
     op.kind === "snapshot" ||
     op.kind === "checkpoint" ||
     op.kind === "clear-pause" ||
-    op.kind === "egress" ||
-    op.kind === "publish"
+    op.kind === "egress"
   ) {
     const ws = op.parameters?.workspace || op.target;
     return { href: "/workspaces", label: ws ? `Verify workspace ${ws}` : "Verify workspace" };
@@ -393,28 +392,20 @@ export function ApprovalScreen({
             <p>
               {create
                 ? `Create workspace ${visibleText(create.name, true)}: ${create.size_gib} GiB disk, ${create.vcpu} CPU cores, ${create.memory_gib} GiB memory, 15 GiB root disk${create.whole_machine ? " (whole machine, fixed sizes)" : ""}, system version ${visibleText(create.template, true)}. T3 Connect: ${create.t3_connect === false ? "off" : "on"}`
-                : op.kind === "repository-bind"
-                  ? `Bind workspace ${visibleText(op.target, true)} to ${visibleText(op.parameters.repository ?? "", true)} (repository ID ${visibleText(op.parameters.repository_id ?? "", true)}, installation ${visibleText(op.parameters.installation_id ?? "", true)}, default branch ${visibleText(op.parameters.default_branch ?? "", true)}). Enables host staging after quota and configuration validation. The App key stays on the hub. Guarded publication is separate; this does not approve every push.`
-                  : op.kind === "repository-unbind"
-                    ? `Unbind ${visibleText(op.parameters.repository ?? "", true)} from workspace ${visibleText(op.target, true)}. Disables host staging and preserves repositories and ledgers. It cannot undo GitHub pushes.`
-                    : op.kind === "github-connect"
-                      ? `Install GitHub App ${visibleText(op.parameters.slug ?? "", true)} (ID ${visibleText(op.parameters.app_id ?? "", true)}) on this hub. Its private key stays on the host. This does not bind a repository.`
-                      : op.kind === "model-route"
-                        ? "Turn on model routes for agents through the hub subscription adapter."
-                        : op.kind === "thaw"
-                          ? `Lets agents on ${machineName(op.node)} run again. Tokens stay revoked until reissued.`
-                          : op.kind === "clear-pause"
-                            ? `Clears the pause for ${visibleText(op.target, true)}. Update pauses remain explicit owner actions.`
-                            : op.kind === "restore"
-                              ? `Restores workspace ${visibleText(op.target, true)}’s local disk. It cannot undo pushes, messages or spend.`
-                              : op.kind === "rotate-owner"
-                                ? "Replaces the pinned owner passkey. Review the new key below."
-                                : op.kind === "egress"
-                                  ? `Allows outgoing traffic to ${visibleText(op.parameters.host ?? "")}:${visibleText(op.parameters.port ?? "")} until ${new Date(Number(op.parameters.expiry) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}.`
-                                  : op.kind === "publish"
-                                    ? `${/^0+$/.test(op.parameters.new_head ?? "") ? "Deletes" : /^0+$/.test(op.parameters.expected_head ?? "") ? `Creates ${visibleText(op.parameters.branch ?? "")} at ${visibleText(op.parameters.new_head ?? "")} on ${visibleText(op.parameters.repo ?? "")}, only if it does not exist yet` : `Pushes ${visibleText(op.parameters.new_head ?? "")} to`}${/^0+$/.test(op.parameters.expected_head ?? "") && !/^0+$/.test(op.parameters.new_head ?? "") ? "" : ` ${visibleText(op.parameters.branch ?? "")} on ${visibleText(op.parameters.repo ?? "")}`}`
-                                    : (machineChange(op, machineName(op.node)) ??
-                                      `${visibleText(op.kind, true)}: ${visibleText(op.target, true)}`)}
+                : op.kind === "model-route"
+                  ? "Turn on model routes for agents through the hub subscription adapter."
+                  : op.kind === "thaw"
+                    ? `Lets agents on ${machineName(op.node)} run again. Tokens stay revoked until reissued.`
+                    : op.kind === "clear-pause"
+                      ? `Clears the pause for ${visibleText(op.target, true)}. Update pauses remain explicit owner actions.`
+                      : op.kind === "restore"
+                        ? `Restores workspace ${visibleText(op.target, true)}’s local disk. It cannot undo pushes, messages or spend.`
+                        : op.kind === "rotate-owner"
+                          ? "Replaces the pinned owner passkey. Review the new key below."
+                          : op.kind === "egress"
+                            ? `Allows outgoing traffic to ${visibleText(op.parameters.host ?? "")}:${visibleText(op.parameters.port ?? "")} until ${new Date(Number(op.parameters.expiry) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}.`
+                            : (machineChange(op, machineName(op.node)) ??
+                              `${visibleText(op.kind, true)}: ${visibleText(op.target, true)}`)}
             </p>
           )}
           {create && create.t3_connect !== false && (
@@ -474,15 +465,6 @@ export function ApprovalScreen({
                 <p>This removes the T3 Connect network exceptions. Revoke the T3 login separately.</p>
               )}
             </div>
-          )}
-          {op.kind === "publish" && (
-            <p className={/^0+$/.test(op.parameters.new_head ?? "") ? "deletion-warning" : undefined}>
-              {/^0+$/.test(op.parameters.new_head ?? "") &&
-                "Warning: this deletes the remote branch or tag. "}
-              {!/^0+$/.test(op.parameters.expected_head ?? "") &&
-                `Only if the branch is still at ${visibleText(op.parameters.expected_head ?? "")}. `}
-              Restore cannot undo this push.
-            </p>
           )}
           {!["os-update", "workspace-create", "model-route"].includes(op.kind) && (
             <ChangeParameters kind={op.kind} parameters={op.parameters} now={now} />
@@ -759,7 +741,6 @@ function ChangeParameters({
   };
   // Fields already spelled out by the kind's summary sentence above; full values stay in Technical details.
   const summarised: Record<string, string[]> = {
-    publish: ["repo", "branch", "expected_head", "new_head"],
     egress: ["host", "port", "expiry"],
     "workspace-delete": ["size", "created_at", "identity", "disk_identity", "windows"],
     "return-machine": ["name", "certificate", "model", "disk_serial"],

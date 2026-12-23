@@ -8,163 +8,17 @@ use std::{
 const LIMIT: u64 = 1024 * 1024;
 
 // Run by the systemd generator at boot/daemon-reload. No hub-controlled input.
-// Publisher provisioning must daemon-reload after installing its root-owned config.
 pub(crate) fn generate(output: &std::path::Path) -> Result<(), String> {
-    use std::path::Path;
     if !rustix::process::geteuid().is_root() {
         return Err("generator requires root".into());
     }
     if let Err(error) = crate::repository_storage::generate(output) {
         eprintln!("receiver mounts unavailable: {error}");
     }
-    generate_independent(
-        output,
-        &generate_adoption_socket(output),
-        Path::new("/etc/vegetableos/publisher"),
-        Path::new("/var/lib"),
-    )
-}
-fn generate_independent(
-    output: &std::path::Path,
-    adoption: &Result<(), String>,
-    configs: &std::path::Path,
-    base: &std::path::Path,
-) -> Result<(), String> {
-    if adoption.is_err() {
+    if generate_adoption_socket(output).is_err() {
         eprintln!("adoption listener disabled: configuration unavailable");
     }
-    generate_from(output, configs, base)
-}
-#[test]
-fn adoption_error_does_not_skip_publisher() {
-    let dir = tempfile::tempdir().unwrap();
-    generate_independent(
-        dir.path(),
-        &Err("bad adoption config".into()),
-        std::path::Path::new("/etc/vegetableos/publisher-test-absent"),
-        dir.path(),
-    )
-    .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(
-            dir.path()
-                .join("vegetableos-node-control@.service.d/publisher.conf")
-        )
-        .unwrap(),
-        "[Service]\n"
-    );
-}
-
-fn generate_from(
-    output: &std::path::Path,
-    configs: &std::path::Path,
-    base: &std::path::Path,
-) -> Result<(), String> {
-    use std::fs;
-    crate::init::safe_path(configs)?;
-    let mut paths = std::collections::BTreeSet::new();
-    match fs::read_dir(configs) {
-        Ok(entries) => {
-            for entry in entries {
-                let path = entry.map_err(|e| e.to_string())?.path();
-                if path.extension().is_none_or(|e| e != "json") {
-                    continue;
-                }
-                match publisher_config_paths(&path, base) {
-                    Ok(workspace_paths) => paths.extend(workspace_paths),
-                    Err(error) => {
-                        eprintln!("skipping publisher config {}: {error}", path.display());
-                    }
-                }
-            }
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.to_string()),
-    }
-    let body = publisher_write_paths(&paths.into_iter().collect::<Vec<_>>())?;
-    let dir = output.join("vegetableos-node-control@.service.d");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    fs::write(dir.join("publisher.conf"), body).map_err(|e| e.to_string())
-}
-fn publisher_config_paths(
-    path: &std::path::Path,
-    base: &std::path::Path,
-) -> Result<Vec<std::path::PathBuf>, String> {
-    veg_publisher::private_file(path)?;
-    let config: veg_publisher::Config =
-        serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-    let staging = publisher_staging(base, &config.workspace, &config.staging)?;
-    let publication = config
-        .publish_repo
-        .parent()
-        .ok_or("publication parent missing")?;
-    crate::init::safe_path(publication)?;
-    real_directory(publication)?;
-    let paths = vec![staging, publication.to_owned()];
-    publisher_write_paths(&paths)?;
-    Ok(paths)
-}
-fn real_directory(path: &std::path::Path) -> Result<(), String> {
-    if !std::fs::symlink_metadata(path)
-        .map_err(|e| e.to_string())?
-        .is_dir()
-    {
-        return Err("publisher path must be a real directory".into());
-    }
     Ok(())
-}
-fn publisher_staging(
-    base: &std::path::Path,
-    workspace: &str,
-    staging: &std::path::Path,
-) -> Result<std::path::PathBuf, String> {
-    use std::os::unix::fs::MetadataExt;
-    crate::workspace::validate_name(workspace)?;
-    let name = format!("vegetableos-publisher-{workspace}");
-    let private = base.join("private").join(&name);
-    // Only systemd's root-owned state-directory alias may be resolved. Never
-    // canonicalize a receiver-owned repository or any of its descendants.
-    let alias = base.join(&name);
-    let parent = staging.parent().ok_or("staging parent missing")?;
-    if parent == alias {
-        let meta = std::fs::symlink_metadata(&alias).map_err(|e| e.to_string())?;
-        let target = std::fs::read_link(&alias).map_err(|e| e.to_string())?;
-        if !meta.file_type().is_symlink()
-            || meta.uid() != 0
-            || (target != private && target != std::path::Path::new("private").join(&name))
-        {
-            return Err("invalid systemd publisher alias".into());
-        }
-    } else if parent != private {
-        return Err("staging must be directly inside its publisher state directory".into());
-    }
-    real_directory(&base.join("private"))?;
-    real_directory(&private)?;
-    let resolved = private.join(staging.file_name().ok_or("staging name missing")?);
-    real_directory(&resolved)?;
-    // The receiver can replace the child, but not this entry under root-only private/.
-    Ok(private)
-}
-fn publisher_write_paths(paths: &[std::path::PathBuf]) -> Result<String, String> {
-    let mut body = String::from("[Service]\n");
-    for path in paths {
-        let p = path.to_str().ok_or("non UTF-8 publisher path")?;
-        // Keep generated unit syntax closed; never accept specifiers or quoting.
-        if !p.starts_with("/var/lib/")
-            || p.bytes()
-                .any(|b| !b.is_ascii_alphanumeric() && !b"/-_.".contains(&b))
-            || path
-                .components()
-                .any(|c| c == std::path::Component::ParentDir)
-        {
-            return Err("publisher writes require plain absolute /var/lib paths".into());
-        }
-        body.push_str("ReadWritePaths=-");
-        body.push_str(p);
-        body.push('\n');
-    }
-    Ok(body)
 }
 
 #[allow(clippy::too_many_lines)] // Keep the complete closed grammar in one auditable match.
@@ -178,7 +32,6 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 | "start-work-status"
                 | "network-control-addresses"
                 | "prepare-model-route"
-                | "prepare-github-connect"
                 | "prepare-thaw"
                 | "paused-tasks"
                 | "update-check"
@@ -212,11 +65,6 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 && serde_json::from_str::<veg_common::instructions::Config>(body)
                     .is_ok_and(|c| c.validate().is_ok())
         }
-        [verb, body] if verb == "prepare-repository-binding" => {
-            serde_json::from_str::<crate::repository_binding::Request>(body)
-                .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
-        }
-        [verb, body] if verb == "github-connect" => body.len() < 4096 && object(body),
         [verb, body] if verb == "adoption-mint" => {
             serde_json::from_str::<veg_common::adoption_control::Mint>(body)
                 .is_ok_and(|r| r.valid())
@@ -326,7 +174,6 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                         a.operation.kind.as_str(),
                         "thaw"
                             | "egress"
-                            | "publish"
                             | "restore"
                             | "clear-pause"
                             | "change-set"
@@ -334,9 +181,6 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                             | "workspace-create"
                             | "workspace-delete"
                             | "model-route"
-                            | "github-connect"
-                            | "repository-bind"
-                            | "repository-unbind"
                     )
             })
         }
@@ -413,9 +257,6 @@ const LOCAL_ONLY: &[&str] = &[
     "adoption-mint",
     "adoption-sign",
     "recovery-copy",
-    "github-connect",
-    "prepare-github-connect",
-    "prepare-repository-binding",
 ];
 pub(crate) fn dispatch_relay(args: &[String]) -> Result<Value, String> {
     if args
@@ -575,99 +416,6 @@ mod tests {
         }
     }
     #[test]
-    fn publisher_paths_are_exact_and_cannot_inject_unit_syntax() {
-        assert_eq!(
-            publisher_write_paths(&[
-                "/var/lib/private/vegetableos-publisher-alpha".into(),
-                "/var/lib/vegetableos/publication".into()
-            ])
-            .unwrap(),
-            "[Service]\nReadWritePaths=-/var/lib/private/vegetableos-publisher-alpha\nReadWritePaths=-/var/lib/vegetableos/publication\n"
-        );
-        for path in [
-            "/var/lib/%i",
-            "/var/lib/a\nUser=evil",
-            "/var/lib/../etc",
-            "/etc",
-            "/var/lib/a b",
-        ] {
-            assert!(publisher_write_paths(&[path.into()]).is_err());
-        }
-    }
-    #[test]
-    fn publisher_directories_refuse_stale_paths_and_receiver_symlinks() {
-        use std::os::unix::fs::symlink;
-        let dir = tempfile::tempdir().unwrap();
-        let state = dir.path().join("private/vegetableos-publisher-alpha");
-        std::fs::create_dir_all(&state).unwrap();
-        let repo = state.join("repo.git");
-        assert!(publisher_staging(dir.path(), "alpha", &repo).is_err());
-        assert!(real_directory(&repo).is_err());
-        std::fs::create_dir(&repo).unwrap();
-        assert_eq!(
-            publisher_staging(dir.path(), "alpha", &repo).unwrap(),
-            state
-        );
-        let alias = dir.path().join("vegetableos-publisher-alpha");
-        symlink("private/vegetableos-publisher-alpha", &alias).unwrap();
-        let via_alias = publisher_staging(dir.path(), "alpha", &alias.join("repo.git"));
-        if rustix::process::geteuid().is_root() {
-            assert_eq!(via_alias.unwrap(), state);
-        } else {
-            assert!(via_alias.is_err()); // Receiver-owned aliases are refused.
-        }
-        std::fs::remove_file(&alias).unwrap();
-        symlink(dir.path(), &alias).unwrap();
-        assert!(publisher_staging(dir.path(), "alpha", &alias.join("repo.git")).is_err());
-        std::fs::remove_dir(&repo).unwrap();
-        symlink(dir.path(), &repo).unwrap();
-        assert!(publisher_staging(dir.path(), "alpha", &repo).is_err());
-        assert!(real_directory(&repo).is_err());
-        // A path removed after generation must not break panic/thaw namespaces.
-        assert!(
-            publisher_write_paths(&["/var/lib/stale".into()])
-                .unwrap()
-                .contains("ReadWritePaths=-/var/lib/stale")
-        );
-    }
-    #[test]
-    fn generator_skips_bad_workspace_config() {
-        use std::os::unix::fs::PermissionsExt;
-        // Production config validation requires root-owned, non-writable ancestors.
-        if !rustix::process::geteuid().is_root() {
-            return;
-        }
-        let dir = tempfile::tempdir_in("/var/lib").unwrap();
-        let base = dir.path();
-        let configs = base.join("configs");
-        let state = base.join("private/vegetableos-publisher-alpha");
-        std::fs::create_dir_all(&configs).unwrap();
-        std::fs::create_dir_all(state.join("staging.git")).unwrap();
-        let good = json!({
-            "node":"node", "task":"task", "workspace":"alpha", "repo":"owner/repo",
-            "default_branch":"main", "staging":state.join("staging.git"),
-            "publish_repo":base.join("publication.git"), "receive_hooks":"/unused",
-            "ledger":"/unused", "remote":"origin", "api_base":"https://example.invalid",
-            "app_id":1, "installation_id":1, "key":"/unused"
-        });
-        let mut bad = good.clone();
-        bad["workspace"] = json!("missing");
-        for (name, config) in [("good", good), ("bad", bad)] {
-            let path = configs.join(format!("{name}.json"));
-            std::fs::write(&path, config.to_string()).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        }
-        let output = base.join("output");
-        generate_from(&output, &configs, base).unwrap();
-        let body = std::fs::read_to_string(
-            output.join("vegetableos-node-control@.service.d/publisher.conf"),
-        )
-        .unwrap();
-        assert!(body.contains(&format!("ReadWritePaths=-{}\n", state.display())));
-        assert!(!body.contains("staging.git"));
-        assert!(!body.contains("missing"));
-    }
-    #[test]
     fn bounded_protocol() {
         let (mut reader, mut writer) = UnixStream::pair().unwrap();
         let sender = std::thread::spawn(move || {
@@ -767,7 +515,6 @@ mod tests {
         for kind in [
             "thaw",
             "egress",
-            "publish",
             "restore",
             "clear-pause",
             "change-set",
@@ -776,6 +523,15 @@ mod tests {
         ] {
             let body = json!({"operation":{"kind":kind,"node":"node","target":"build","parameters":{},"id":vec![0u8;32],"expires":123},"assertion":{}}).to_string();
             validate(&["apply".into(), body]).unwrap();
+        }
+        for kind in [
+            "publish",
+            "github-connect",
+            "repository-bind",
+            "repository-unbind",
+        ] {
+            let body = json!({"operation":{"kind":kind,"node":"node","target":"build","parameters":{},"id":vec![0u8;32],"expires":123},"assertion":{}}).to_string();
+            assert!(validate(&["apply".into(), body]).is_err());
         }
         for args in [
             vec!["/bin/sh"],
@@ -800,6 +556,9 @@ mod tests {
             vec!["recover-owner", "{}"],
             vec!["systemctl", "start", "evil.service"],
             vec!["prepare-clear-pause", "../x"],
+            vec!["github-connect", "{}"],
+            vec!["prepare-github-connect"],
+            vec!["prepare-repository-binding", "{}"],
         ] {
             assert!(validate(&args.into_iter().map(str::to_owned).collect::<Vec<_>>()).is_err());
         }

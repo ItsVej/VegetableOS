@@ -2760,7 +2760,6 @@ dependencies = [
  "console",
  "crc32fast",
  "ctrlc",
- "fatfs",
  "percent-encoding",
  "rustix",
  "serde",
@@ -2782,7 +2781,6 @@ version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
  "crc32fast",
- "ctrlc",
  "fatfs",
  "openssl",
  "p256 0.14.0",
@@ -2849,7 +2847,6 @@ dependencies = [
  "url",
  "veg-common",
  "veg-node",
- "veg-vej",
  "zeroize",
 ]
 
@@ -2886,36 +2883,7 @@ dependencies = [
  "ureq",
  "veg-broker",
  "veg-common",
- "veg-publisher",
  "zeroize",
-]
-
-[[package]]
-name = "veg-publisher"
-version = "0.0.0"
-dependencies = [
- "base64 0.23.1",
- "rustix",
- "serde",
- "serde-saphyr",
- "serde_json",
- "sha2",
- "tempfile",
- "ureq",
- "veg-common",
-]
-
-[[package]]
-name = "veg-vej"
-version = "0.0.0"
-dependencies = [
- "ring",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "ureq",
- "veg-common",
 ]
 
 [[package]]
@@ -3321,7 +3289,6 @@ dependencies = [
  "tempfile",
  "veg-broker",
  "veg-common",
- "veg-publisher",
  "webauthn-rs-core",
  "zeroize",
 ]

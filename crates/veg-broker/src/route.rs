@@ -21,23 +21,10 @@ pub fn subscription_origin(config: &Config) -> Result<Option<&str>> {
     Ok(Some(base))
 }
 
-#[must_use]
-pub fn openai_model(model: &str) -> bool {
-    let name = model.to_ascii_lowercase();
-    !name.contains("claude")
-        && !name.contains("gemini")
-        && (name.starts_with("gpt-") || ["o1", "o3", "o3-mini", "o4-mini"].contains(&name.as_str()))
-}
-
 /// Exact ASCII Claude namespace, bounded before consulting the live adapter.
 #[must_use]
 pub fn claude_model(model: &str) -> bool {
     vendor_model(model, "claude-")
-}
-
-#[must_use]
-pub fn grok_model(model: &str) -> bool {
-    vendor_model(model, "grok-")
 }
 
 #[must_use]
@@ -191,23 +178,5 @@ mod tests {
         assert!(
             super::claude_version("claude-opus-4-7") > super::claude_version("claude-opus-latest")
         );
-    }
-
-    #[test]
-    fn model_allowlist() {
-        for name in ["gpt-6.1-sol", "gpt-test", "o1", "o3", "o3-mini", "o4-mini"] {
-            assert!(super::openai_model(name));
-        }
-        for name in [
-            "",
-            "claude-opus",
-            "gemini-pro",
-            "gpt-claude",
-            "gpt-gemini",
-            "grok-4",
-            "o3-unknown",
-        ] {
-            assert!(!super::openai_model(name));
-        }
     }
 }

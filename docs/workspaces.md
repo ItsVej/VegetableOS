@@ -784,15 +784,15 @@ The host keeps 1 CPU thread and 3 GiB RAM on a normal node, or 2 CPU threads and
 5 GiB on a hub (hub, broker, CLIProxyAPI and cloudflared). These defaults live in
 `crates/veg-node/src/start_work.rs` as `NODE_RESERVE` and `HUB_RESERVE`. Existing
 non-workspace VMs, including an unmanaged `op-operator`, retain their CPU and
-memory commitments across all Incus projects, including CI runners in
-`vegetableos-ci`. Explicit bytes, MiB/GiB and MB/GB limits are supported; their
+memory commitments across all Incus projects, including retained CI
+runners in `vegetableos-ci`. Explicit bytes, MiB/GiB and MB/GB limits are supported; their
 sum rounds up to GiB. Unknown or unbounded commitments refuse sizing. Machines below the normal
 minimum of 1 CPU, 1 GiB RAM and 1 GiB workspace disk refuse creation.
 
 The workspace disk takes the largest whole GiB size admitted by the existing
-thin-pool projection, including metadata mappings, config headroom and publisher
-reservations. Pool alarms start at 80%; data or metadata reaching 85% refuses
-admission. Thin provisioning still requires monitoring: later writes and snapshots
+thin-pool projection, including metadata mappings, config headroom and retained
+[publisher volumes](operations/ledger.md#retained-publisher-data). Pool alarms start
+at 80%; data or metadata reaching 85% refuses admission. Thin provisioning still requires monitoring: later writes and snapshots
 consume physical space. Restore covers local disk only.
 
 Sizes are fixed at creation; there is no automatic resizing. A root-owned creation
@@ -804,8 +804,8 @@ to return the machine to normal; deletion removes its data and snapshots.
 
 Whole-machine disk sizing leaves only the remainder below the next whole GiB, so
 storage growth between preparation and approval can refuse the request. Prepare a
-fresh approval in that case. Filling the disk can also cause later snapshot or
-publisher admission to refuse; free space before retrying. Interrupted creation
+fresh approval in that case. Filling the disk can also cause later snapshot
+admission to refuse; free space before retrying. Interrupted creation
 records reserve the machine too: inspect partial state on the node and clean up
 through the normal node-local delete path before retrying.
 
@@ -839,7 +839,7 @@ workspace's existing network permissions. For a provider offering SSH on port
 port-22 destinations remain blocked.
 
 A key registered on a full Git account may also allow pushes; direct SSH follows
-that account's permissions, independently of VegetableOS's publisher. Choose a
+that account's permissions, independently of VegetableOS. Choose a
 read-only deploy key for clone-only access. A disk restore does not undo pushes
 or revoke the shared key.
 

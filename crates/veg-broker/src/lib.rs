@@ -185,8 +185,6 @@ struct Binding {
     task: String,
     expires: u64,
     #[serde(default)]
-    runner: bool,
-    #[serde(default)]
     first_party: bool,
 }
 #[derive(Debug)]
@@ -526,15 +524,9 @@ impl Broker {
         if ttl == 0 || ttl > 86400 {
             return Err("invalid binding".into());
         }
-        self.issue_replacement(workspace, task, now() + ttl, false)
+        self.issue_replacement(workspace, task, now() + ttl)
     }
-    fn issue_replacement(
-        &mut self,
-        workspace: &str,
-        task: &str,
-        expires: u64,
-        runner: bool,
-    ) -> Result<String> {
+    fn issue_replacement(&mut self, workspace: &str, task: &str, expires: u64) -> Result<String> {
         if self.panic_status()? {
             return Err("node panic active".into());
         }
@@ -554,19 +546,11 @@ impl Broker {
                 workspace: workspace.into(),
                 task: task.into(),
                 expires,
-                runner,
                 first_party: false,
             },
         );
         self.save_tokens()?;
         Ok(token)
-    }
-    /// Host-only single-job review scope. No caller-selected model or budget.
-    pub fn issue_runner(&mut self, job: &str, ttl: u64) -> Result<String> {
-        if !job.starts_with("ci-") || ttl == 0 || ttl > 1200 || self.paused.contains(job) {
-            return Err("invalid runner binding".into());
-        }
-        self.issue_replacement(job, job, now() + ttl, true)
     }
     pub fn model_allowed(&self, token: &str, model: &str) -> bool {
         let _ = model; // Legacy API: the adapter owns model availability.
@@ -647,7 +631,7 @@ impl Broker {
         for binding in self
             .tokens
             .values()
-            .filter(|b| b.workspace == workspace && b.expires > now() && !b.runner)
+            .filter(|b| b.workspace == workspace && b.expires > now())
         {
             let value = bindings.entry(binding.task.clone()).or_default();
             value.0 = value.0.max(binding.expires);
@@ -658,7 +642,7 @@ impl Broker {
         for (task, (expires, first_party)) in bindings {
             let ttl = expires.saturating_sub(now());
             if ttl > 0 {
-                let token = self.issue_replacement(workspace, &task, expires, false)?;
+                let token = self.issue_replacement(workspace, &task, expires)?;
                 self.tokens
                     .get_mut(&hash(&token))
                     .ok_or("binding missing")?

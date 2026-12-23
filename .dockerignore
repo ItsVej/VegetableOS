@@ -2,9 +2,6 @@
 *
 !image/
 !image/rootfs/usr/lib/systemd/system/vegetableos-ledger-migrate.service
-# Includes the Vej unit and its image checks.
-!image/rootfs/usr/lib/systemd/system/veg-vej.service
-!image/rootfs/usr/lib/systemd/system/vegetableos-vej-export*
 !image/rootfs/usr/lib/sysusers.d/vegetableos-vej.conf
 !Cargo.toml
 !Cargo.lock
@@ -36,7 +33,6 @@ deploy/*
 !deploy/cliproxyapi/
 !deploy/workspace-clis/
 !deploy/smokescreen/
-!deploy/garm/
 !templates/
 templates/*
 !templates/ubuntu-26.04/
@@ -79,9 +75,6 @@ recipes/rakazo/*
 !releases/
 releases/*
 !releases/keys.json
-!policy/
-policy/*
-!policy/workflows.json
 
 # Public PWA source and pinned workspace metadata for the static build stage.
 !package.json
@@ -107,20 +100,6 @@ apps/ui/**/node_modules
 **/vegos.toml
 **/*.iso
 **/.tmp*
-
-!templates/runner/
-templates/runner/*
-!templates/runner/lifecycle.py
-!templates/runner/host-egress.py
-!templates/runner/controller.py
-!templates/runner/hub-check.py
-!templates/runner/provider.sh
-!templates/runner/github-endpoints.json
-!templates/runner/install-host.sh
-!templates/runner/veg-garm-runner.service
-!templates/runner/veg-runner-sweep.service
-!templates/runner/veg-runner-sweep.timer
-!templates/runner/veg-runner-egress@.service
 
 !templates/ubuntu-26.04/installed-skills.py
 !templates/ubuntu-26.04/opencode-launch.py

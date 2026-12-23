@@ -173,7 +173,6 @@ pub(crate) fn relay(op: &Operation, assertion: &serde_json::Value) -> Result<(),
     crate::workspace::validate_name(&op.target)?;
     let dir = crate::workspace::runtime_directory()?;
     let path = dir.join(format!("relay-{}.json", veg_common::identity::hex(&op.id)));
-    let binding = path.with_extension("binding.json");
     let write = |path: &Path, value: &serde_json::Value| -> Result<(), String> {
         use std::{io::Write, os::unix::fs::OpenOptionsExt};
         let mut f = std::fs::OpenOptions::new()
@@ -199,22 +198,10 @@ pub(crate) fn relay(op: &Operation, assertion: &serde_json::Value) -> Result<(),
         };
         match op.kind.as_str() {
             "egress" => actions::egress(&op.target, &param("request")?, &args),
-            "publish" => {
-                write(
-                    &binding,
-                    &serde_json::json!({"id":param("request")?,"repo":param("repo")?,"branch":param("branch")?,"expected_head":param("expected_head")?,"new_head":param("new_head")?,"payload_digest":param("operation_digest")?}),
-                )?;
-                actions::publish(
-                    &format!("/etc/vegetableos/publisher/{}.json", op.target),
-                    &binding.to_string_lossy(),
-                    &args,
-                )
-            }
             _ => Err("unsupported relay operation".into()),
         }
     })();
     let _ = std::fs::remove_file(path);
-    let _ = std::fs::remove_file(binding);
     result
 }
 
@@ -229,7 +216,6 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         [action, workspace, id, rest @ ..] if action == "egress" => actions::egress(workspace, id, rest),
-        [action, config, binding, rest @ ..] if action == "publish" => actions::publish(config, binding, rest),
         [action] if action == "export-owner" => {
             println!("{}", serde_json::to_string(&enrolled_store()?.export_owner().map_err(|e|e.to_string())?).map_err(|e|e.to_string())?);
             Ok(())
@@ -258,7 +244,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             enrolled_store()?.registration_finish(&response,None).map_err(|e|e.to_string())?;
             sync_owner()
         }
-        _ => Err("usage: veg-node approve egress WORKSPACE REQUEST_ID --prepare|--approval FILE; publish CONFIG BINDING --prepare|--approval FILE; register-start <exact-pwa-hostname> <https-origin> [--first-node] | register-finish <registration.json> | export-owner | pin-owner <owner-public.json>".into())
+        _ => Err("usage: veg-node approve egress WORKSPACE REQUEST_ID --prepare|--approval FILE; register-start <exact-pwa-hostname> <https-origin> [--first-node] | register-finish <registration.json> | export-owner | pin-owner <owner-public.json>".into())
     }
 }
 

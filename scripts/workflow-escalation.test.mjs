@@ -4,7 +4,7 @@ import test from "node:test";
 import { dump, load } from "js-yaml";
 import { fleetGuard, violations } from "./workflow-policy.mjs";
 
-const review = readFileSync("deploy/garm/review.yml", "utf8");
+const review = readFileSync("fixtures/workflows/review.yml", "utf8");
 
 test("IT workflow-escalation: every committed workflow obeys policy", () => {
   for (const name of readdirSync(".github/workflows").filter((n) => /\.ya?ml$/.test(n))) {

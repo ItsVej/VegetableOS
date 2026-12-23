@@ -10,8 +10,8 @@ mount the directory in a workspace or expose a write API to guests.
 Every event has an increasing ledger-local ID, UTC Unix-second timestamp, node,
 component, explicit trust, kind and closed JSON payload. Trust describes the
 source: guest/model-derived observations must be untrusted, even when recorded
-by a host component. Vej scores are always untrusted and shadow-only. Neither a
-score nor a recorded approval authorises an operation: deterministic host policy
+by a host component. Scores in older ledgers, from the retired Vej service, are
+always untrusted and shadow-only. Neither a score nor a recorded approval authorises an operation: deterministic host policy
 and node-side passkey verification remain responsible for enforcement.
 
 Corrections append another record with `corrects` referencing an earlier ID of
@@ -56,14 +56,13 @@ The authoritative inventory is `authoritative_ledgers()` in
 
 | Source | Events |
 | --- | --- |
-| `/var/lib/vegetableos/ledger.sqlite` | Node approvals, egress grants, break-glass restore decisions, root publication decisions/bindings |
+| `/var/lib/vegetableos/ledger.sqlite` | Node approvals, egress grants, break-glass restore decisions, past publication decisions |
 | `/var/lib/vegetableos/broker/ledger.sqlite` | Broker spend, reservations, model and tenant decisions, guest egress requests |
 | `/var/lib/vegetableos-hub/fleet-mcp/ledger.sqlite` | Hub fleet-MCP allow/deny audit |
-| Each `ledger` path in root-owned `/etc/vegetableos/publisher-receivers/*.json` | Per-workspace host Git receiver decisions; normally `/var/lib/private/vegetableos-publisher-<workspace>/ledger/events.sqlite` |
+| Each `ledger` path in root-owned `/etc/vegetableos/publisher-receivers/*.json` | Decisions of the retired host publisher's receivers; normally `/var/lib/private/vegetableos-publisher-<workspace>/ledger/events.sqlite` |
 
-Publication approval enforces the node ledger path, so it is read once. Receiver
-configs must be installed at the service's config path; retain them and their
-ledgers when retiring a workspace if its historical events must remain exported.
+Keep the receiver configs and ledgers of the
+[retired publisher](#retained-publisher-data) while their history must stay in the export.
 Fixed sources require root ownership; receiver ledgers retain their host service
 uid/gid and private path checks. No guest path or guest-supplied inventory is used.
 The hub's monitoring database is derived telemetry; its clients database contains
@@ -104,7 +103,7 @@ A malformed publisher config is reported the same way: its path appears in the
 coverage header as `missing`, and every other source is still exported.
 
 Daily files are never rewritten. To recover events a `missing` source left out
-(for example a receiver that was stopped at 00:10), start that source, then run a
+(for example a receiver volume that was not mounted at 00:10), mount it, then run a
 manual export as root, outside the timer's sandbox, to a new file name:
 `veg-node ledger export <day> /var/lib/vegetableos/exports/<day>.reexport.jsonl`.
 
@@ -138,8 +137,8 @@ credential disguised as an identifier.
 
 Every payload schema change MUST increment SQLite `user_version`, including
 changes that need no DDL. Older binaries reject newer databases rather than fail
-partway through export. `Ledger::open_read_only` requires an existing matching
-schema and WAL mode; export never creates or migrates the database.
+partway through export. `Ledger::open_read_only_owned` requires an existing
+matching schema and WAL mode; export never creates or migrates the database.
 
 Version 3 adds decision `request`, optional `reservation` (denials before reserve
 have none), optional `operation_digest`, `rule: RuleCode` and optional identifier
@@ -165,8 +164,8 @@ integrations/tests; node production requires `(0, 0)`. Export uses
 Guest-authored egress requests and their `egress-host-*` Decision records are
 `Untrusted`, even though the broker authenticates the workspace and writes them.
 The chunks use `Deny` / `ApprovalRequired` to store pending request metadata in
-schema v3, not a host policy denial. Decision consumers (including rollups and
-Vej scoring) must filter on trust before treating records as host policy decisions.
+schema v3, not a host policy denial. Decision consumers (including rollups)
+must filter on trust before treating records as host policy decisions.
 The request label identifies the host chunks for preimage recovery; see the
 [egress encoding](../../deploy/smokescreen/README.md).
 
@@ -176,3 +175,21 @@ SQLite therefore creates any WAL sidecars as the hub user. The export unit has
 `CAP_SETUID` and `CAP_SETGID` solely for this drop; it does not use `CAP_CHOWN`.
 The `ledger hub-read <UTC-day>` helper refuses callers other than `veg-hub` and
 can read only that fixed ledger path.
+
+## Retained publisher data
+
+Decision 79 retired the host publisher. A hub that used it before v0.1.0-beta.20
+still has its data, and no update, workspace delete or restore removes any of it:
+
+| Path | Content |
+| --- | --- |
+| `veg-workspaces/veg-publisher-WORKSPACE` | 4 GiB volume with the staging repository and receiver ledger, mounted at boot on `/var/lib/private/vegetableos-publisher-WORKSPACE` |
+| `/etc/vegetableos/github/` | `storage-WORKSPACE.json` mount descriptors, binding records, and the GitHub App key and metadata |
+| `/etc/vegetableos/publisher-receivers/`, `/etc/vegetableos/publisher/` | Receiver and publication configs |
+| `/var/lib/vegetableos/publisher/WORKSPACE.git` | Root-owned publication repository |
+
+Storage admission keeps reserving the full size of these volumes. To give the space
+back, export the ledgers and copy the repositories off the disk first. Then, as root
+on that machine, unmount the volume, remove its `storage-WORKSPACE.json` descriptor,
+run `systemctl daemon-reload` and `lvremove veg-workspaces/veg-publisher-WORKSPACE`.
+Never remove the pool or the volume group. Revoke an App you no longer use on GitHub.

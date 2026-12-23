@@ -59,7 +59,7 @@ are unaffected. A real node outage starting during this grace period is also sil
 The hub checks the digest every minute. The pending flag and next scheduled time
 survive restart; a missed morning sends on the first subsequent tick. Multiple spend
 warnings coalesce into one link to the monitoring view. There is no model-based
-routing until Phase 9. Notifications affect attention only, never authorization.
+routing. Notifications affect attention only, never authorization.
 Immediate delivery is best effort; failure does not remove the canonical item. TTL
 is one hour. There is no automatic retry for failed sends; the app remains the source
 of truth. Digest flags are consumed before sending to avoid repeat lock-screen alerts

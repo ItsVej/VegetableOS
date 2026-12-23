@@ -10,8 +10,6 @@ mod control;
 mod dashboard_console;
 mod export;
 mod fleet_mcp;
-mod garm;
-mod github;
 mod guest_mcp;
 mod hub_watch;
 mod incus;
@@ -27,7 +25,6 @@ mod panic;
 mod peer_ssh;
 mod pool;
 mod recovery;
-mod repository_binding;
 mod repository_storage;
 mod snapshot;
 mod start_work;
@@ -115,14 +112,8 @@ fn main() -> std::process::ExitCode {
                 }),
             _ => Err("usage: veg-node adopt LAN_IP:4761".into()),
         }
-    } else if args == ["garm-admit"] {
-        garm::serve()
-    } else if args == ["garm-priority"] {
-        garm::priority()
     } else if args.first().is_some_and(|s| s == "recipe-stage") {
         veg_node::recipe::stage(&args[1..])
-    } else if args == ["runner-network"] {
-        net::ensure_runner()
     } else if let [command, name] = args.as_slice()
         && command == "windows-setup-watch"
     {

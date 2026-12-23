@@ -5,13 +5,6 @@ export LC_ALL=C
 here=$(dirname "$0")
 fail=0
 . "$here/t3-units.sh"
-# First stable retires publisher, fleet CI and Vej without touching retained data.
-for unit in veg-vej.service vegetableos-vej-export@.service vegetableos-vej-export-node.timer vegetableos-vej-export-broker.timer veg-publisher@.service veg-publisher-init@.service garm.service veg-garm-runner.service veg-runner-sweep.service veg-runner-sweep.timer vegetableos-garm-admission.socket vegetableos-garm-admission@.service; do
-  [ "$(readlink "/usr/lib/systemd/system/$unit")" = /dev/null ] || { echo "$unit must be retired"; fail=1; }
-done
-for binary in veg-vej veg-vej-export veg-publisher; do
-  [ ! -e "/usr/bin/$binary" ] || { echo "$binary must not ship"; fail=1; }
-done
 # Migration is enabled explicitly; every reader is ordered behind it.
 migration=/usr/lib/systemd/system/vegetableos-ledger-migrate.service
 for setting in 'DefaultDependencies=no' 'Type=oneshot' 'RemainAfterExit=yes' 'ExecStart=/usr/bin/veg-node ledger migrate' 'User=root'; do
@@ -20,7 +13,7 @@ done
 [ "$(systemctl is-enabled vegetableos-ledger-migrate.service)" = enabled ] || { echo "ledger migration must be enabled"; fail=1; }
 for reader in vegetableos-node-control.socket vegetableos-node-tenant.socket vegetableos-fleet-agent.service vegetableos-ledger-export.service; do
   dependency=Wants
-  case "$reader" in *ledger-export.service|*vej-export@.service) dependency=Requires ;; esac
+  case "$reader" in *ledger-export.service) dependency=Requires ;; esac
   for setting in "$dependency=vegetableos-ledger-migrate.service" 'After=vegetableos-ledger-migrate.service'; do
     grep -qxF "$setting" "/usr/lib/systemd/system/$reader" || { echo "$reader missing $setting"; fail=1; }
   done
@@ -168,6 +161,7 @@ grep -qxF 'OnCalendar=*:0/30' /usr/lib/systemd/system/vegetableos-snapshots.time
 echo 'SNAPSHOT-IMAGE-CHECK: root-only timer/oneshot, 30 minute schedule'
 
 # Snapshot markers must exist before the first workspace and broker mount namespace.
+grep -qxF 'd /run/vegetableos 0755 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || fail=1
 grep -qxF 'd /var/lib/vegetableos/snapshots 0700 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || fail=1
 
 # Broker is opt-in until host upstream and containment-2 are configured.
@@ -318,9 +312,7 @@ for setting in 'Description=Restore the owner-approved ChatGPT model route' 'Con
 done
 [ "$(state vegetableos-model-route.service)" = enabled ] || { echo "model-route missing enabled state"; fail=1; }
 
-# node-control's ReadWritePaths names /etc/vegetableos/github without "-": it must exist.
-grep -qxF 'd /etc/vegetableos/github 0700 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || { echo "tmpfiles missing GitHub directory"; fail=1; }
-grep -qxF 'd /etc/vegetableos/github/pending 0700 root root 10m -' /usr/lib/tmpfiles.d/vegetableos.conf || { echo "tmpfiles missing GitHub pending cleanup"; fail=1; }
+grep -qxF 'e /etc/vegetableos/github/pending 0700 root root 10m -' /usr/lib/tmpfiles.d/vegetableos.conf || { echo "tmpfiles missing GitHub pending cleanup"; fail=1; }
 
 [ "$(state vegetableos-retire-features.service)" = enabled ] || fail=1
 [ "$(state vegetableos-retire-assistant.service)" = enabled ] || fail=1

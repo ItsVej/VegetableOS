@@ -143,15 +143,13 @@ through fleet MCP. Root already controls the host and its authorization store.
 Restore affects local workspace disks/configuration only; it cannot undo pushes,
 messages or spend.
 
-## Egress and publish
+## Egress
 
 These root-local commands are the host supervisor seams; no guest listener exposes them:
 
 ```sh
 veg-node approve egress project REQUEST_LEDGER_ID --prepare
 veg-node approve egress project REQUEST_LEDGER_ID --approval approval.json
-veg-node approve publish ROOT_CONFIG FRESH_BINDING --prepare
-veg-node approve publish ROOT_CONFIG FRESH_BINDING --approval approval.json
 ```
 
 Egress loads the Untrusted pending request and its ordered preimage chunks from the
@@ -163,29 +161,12 @@ The guard combines template policy with only that workspace's live grants, check
 on each CONNECT. Removal remains a local root policy edit. Existing tunnels retain their
 one-hour maximum lifetime. An expiry prevents new connections, not bytes on an existing tunnel.
 
-Publish requires a live Trusted pending publisher record with the exact `Binding::digest`.
-Use a **fresh binding ID** after the original pending attempt; the original ID stays consumed.
-The node checks enrolled node identity, the per-node ledger path, root config/key permissions,
-publication repository and production destination. Kind `publish`, target workspace and
-parameters bind operation_digest, request ID, repo, branch, expected_head, new_head, task and
-workspace; the operation itself binds the destination node. The digest includes all of
-repo/branch/new_head/task/node/workspace and expected_head. The publisher's root-only
-`publish_authorized` callback consumes the assertion after its durable binding replay check,
-then appends a Trusted Consumed approval before external effects. Failed attempts burn both IDs.
-The normal publisher command cannot bypass pending guards. No ledger row alone grants permission.
-
-An exact approval permits branch/tag/deletion/force or workflow-path changes that were pending;
-workflow safety validation and remote-head CAS still apply. Unknown or oversized workflow
-inspection remains blocked even with approval. For workflow/path content that fails deterministic
-safety checks, fix the commit before requesting approval. The callback is a host library seam,
-not a guest-callable authorization API. Authz key material and assertions never enter the ledger.
-
 ## Integration boundary and residual risks
 
 The hub only transports canonical operations and browser responses; it has no
 signing key. Access sessions, bearer tokens and node credentials cannot call
-`consume` successfully without a valid assertion. Egress and publisher adapters call `consume` with their own exact operations before
-mutating policy or publishing. Hub routes and browser UI follow
+`consume` successfully without a valid assertion. The egress adapter calls `consume` with its own exact operation before
+mutating policy. Hub routes and browser UI follow
 in P4T3/P4T4. Hardware-backed browser registration and live Incus restore have not
 been exercised by these software-authenticator tests.
 
@@ -278,12 +259,10 @@ durable panic marker blocks workspace starts, VM configuration disables autostar
 and broker token revocation persists. The `/run` marker backs up a failed durable
 write during the current boot. A passkey thaw never restores revoked tokens.
 
-Egress and publication assertions received through the hub queue are relayed to
-P4T2's existing node adapters. Publication uses the host-owned service config
-`/etc/vegetableos/publisher/WORKSPACE.json` and reconstructs the binding from the
-canonical operation; the adapter checks it against the host ledger before acting.
+Egress assertions received through the hub queue are relayed to P4T2's existing
+node adapter, which checks the request against the host ledger before acting.
 
-Access-widening operations (create, start/resume, and egress, publish,
+Access-widening operations (create, start/resume, and egress
 and restore applies) are refused when either
 barrier exists, the root-local broker reports durable panic revocation, or nft
 reports either `veg_panic` table. Failed broker/nft queries refuse those operations; a successful nft exit with
@@ -343,11 +322,10 @@ rename durable). A leftover temporary file never authorises thaw.
 
 ## Tenant requests are observations
 
-Tenant MCP requests, including egress and publishing, are `Untrusted`
+Tenant MCP requests, including egress, are `Untrusted`
 `TenantRequest` ledger rows, never `Approval` rows. A pending response means only
-that a request was recorded. The owner queue must resolve host-owned policy and
-publisher staging/bindings before proposing the node's canonical operation; it
-must reject truncated requests. The broker stores at most 1 KiB of request bytes
+that a request was recorded. The owner queue must resolve host-owned policy
+before proposing the node's canonical operation; it must reject truncated requests. The broker stores at most 1 KiB of request bytes
 (2 KiB as hex), plus the full-body digest, and refuses dispatch or a pending
 response when the retained body is truncated. Guest-chosen repo, branch, head or
 text never provides authority. Tenant checkpoints take the full panic check (barrier files, broker revocation
@@ -380,17 +358,6 @@ ceremony starts do not consume attempts. If cancelled or interrupted, the ceremo
 can safely be retried with the same code. If the code is lost, expired, or locked
 after 5 failed attempts, use the trusted root-console flow above. Additional nodes
 still import the same public pin.
-
-Publisher provisioning must run `systemctl daemon-reload` after installing or
-changing root-owned `/etc/vegetableos/publisher/*.json`. The node-control systemd
-generator adds exactly each configured staging directory (resolved through the
-root-owned systemd DynamicUser state symlink) and publication parent to `ReadWritePaths`.
-Both must already exist as real directories; receiver-owned repository symlinks are
-rejected. Generated mounts use the optional `-` prefix so later removal cannot
-prevent panic or thaw from starting. Only the egress `workspaces` directory is writable. The parent
-also contains the import scratch directory. Paths must be plain absolute paths
-under `/var/lib`; configuration errors fail closed with the base read-only mounts.
-Git temporary HOME uses the control service's private `/tmp`.
 
 ## Adoption signing boundary
 

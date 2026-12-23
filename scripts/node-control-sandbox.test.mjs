@@ -21,13 +21,6 @@ test("audited filesystem writes are bounded and block-device access is explicit"
   );
   for (const [verb, effects] of Object.entries(audit.verbs)) {
     for (const path of effects.writes) {
-      if (path.startsWith("/dev/")) {
-        assert.equal(verb, "apply/repository-bind");
-        assert(["/dev/mapper/control", "/dev/veg-workspaces/veg-publisher-<workspace>"].includes(path));
-        assert(effects.devices.length > 0);
-        assert(unit.includes("PrivateDevices=no"));
-        continue;
-      }
       assert(
         roots.some((r) => path === r || path.startsWith(`${r}/`)) &&
           !readonly.some((r) => path === r || path.startsWith(`${r}/`)),
@@ -137,11 +130,9 @@ test("kernel modules and sysctl writes are boot-only effects", () => {
     // including indirect writes through a path variable or a shell command.
     const withoutReads = outsideBoot
       .replace(/(?:fs|std::fs)::read_to_string\("\/proc\/sys\/[^"\n]+"\)/g, "")
-      .replace(/check_forwarding\(std::path::Path::new\(\s*"\/proc\/sys\/[^"\n]+",?\s*\)\)/g, "")
       .replace(/run\(\s*"\/usr\/bin\/cat",\s*&\[&format!\("\/proc\/sys\/[^"\n]+"\)\],\s*None,?\s*\)/g, "");
     assert(!withoutReads.includes("/proc/sys"), `${file}: unreviewed kernel path access`);
   }
-  assert(source.includes("fn check_forwarding("));
 });
 
 test("image units.sh control assertions run against repository units", () => {
@@ -150,11 +141,14 @@ test("image units.sh control assertions run against repository units", () => {
   });
 });
 
-test("GitHub writable directory is provisioned and checked", () => {
-  const line = "d /etc/vegetableos/github 0700 root root - -";
+test("the runtime directory exists before any service needs it", () => {
+  const line = "d /run/vegetableos 0755 root root - -";
   assert(read("image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf").split("\n").includes(line));
   assert(read("image/checks/units.sh").includes(`grep -qxF '${line}'`));
-  const pending = "d /etc/vegetableos/github/pending 0700 root root 10m -";
+});
+
+test("an abandoned GitHub App key still expires", () => {
+  const pending = "e /etc/vegetableos/github/pending 0700 root root 10m -";
   assert(read("image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf").split("\n").includes(pending));
   assert(read("image/checks/units.sh").includes(`grep -qxF '${pending}'`));
 });

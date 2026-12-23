@@ -26,7 +26,7 @@ trust fields never grant authority. The hub retains a seven-day window.
 Use a disposable credential copy on the host to check that it can submit only
 its own reports and poll only its own command queue. It must not access owner
 routes, another node's reports/results or any approval route. Never put this
-credential in a guest. Probe ports 443 and 9443 from a workspace and runner;
+credential in a guest. Probe ports 443 and 9443 from a workspace;
 both must remain unreachable. Check LAN-only bootstrap binding and nft rules.
 
 Physical multicast, DHCP/address changes, installed systemd ordering, host

@@ -56,10 +56,6 @@ fn control_loop(admin: &UnixListener, control: &proxy::Shared, count: usize) {
                     b.set_panic(false)?;
                     Ok("ok".into())
                 }
-                Some("issue_runner") => b.issue_runner(
-                    v["job"].as_str().ok_or("job")?,
-                    v["ttl"].as_u64().ok_or("ttl")?,
-                ),
                 Some("issue") => b.issue(
                     v["workspace"].as_str().ok_or("workspace")?,
                     v["task"].as_str().ok_or("task")?,
@@ -316,7 +312,7 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         std::thread::scope(|s| {
-            s.spawn(|| control_loop(&listener, &b, 17));
+            s.spawn(|| control_loop(&listener, &b, 15));
             let command = |v: serde_json::Value| {
                 let mut socket = UnixStream::connect(&path).unwrap();
                 writeln!(socket, "{v}").unwrap();
@@ -324,23 +320,6 @@ mod tests {
                 BufReader::new(socket).read_line(&mut line).unwrap();
                 serde_json::from_str::<serde_json::Value>(&line).unwrap()
             };
-            let runner = command(
-                serde_json::json!({"command":"issue_runner","job":"ci-control","ttl":1200}),
-            )["result"]
-                .as_str()
-                .unwrap()
-                .to_owned();
-            assert_eq!(
-                b.lock().unwrap().authenticate(&runner).unwrap(),
-                ("ci-control".into(), "ci-control".into())
-            );
-            assert!(b.lock().unwrap().model_allowed(&runner, "gpt-other"));
-            assert!(
-                command(
-                    serde_json::json!({"command":"issue_runner","job":"ci-control","ttl":1201})
-                )["error"]
-                    .is_string()
-            );
             let t = command(
                 serde_json::json!({"command":"issue","workspace":"ws","task":"task","ttl":60}),
             )["result"]

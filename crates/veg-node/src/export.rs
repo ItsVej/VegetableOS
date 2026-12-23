@@ -215,9 +215,13 @@ fn write_records(
     result
 }
 
-/// Single inventory of authoritative event ledgers. Publication shares the node
-/// ledger (`approval_actions` enforces this); receiver paths come from the same
-/// root-owned configs that veg-publisher@ uses. See docs/operations/ledger.md.
+/// A retained config of the retired publisher. Only its ledger is still read.
+#[derive(serde::Deserialize)]
+struct ReceiverConfig {
+    ledger: PathBuf,
+}
+/// Single inventory of authoritative event ledgers, including those the retired
+/// publisher's receivers left behind. See docs/operations/ledger.md.
 fn authoritative_ledgers(
     fixed: &[PathBuf],
     config_dir: &Path,
@@ -240,7 +244,7 @@ fn authoritative_ledgers(
                 let path = entry.map_err(|e| e.to_string())?.path();
                 if path.extension().is_some_and(|ext| ext == "json") {
                     let config = check_path(&path).and_then(|()| {
-                        serde_json::from_slice::<veg_publisher::Config>(
+                        serde_json::from_slice::<ReceiverConfig>(
                             &fs::read(&path).map_err(|e| e.to_string())?,
                         )
                         .map_err(|e| e.to_string())
@@ -264,10 +268,7 @@ fn authoritative_ledgers(
                 }
             }
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => eprintln!(
-            "ledger export: publisher config directory absent: {}",
-            config_dir.display()
-        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.to_string()),
     }
     sources.sort();

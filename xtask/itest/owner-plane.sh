@@ -77,30 +77,9 @@ v=json.loads(s.makefile().readline())
 assert v.get('result'),v
 assert json.load(open('/run/owner-broker/state/tokens.json'))
 ISSUE
-# Host-only publisher fixture. No guest or real remote credentials.
-install -d -m 700 /etc/vegetableos/publisher /var/lib/private/vegetableos-publisher-alpha /var/lib/vegetableos/publication /run/publish-work
-stage=/var/lib/private/vegetableos-publisher-alpha
-pub=/var/lib/vegetableos/publication/alpha.git
-git -C /run/publish-work init -b master
-git -C /run/publish-work -c user.name=Test -c user.email=test@example.invalid commit --allow-empty -m base
-git clone --bare /run/publish-work "$stage/repo.git"
-git clone --bare /run/publish-work "$pub"
-install -m 600 /dev/null "$stage/repo.git/receive.lock"
-openssl genrsa -out /etc/vegetableos/publisher/test.pem 2048
-chmod 600 /etc/vegetableos/publisher/test.pem
-python3 - <<'PUBLISH'
-import json
-c=dict(node='restore-test-node',task='test',workspace='alpha',repo='owner/repo',default_branch='master',
-       staging='/var/lib/private/vegetableos-publisher-alpha/repo.git',
-       publish_repo='/var/lib/vegetableos/publication/alpha.git',receive_hooks='/usr/libexec/veg-publisher-hooks',
-       ledger='/var/lib/vegetableos/ledger.sqlite',remote='https://github.com/owner/repo.git',
-       api_base='https://api.github.com',app_id=1,installation_id=2,key='/etc/vegetableos/publisher/test.pem')
-open('/etc/vegetableos/publisher/alpha.json','w').write(json.dumps(c))
-PUBLISH
-restore-authenticator owner-requests /etc/vegetableos/publisher/alpha.json "$(git -C /run/publish-work rev-parse HEAD)"
-# Prepare operations using root host state; apply both only through the hub socket.
+restore-authenticator owner-requests
+# Prepare the operation using root host state; apply it only through the hub socket.
 veg-node approve egress alpha "$(cat /run/egress-id)" --prepare > /run/egress-pending.json
-veg-node approve publish /etc/vegetableos/publisher/alpha.json /run/publish-binding.json --prepare > /run/publish-pending.json
 # Run the unprivileged hub and the socket-activated root control boundary.
 install -m 755 veg-hub /run/restore-bin/
 chcon --reference=/usr/bin/veg-hub /run/restore-bin/veg-hub
@@ -140,7 +119,7 @@ for _ in {1..50}; do [[ -f /run/owner-jwks-ready ]] && break; sleep .1; done
 systemctl stop vegetableos-hub.service
 systemd-sysusers /run/restore-input/vegetableos-hub.conf
 install -m 644 vegetableos-ledger-export.service vegetableos-hub.service vegetableos-hub-prepare.service vegetableos-node-control.socket vegetableos-node-control@.service /run/systemd/system/
-# Run the real generator at daemon-reload, including exact publisher paths.
+# Run the real generator at daemon-reload.
 install -d /run/systemd/system-generators
 install -m 755 node-control-generator /run/systemd/system-generators/vegetableos-node-control
 chcon --reference=/usr/lib/systemd/system-generators/systemd-fstab-generator /run/systemd/system-generators/vegetableos-node-control
@@ -218,18 +197,10 @@ api() {
     esac
 }
 # Egress must succeed in the real root service mount namespace.
-for kind in egress publish; do
-    restore-authenticator sign /run/test-owner.pem "/run/$kind-pending.json" > "/run/$kind-assertion.json"
-    jq -s '{operation:.[0].operation,assertion:.[1].assertion}' "/run/$kind-pending.json" "/run/$kind-assertion.json" > "/run/$kind-approval.json"
-done
+restore-authenticator sign /run/test-owner.pem /run/egress-pending.json > /run/egress-assertion.json
+jq -s '{operation:.[0].operation,assertion:.[1].assertion}' /run/egress-pending.json /run/egress-assertion.json > /run/egress-approval.json
 control apply "$(cat /run/egress-approval.json)" | jq -e '.status == "applied"'
 jq -e '."example.com" > now' /etc/vegetableos/egress/workspaces/alpha.json
-# The NIC-less VM must reach token exchange, after receive.lock, private Git HOME,
-# import scratch and passkey consumption. It cannot contact real GitHub.
-if control apply "$(cat /run/publish-approval.json)" > /run/publish-result 2>/run/publish-error; then exit 1; fi
-grep -qx 'installation token exchange failed' /run/publish-error
-restore-authenticator check-publish-consumed
-[[ $(git -C "$pub" rev-parse master) == "$(git -C /run/publish-work rev-parse HEAD)" ]]
 url=http://127.0.0.1:9080/owner
 for _ in {1..100}; do [[ $(curl -s -o /dev/null -w '%{http_code}' "$url/status") == 403 ]] && break; sleep .1; done
 [[ $(curl -s -o /dev/null -w '%{http_code}' "$url/status") == 403 ]]

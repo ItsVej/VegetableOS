@@ -36,7 +36,6 @@ export function approvalTitle(op: Pending["operation"], name: string) {
   const titles: Record<string, string> = {
     "os-update": `Update garden to ${visibleText(op.parameters.version ?? "", true)}`,
     egress: `Allow outgoing traffic from ${visibleText(op.target, true)}`,
-    publish: `${/^0+$/.test(op.parameters.new_head ?? "") ? "Delete" : /^0+$/.test(op.parameters.expected_head ?? "") ? "Create" : "Push to"} ${visibleText(op.parameters.branch ?? "", true).replace(/^refs\/(heads|tags)\//, "")} on ${visibleText(op.parameters.repo ?? "", true)}`,
     thaw: `Resume work on ${name}`,
     "clear-pause": `Resume ${visibleText(op.target, true)} on ${name}`,
     restore: `Restore workspace ${visibleText(op.target, true)}`,

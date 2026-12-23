@@ -5,13 +5,6 @@ use veg_common::validation::{public_key, valid_github};
 const LIMIT: u64 = 128 * 1024;
 
 pub fn fetch(username: &str) -> Result<Vec<String>, String> {
-    #[cfg(test)]
-    if let Ok(base) = std::env::var("VEG_TEST_GITHUB") {
-        // Test binaries only; the shipped CLI has no endpoint override.
-        if base.starts_with("http://127.0.0.1:") {
-            return fetch_from(username, &base, false);
-        }
-    }
     fetch_from(username, "https://github.com", true)
 }
 

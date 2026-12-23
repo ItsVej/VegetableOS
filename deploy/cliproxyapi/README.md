@@ -136,8 +136,6 @@ After successful login, edit the existing root:root 0600 broker configuration
 }
 ```
 
-The broker’s configured models must include `gpt-6.1-sol` for fleet runner reviews.
-
 This is a field fragment, not a complete broker config. Select only models the
 subscription actually supports. The broker restricts models to OpenAI names,
 retains token/request quotas and records the selected route at each restart.

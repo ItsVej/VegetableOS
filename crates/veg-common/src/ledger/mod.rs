@@ -1,7 +1,6 @@
 //! Host-only append-only journal. Trust describes provenance, never authority.
 //! Root can change SQLite files or drop triggers: this is not tamper-proof storage.
 mod schema;
-pub mod spool;
 mod types;
 pub use types::*;
 
@@ -82,13 +81,6 @@ impl Ledger {
     /// Returns an error for insecure paths, permission failures or incompatible schema.
     pub fn open(path: &Path) -> Result<Self, String> {
         Self::open_owned(path, (0, 0))
-    }
-
-    /// Open an existing ledger without creating or migrating it.
-    /// # Errors
-    /// Rejects insecure paths and any schema version other than this binary's.
-    pub fn open_read_only(path: &Path) -> Result<Self, String> {
-        Self::open_read_only_owned(path, (0, 0))
     }
 
     /// Read an existing host-component ledger with an explicit owner.
@@ -302,13 +294,6 @@ impl Ledger {
         let id = tx.last_insert_rowid();
         tx.commit().map_err(|e| e.to_string())?;
         Ok(id)
-    }
-
-    /// Trusted publisher request lookup across all days for durable replay rejection.
-    /// # Errors
-    /// Returns database errors; callers serialize check-and-append with their host lock.
-    pub fn publisher_request_seen(&self, node: &str, request: &str) -> Result<bool, String> {
-        self.conn.query_row("SELECT EXISTS(SELECT 1 FROM records WHERE node=?1 AND actor='publisher' AND trust='trusted' AND kind IN ('decision','publish_binding') AND json_extract(payload,'$.request')=?2)", params![node, request], |r| r.get(0)).map_err(|e| e.to_string())
     }
 
     /// Read a bounded page by id, without accepting SQL or loading an entire day.
