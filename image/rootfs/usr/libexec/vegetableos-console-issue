@@ -22,7 +22,7 @@ problems() {
           elif ($setup | startswith("failed:")) then
             ["Setup did not finish (\($setup)). Remote access stays off.",
              if .node_role == "node" then "Run `veg iso add` on your own computer and install this PC\nagain from the new stick."
-             elif $setup == "failed:restore" then "Run `veg recover stick` on your own computer, with --wipe-disk and the serial\nof this disk, and install this PC again from the new stick."
+             elif ($setup | startswith("failed:restore")) then "Run `veg recover stick` on your own computer, with --wipe-disk and the serial\nof this disk, and install this PC again from the new stick."
              else "Run `veg iso personalize` on your own computer and install this PC\nagain from the new stick." end]
           else empty end,
           if $network == "disconnected" then
@@ -41,7 +41,7 @@ problems() {
           else empty end,
           if (.tunnel_setup // "" | startswith("tunnel off")) then
             ["Remote access is off, because this PC could not confirm that Cloudflare\nAccess protects it.",
-             "Run `veg iso personalize` on your own computer and install this PC\nagain from the new stick, or finish docs/runbooks/hub-bootstrap.md."]
+             "If you have just installed it, run `veg iso personalize` on your own\ncomputer and install this PC again from the new stick. If it already had\nworkspaces or other PCs, follow docs/runbooks/hub-bootstrap.md instead."]
           else empty end,
           if ($joining | test("^[0-9a-f]{64}$")) then
             ["This PC waits until you let it join your hub.",

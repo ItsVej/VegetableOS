@@ -11,7 +11,7 @@ use veg_common::release::Manifest;
 /// `gate` is `mise run check`, `installer` is `cargo xtask itest installer`; the rest are drills
 /// from `cargo xtask itest fleet`.
 /// A soak takes days, so it counts when it ran but is not required.
-const REQUIRED: [&str; 15] = [
+const REQUIRED: [&str; 16] = [
     "gate",
     "certificates",
     "hub-hang",
@@ -20,6 +20,7 @@ const REQUIRED: [&str; 15] = [
     "installer",
     "lost-passkey",
     "machine-returns",
+    "pc",
     "pc-added",
     "power-cuts",
     "update",
@@ -29,7 +30,7 @@ const REQUIRED: [&str; 15] = [
     "update-broken-member",
 ];
 /// Drills that install a machine. They count only for the exact installer that is signed.
-const INSTALL: [&str; 3] = ["hub-rebuilt", "installer", "pc-added"];
+const INSTALL: [&str; 4] = ["hub-rebuilt", "installer", "pc", "pc-added"];
 pub(super) const FILE: &str = "evidence.json";
 
 /// The image as machines boot it, and the commit it was built from.
@@ -78,6 +79,13 @@ pub(super) fn gate(reference: &str) -> Result<(), String> {
             image.commit
         ));
     }
+    let folder = root.join("target/itest/gate");
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    // An interrupted check must not leave the previous one's result.
+    match fs::remove_file(folder.join("result.json")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+        _ => {}
+    }
     let started = super::now()?;
     let passed = Command::new("mise")
         .args(["run", "check"])
@@ -92,8 +100,6 @@ pub(super) fn gate(reference: &str) -> Result<(), String> {
         "started": started,
         "result": if passed { "pass" } else { "fail" },
     });
-    let folder = root.join("target/itest/gate");
-    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     write(&folder.join("result.json"), &record)?;
     if passed {
         Ok(())
@@ -132,7 +138,7 @@ fn problems(evidence: &Value, m: &Manifest) -> Vec<String> {
             && run["commit"] == *m.commit
             && (run["iso"].is_null() || run["iso"] == *m.iso.sha256)
             // The others start on the image itself. This one shows that the last release can get there.
-            && (run["drill"] != "update" || run["image"] == "base")
+            && (run["drill"] != "update" || run["image"] == "base" && run["from"].is_string())
             && run["started"].is_string()
     };
     // Only the newest run of each drill counts, so a later failure is not hidden.
@@ -222,6 +228,9 @@ mod tests {
     fn run(drill: &str) -> Value {
         let mut run = json!({"drill": drill, "digest": DIGEST, "commit": "a".repeat(40),
                "image": "base", "started": "2026-12-22T10:00:00Z", "result": "pass"});
+        if drill == "update" {
+            run["from"] = json!("sha256:older");
+        }
         if INSTALL.contains(&drill) {
             run["iso"] = json!(manifest().iso.sha256);
         }
@@ -274,6 +283,7 @@ mod tests {
             (gate, "gate", "started", Value::Null, missing),
             (hang, "hub-hang", "commit", Value::Null, missing),
             (update, "update", "image", json!("candidate"), missing),
+            (update, "update", "from", Value::Null, missing),
             (suite, "installer", "iso", json!("other"), missing),
             (rebuilt, "hub-rebuilt", "iso", json!("other"), missing),
             (

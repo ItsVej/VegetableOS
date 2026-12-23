@@ -14,6 +14,15 @@ from vm import VM, BenchError, Files, install, lan_up, log, run, wait
 FILES = ("passkey.pem", "access.pem", "release.pem", "owner-ssh", "owner-ssh.pub")
 
 
+def inside(installer):
+    """The digest of the image in an ISO or on a stick, and that of its configuration. The ISO packs the
+    same layers smaller, so only the second is the same for the image itself."""
+    def read(name):
+        return json.loads(run("bsdtar", "-xOf", str(installer), f"veg/image/{name}", stdout=subprocess.PIPE).stdout)
+    digest = read("index.json")["manifests"][0]["digest"]
+    return digest, read(f"blobs/{digest.replace(':', '/')}")["config"]["digest"]
+
+
 class OwnerConnection(http.client.HTTPConnection):
     def __init__(self, vm, timeout):
         super().__init__("127.0.0.1", 9080, timeout=timeout)
@@ -192,11 +201,7 @@ systemctl restart vegetableos-fleet-agent.service""", 120)
         with open(path, "rb") as iso:
             self.iso = hashlib.file_digest(iso, "sha256").hexdigest()
 
-        def read(name):
-            return json.loads(run("bsdtar", "-xOf", path, f"veg/image/{name}", stdout=subprocess.PIPE).stdout)
-        digest = read("index.json")["manifests"][0]["digest"]
-        # The ISO packs the same layers smaller, so only the image's configuration keeps its digest.
-        packed = read(f"blobs/{digest.replace(':', '/')}")["config"]["digest"]
+        digest, packed = inside(path)
         if packed != self.files.manifest(self.running)[1]["config"]["digest"]:
             raise BenchError(f"{self.running}.iso holds another image; export it again with its --iso")
         return path, digest

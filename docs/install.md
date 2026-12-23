@@ -42,10 +42,10 @@ the suggestion. These need a decision:
 - **How many PCs?** `1`. You can add more at any time.
 - **Your SSH keys.** Choose **Create dedicated owner key** if you are not sure.
 - **Console password.** Choose one and keep it. It lets you sign in at the PC itself when the network does not work.
-- **Which drive may the installer erase?** For a PC that has been used before, choose **The largest internal SSD**.
-  For a new, empty drive, keep **Only an empty drive**.
+- **Which drive may the installer erase?** For a PC that has been used before, choose **The largest internal SSD**
+  and type `ERASE`. For a new, empty drive, keep **Only an empty drive**.
 - **Cloudflare.** Open the link, check the permissions against the list, create the token and paste it.
-- **Add this block to your SSH config?** Yes. `veg` reaches your hub through it.
+- **Add this block to `~/.ssh/config` when setup succeeds?** Yes. `veg` reaches your hub through it.
 
 **It worked when** you see "Your installer is ready", followed by two codes that are shown only once:
 
@@ -100,8 +100,8 @@ choose **Create your passkey**. From now on the passkey is how you approve chang
 ## 5. Keep a recovery copy
 
 With one PC, nothing else holds a copy of your setup. In Canopy, open **Settings → Safety** and choose **Download the
-encrypted copy**. It appears there within a few minutes after you signed in. Keep it off this PC. Only your recovery
-code opens it.
+encrypted copy**. The first copy appears a few minutes after you signed in, so wait for it. Keep it off this PC. Only the
+recovery code from step 1 opens it.
 
 The copy brings back your address, your passkey and your list of PCs
 [if the PC's disk dies](when-the-hub-is-down.md#its-disk-died). **It does not hold your workspaces.** Push your work to
@@ -114,7 +114,7 @@ Git.
 Canopy's first page shows **Three steps to your first agent**:
 
 1. **Connect a model account.** Choose **Connect an account**, then **Connect ChatGPT**, and sign in. Then choose
-   **Review ChatGPT settings** and approve them with your passkey.
+   **Turn on ChatGPT**, follow **Review in Approvals** and choose **Approve with passkey**.
 2. **Create a workspace.** Back under **Workspaces**, choose **New workspace**, give it a name and choose **Create
    workspace**. Its own page opens. Choose **Start** there.
 3. **Open it in T3 Code.** The same page shows how, on your computer or your phone.
@@ -171,7 +171,8 @@ You can [remove a PC](remove-a-machine.md) again later.
 - **You want to make the installer again.** Run `./veg iso personalize` in the same folder. It keeps the download and
   offers to reuse your Cloudflare settings. It writes a new file, such as `vegetableos-2.iso`: write that one to the
   stick, and use the new setup code. If the PC was installed before, its drive is no longer empty: choose **The largest
-  internal SSD** this time. `ssh` then warns that the hub's key changed: run the `ssh-keygen` line that it prints, once.
+  internal SSD** this time and type `ERASE`. `ssh` then warns that the hub's key changed: run the `ssh-keygen` line
+  that it prints, once.
 - **You lost the setup code, or it is older than 14 days.** On the page that asks for it, open **Lost your setup code?** and choose
   **Use root console recovery on this device**. It shows the commands to run on your own computer: use
   `./veg` in the `vegetableos` folder, and install cloudflared first (see [Add more PCs](#add-more-pcs)).

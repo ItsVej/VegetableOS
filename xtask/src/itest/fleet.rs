@@ -134,9 +134,20 @@ fn owner_programs(root: &Path, out: &Path, image: &str) -> Result<(), String> {
 }
 fn create(root: &Path, out: &Path, iso: &[String]) -> Result<(), String> {
     let iso = iso_path(root, iso)?;
+    let (_, sha256) =
+        veg_common::release::checksum(fs::File::open(&iso).map_err(|e| e.to_string())?)?;
+    // An update must start from what the caller named, not from what an earlier run left here.
+    let (stick, source) = (out.join("stick.img"), out.join("stick.iso.sha256"));
+    if stick.exists() && fs::read_to_string(&source).ok().as_deref() != Some(&*sha256) {
+        return Err(format!(
+            "the machines in {0} come from another installer; remove stick.img, installed and base there first",
+            out.display()
+        ));
+    }
     owner_programs(root, out, "base")?;
     bench(root, out, &["prepare".into()])?;
-    if !out.join("stick.img").exists() {
+    if !stick.exists() {
+        fs::write(&source, &sha256).map_err(|e| e.to_string())?;
         execute(
             Command::new("cargo")
                 .current_dir(root)
@@ -154,7 +165,7 @@ fn create(root: &Path, out: &Path, iso: &[String]) -> Result<(), String> {
                 .arg("--config")
                 .arg(out.join("fleet.toml"))
                 .arg("--out")
-                .arg(out.join("stick.img")),
+                .arg(&stick),
         )?;
     }
     bench(root, out, &["create".into()])

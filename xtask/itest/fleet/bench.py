@@ -12,10 +12,11 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
 import drills
-from fleet import Fleet
+from fleet import Fleet, inside
 from vm import BenchError, log, wait
 
 WORK = pathlib.Path("/work")
+INSTALLED_FROM = WORK / "installed" / "stick.img"  # Every release leaves its stick there.
 
 
 def prepare():
@@ -37,6 +38,8 @@ def prepare():
 
 
 def create():
+    if INSTALLED_FROM.exists() and inside(INSTALLED_FROM) != inside(WORK / "stick.img"):
+        raise BenchError("installed/ holds machines from another installer; remove installed/ and base/ first")
     fleet = Fleet(WORK / "installed")
     try:
         fleet.install(WORK / "stick.img")
@@ -76,6 +79,10 @@ def drill(name, image=None, target=None):
         fleet.target = target or image if name.startswith("update") else image
         if fleet.target:
             record["digest"] = fleet.files.digest(fleet.target)
+        if name.startswith("update") and not image:
+            record["from"] = inside(INSTALLED_FROM)[1]
+            if fleet.target and record["from"] == fleet.files.manifest(fleet.target)[1]["config"]["digest"]:
+                raise BenchError("the machines already run this image; make them from an older installer")
         if not new:
             fleet.start()
             if image:

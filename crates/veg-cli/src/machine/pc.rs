@@ -196,7 +196,7 @@ fn firmware() -> Option<(&'static str, &'static str)> {
 struct Share {
     memory: u64,
     threads: u64,
-    /// For workspaces, beside `SYSTEM`.
+    /// For workspaces, beside `OS_USE`.
     pool: u64,
 }
 /// The amount of memory that the owner chose, if this PC can give it.
@@ -256,8 +256,6 @@ impl Share {
 }
 /// What the OS uses of its own partition in practice, after updates.
 const OS_USE: u64 = 22;
-/// What it may use.
-const SYSTEM: u64 = Storage::threshold(SMALL_ROOT_GIB, 0);
 const SMALLEST_POOL: u64 = 20;
 const SMALLEST: u64 = 45;
 
@@ -312,8 +310,12 @@ fn look(asked: &Asked) -> Result<Pc, String> {
         .max_by_key(|(folder, _)| free(Path::new(folder)).unwrap_or(0) >> 30)
         .ok_or("no place for the disk")?;
     let free = (free(Path::new(place.0))? + old.as_ref().map_or(0, used)) >> 30;
+    let before = old.map(|old| old.memory_gib);
+    let chosen = asked
+        .memory
+        .or(before.filter(|size| allowed(*size, memory).is_ok()));
     Ok(Pc {
-        share: Share::of(memory, threads, free, asked.memory)?,
+        share: Share::of(memory, threads, free, chosen)?,
         system,
         missing,
         memory,
@@ -391,7 +393,7 @@ fn check(asked: &Asked) -> Result<i32, String> {
             && fs::read_to_string(UNIT).is_ok_and(|now| now == unit(&machine, asked.source));
         let state = State::read();
         return Ok(match (active(), state) {
-            (true, Some(State::Running(_) | State::Paused)) if !same => {
+            (true, Some(State::Running(_) | State::Paused | State::Starting)) if !same => {
                 println!("It has to restart for this change, and so do the workspaces on it.");
                 RESTARTS
             }
@@ -417,7 +419,7 @@ VegetableOS runs in a virtual machine on it. {system}, your files and your progr
 
   Memory      up to {} of {} GB
   Processor   {} of {} threads; your own programs go first
-  Disk        up to {} GB for workspaces and {SYSTEM} GB for VegetableOS, in {}. {} GB is free now.
+  Disk        up to {} GB for workspaces and about {OS_USE} GB for VegetableOS, in {}. {} GB is free now.
               It pauses when less than 5 GB is left.
   Installs    {packages}
   Download    about 7 GB, deleted afterwards

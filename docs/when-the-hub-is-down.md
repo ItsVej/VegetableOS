@@ -27,7 +27,7 @@ it cannot read, which shows as "Fleet needs attention".
 Every hour, and whenever a machine joins, the hub locks a copy of what makes it
 your hub, and every other machine keeps the latest one. Your recovery code opens
 it. You got that code when you made the installer; Canopy shows under **Settings →
-Safety & account** whether copies are being kept.
+Safety** whether copies are being kept.
 
 Replace the disk, or take another machine with a blank one. Then, on the computer
 with the `veg` command:

@@ -122,14 +122,14 @@ cargo xtask itest installer --iso target/release-build/vegetableos-live.iso
 cargo xtask itest fleet create --iso path/to/older/vegetableos-live.iso
 cargo xtask itest fleet image candidate "$IMAGE" --iso target/release-build/vegetableos-live.iso
 cargo xtask itest fleet drill --image=candidate hub-hang power-cuts certificates hub-lost \
-  hub-rebuilt lost-passkey machine-returns pc-added \
+  hub-rebuilt lost-passkey machine-returns pc pc-added \
   update-bad-network update-broken-hub update-broken-boot update-broken-member
 # From the older version to this one, the way the owner's machines will go.
 cargo xtask itest fleet drill --to=candidate update
 ```
 
-Without `itest fleet` in that older version, run `create` from the new checkout with the older
-ISO. Do not start from the ISO under test: a machine refuses an update to what it already runs.
+Do not start from the ISO under test: the `update` drill refuses machines that already run its
+image, and records as `from` what they ran.
 
 `gate` runs `mise run check` on the commit the image was built from. It, the installer suite and
 every drill leave a small `result.json` under `target/itest` with `drill`, `digest`, `commit`,

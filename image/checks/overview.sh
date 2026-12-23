@@ -233,6 +233,8 @@ done <<'PROBLEMS'
 .|
 .setup_resumes = true|Setup was cut short.
 .firstboot = "failed:hub-init"|Setup did not finish (failed:hub-init).
+. + {firstboot: "failed:hub-init", node_role: "hub"}|veg iso personalize
+. + {firstboot: "failed:restore-hub-init", node_role: "hub"}|veg recover stick
 .virtualisation = false|Virtualisation is off
 .pool_setup = "pool: Incus failed to start"|The workspace storage is not ready
 .tunnel_setup = "tunnel off: incomplete Access verification"|Remote access is off

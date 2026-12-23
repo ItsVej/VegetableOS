@@ -810,4 +810,16 @@ fn a_restored_hub_gets_its_identity_owner_and_state_back() {
             .iter()
             .any(|c| c == "chown -R veg-hub:veg-hub /var/lib/vegetableos-hub")
     );
+    // Whatever fails, the console has to lead back to the recovery copy, and never to a new hub.
+    let again = prepare(&hub.encode().unwrap());
+    let step = consume(again.path(), |program, args| {
+        if program == "veg-node" && !args.contains(&"pin-owner") {
+            Err("no")
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(step, Err("hub-init"));
+    let result = fs::read_to_string(again.path().join(RESULT)).unwrap();
+    assert_eq!(result.trim(), "failed:restore-hub-init");
 }

@@ -478,7 +478,7 @@ do](decisions/lost-passkey.md).
 
 ## Replace my passkey
 
-In Canopy open **Settings → Safety & account → Replace my passkey**. Keep the current
+In Canopy open **Settings → Safety → Replace my passkey**. Keep the current
 passkey available: every replaced machine refuses it immediately. If you no longer
 have it, see [I lost my passkey](#i-lost-my-passkey); an owner session cannot replace it.
 

@@ -226,7 +226,7 @@ fn advice(drives: &str, new_stick: Option<&str>) -> String {
         } else if let Some(again) = new_stick {
             format!("{again}, and start this PC from the new stick.")
         } else {
-            "to install on a disk that holds data, start this PC from the stick again, press `e` in the boot \
+            "to choose the disk yourself, start this PC from the stick again, press `e` in the boot \
              menu, add veg.disk=<serial> to the end of the line and press Enter. That erases the disk."
                 .into()
         };

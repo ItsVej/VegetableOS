@@ -819,7 +819,7 @@ through the normal node-local delete path before retrying.
 
 ## Clone Git repositories
 
-Open **Settings → Global instructions → Workspace SSH key** and copy the public key.
+Open **Settings → Instructions → Workspace SSH key** and copy the public key.
 Register it with GitHub under **Settings → SSH and GPG keys → New SSH key**, or
 add it as a read-only deploy key to a repository. The key has only the permissions
 you grant at the Git service. Every workspace shares this identity.

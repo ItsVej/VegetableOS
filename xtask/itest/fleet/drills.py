@@ -277,6 +277,7 @@ def pc(fleet):
     from pc import KUBERNETES, Pc, owner_computer, publish, surroundings
     measured, computer = {}, Pc(1, fleet.dir)
     fleet.create(INSTALLED, fleet.target)
+    fleet.installer()  # The one that the PC downloads.
     fleet.allow_owner_api()
     phone = push_service()
     fleet.request("POST", "/owner/push", fleet.owner.phone())
@@ -295,6 +296,10 @@ def pc(fleet):
     started = time.monotonic()
     veg("add", "pc", "--memory", "6", answer="\n", until="Downloading")
     wait("the installation", 900, lambda: "installing" in computer.service())
+    computer.outside("fallocate -l $(df --output=avail -B1 /var/lib | tail -1) /var/lib/full")
+    wait("the installation to pause at a full disk", 120, lambda: "paused" in computer.service())
+    computer.outside("rm /var/lib/full")
+    wait("the installation to continue", 60, lambda: "installing" in computer.service())
     time.sleep(20)
     computer.cut_power()
     computer.start()

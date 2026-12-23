@@ -129,11 +129,15 @@ fn install(machine: &Machine) -> Result<(), Stop> {
             "usb-storage,drive=usb,bootindex=0",
         ],
     )?;
-    let mut done = false;
+    let (mut done, mut looked) = (false, Instant::now());
     let stopped = loop {
         if iso::check_interrupted().is_err() {
             vm.cut_power();
             return Err(Stop::Again("stopped".into()));
+        }
+        if looked.elapsed() >= Duration::from_secs(5) {
+            looked = Instant::now();
+            work_on(super::free(&machine.data)?, &State::Installing)?;
         }
         match vm.console.recv_timeout(Duration::from_millis(500)) {
             Ok(line) => {
@@ -237,15 +241,8 @@ fn guard(machine: &Machine) -> Result<(), Stop> {
             ));
         }
         let free = super::free(&machine.data)?;
-        // The disk filled up faster than this looks, so QEMU stopped the machine at its first write.
-        if !paused && full() {
-            if free > ROOM {
-                println!("the disk was full; the machine continues");
-                qmp("cont", &json!({}))?;
-                state.write()?;
-            } else {
-                State::Paused.write()?;
-            }
+        if !paused {
+            work_on(free, &state)?;
         }
         if !paused && free < FULL {
             vm.freeze(true)?;
@@ -257,6 +254,18 @@ fn guard(machine: &Machine) -> Result<(), Stop> {
             paused = false;
         }
     }
+}
+/// QEMU stops a machine whose write does not fit. Once there is room again, let it continue.
+fn work_on(free: u64, state: &State) -> Result<(), String> {
+    if !full() {
+        return Ok(());
+    }
+    if free <= ROOM {
+        return State::Paused.write();
+    }
+    println!("the disk was full; the machine continues");
+    qmp("cont", &json!({}))?;
+    state.write()
 }
 /// Did QEMU stop because a write did not fit? Without an answer, the next look tells.
 fn full() -> bool {
@@ -385,7 +394,8 @@ impl Vm {
     /// Press the power button and wait until the workspaces have stopped.
     fn power_off(&mut self) {
         let asked = Instant::now();
-        if qmp("system_powerdown", &json!({})).is_ok() {
+        // Stopped at a full disk, it would not notice the button.
+        if !full() && qmp("system_powerdown", &json!({})).is_ok() {
             while !self.ended() && asked.elapsed() < STOPPING {
                 std::thread::sleep(Duration::from_millis(200));
             }
