@@ -216,6 +216,15 @@ pub(crate) fn operation_lock_within(limit: std::time::Duration) -> Result<Operat
     }
 }
 
+/// Jobs in the background hold the lock for seconds; an owner's click must not fail on them.
+pub(crate) fn owner_lock() -> Result<OperationLock, String> {
+    operation_lock_within(std::time::Duration::from_secs(if cfg!(test) {
+        0
+    } else {
+        20
+    }))
+}
+
 /// Timer callers invoke this once per cycle, so contention emits one journal
 /// line at most. Only contention is a successful skip; filesystem errors fail.
 pub(crate) fn periodic_lock(job: &str) -> Result<Option<OperationLock>, String> {
@@ -2304,7 +2313,7 @@ fn missing_template_is_detected_without_allocations() {
 pub(crate) fn owner_lifecycle(action: &str, project: &str) -> Result<Value, String> {
     validate_name(project)?;
     let result = (|| {
-        let _lock = operation_lock()?;
+        let _lock = owner_lock()?;
         let instance = get_instance(project)?.ok_or("workspace not found")?;
         if action == "start" && instance["status_code"] == 103 {
             return Err("workspace already running".into());

@@ -122,7 +122,7 @@ impl Create {
         let instances = instances()?;
         check_exclusive(&instances, self.whole_machine, None)?;
         self.check_remaining(whole_capacity(&instances).map_err(|_| {
-            "CPU or memory availability changed or cannot be measured. Review existing VM allocations, refresh availability and prepare approval again."
+            "This machine does not have that much CPU or memory free. Choose a smaller size or delete a workspace."
         })?)?;
         crate::workspace::template_fingerprint()
             .map_err(|e| veg_common::validation::workspace_prepare_message(&e).to_owned())?;
@@ -152,7 +152,7 @@ impl Create {
             return Err("Machine resources changed. Create the approval again.".into());
         }
         if self.vcpu > cpu || self.memory_gib > memory {
-            return Err("CPU or memory availability changed. Lower the limits, refresh availability and prepare approval again.".into());
+            return Err("This machine does not have that much CPU or memory free. Choose a smaller size or delete a workspace.".into());
         }
         Ok(())
     }
@@ -225,7 +225,7 @@ fn custom_admission_rechecks_competing_and_stopped_allocations() {
         request
             .check_remaining(remaining)
             .unwrap_err()
-            .contains("availability changed")
+            .contains("Choose a smaller size")
     );
     assert!(request.check_remaining((6, 7)).is_err());
 }

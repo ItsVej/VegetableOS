@@ -240,8 +240,9 @@ fn start_provider(login: Arc<Mutex<Login>>, owner: &str, provider: &str) -> Resu
         return Err(());
     }
     // Cross-process lock also excludes the owner's console helper.
-    let lock = std::fs::File::create("/run/vegetableos/model-login.lock").map_err(|_| ())?;
-    lock.try_lock().map_err(|_| ())?;
+    let lock =
+        crate::workspace::lock_file(std::path::Path::new("/run/vegetableos/model-login.lock"))
+            .map_err(|_| ())?;
     state.generation += 1;
     let generation = state.generation;
     state.owner = owner.into();
@@ -398,8 +399,7 @@ fn account_request(login: &Mutex<Login>, path: &str, run: impl FnOnce() -> Value
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     s.expire();
     if s.deadline.is_none()
-        && let Ok(lock) = std::fs::File::create(path)
-        && lock.try_lock().is_ok()
+        && let Ok(_lock) = crate::workspace::lock_file(std::path::Path::new(path))
     {
         return run();
     }
@@ -681,8 +681,7 @@ fn account_operations_share_login_and_console_lock() {
     let path = directory.path().join("lock");
     let path = path.to_str().unwrap();
     let login = Mutex::new(Login::default());
-    let lock = std::fs::File::create(path).unwrap();
-    lock.try_lock().unwrap();
+    let lock = crate::workspace::lock_file(std::path::Path::new(path)).unwrap();
     assert!(
         account_request(&login, path, || panic!("console lock ignored"))
             .get("error")
