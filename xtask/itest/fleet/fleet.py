@@ -110,11 +110,11 @@ chmod 755 /run/veg-node-bench; chcon --reference=/usr/bin/veg-node /run/veg-node
 mount --bind /run/veg-node-bench /usr/bin/veg-node
 systemctl restart vegetableos-fleet-agent.service""", 120)
 
-    def approve_update(self, new=None):
+    def approve_update(self, new=None, vms=None):
         """The owner reviews the update in Canopy and signs it with the passkey, for machines without it."""
         self.sign_in()
         nodes = [vm.sh("jq -r .node_id /var/lib/vegetableos/tls/local.json").strip()
-                 for vm in self.vms if self.versions()[vm.name] != new]
+                 for vm in vms or self.vms if self.versions()[vm.name] != new]
         offered = [row["node"] for row in self.request("GET", "/owner/updates")]
         if not set(nodes) <= set(offered):
             raise BenchError(f"Canopy offers updates for {offered}")

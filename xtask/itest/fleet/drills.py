@@ -27,7 +27,7 @@ def drill(function):
 class Workspace:
     """A real workspace on the first member, or another one, made from Canopy, with something writing in it."""
 
-    def __init__(self, fleet, vm=None):
+    def __init__(self, fleet, vm=None, old=False):
         fleet.allow_owner_api()
         answering(fleet, time.monotonic())
         self.vm = vm or fleet.members[0]
@@ -41,7 +41,7 @@ class Workspace:
                  lambda: fleet.request("POST", f"{path}/carrot/start", None, 300))
         fleet.forbid_owner_api()
         # Releases without fix/workspace-disk-first start services before their disk is there.
-        again = "Restart=always\\nRestartSec=5\\n" if fleet.running == "base" else ""
+        again = "Restart=always\\nRestartSec=5\\n" if old or fleet.running == "base" else ""
         self.sh(f"printf '[Service]\\n{again}ExecStart=/workspace/worker\\n[Install]\\nWantedBy=multi-user.target\\n' "
                 ">/etc/systemd/system/work.service; "
                 "printf '#!/bin/sh\\nwhile sleep 1; do date +%%s >>/workspace/work; sync /workspace/work; done\\n' "
@@ -260,6 +260,37 @@ def update(fleet):
     measured = arrives(fleet, {"usr/share/bench-next": "next"}, work=work)
     work.intact(restarted=True)
     return measured
+
+
+@drill
+def update_hub_first(fleet):
+    """From a release whose hub hangs: the owner updates the hub over SSH once, then the others from Canopy.
+    A version that cannot work goes back by itself first, to the old release and its older system."""
+    fleet.update(fleet.target, [fleet.hub])  # From here on, a hub that hangs is a failure.
+    first = first_to_update(fleet)
+    work = Workspace(fleet, first, old=True)
+    old = fleet.versions()[first.name]
+
+    def offer(image, vms):
+        fleet.release(image, f"v0.2.0-bench.{int(time.time())}")
+        fleet.trust_bench_releases()
+        fleet.allow_owner_api()
+        answering(fleet, time.monotonic())
+        fleet.approve_update(fleet.files.digest(fleet.target), vms)
+    broken = fleet.files.derive(fleet.target, fleet.dir.name, {"usr/bin/veg-broker": "#!/bin/sh\nexit 1\n"})
+    offer(broken, [first])
+    returned = went_back(fleet, first, old, fleet.files.digest(broken), 25)
+    work.intact(restarted=True)
+    log(f"{first.name} went back to {old}")
+    new, started = fleet.files.digest(fleet.target), time.monotonic()
+    offer(fleet.target, None)
+    wait("the others to run and keep the new version", 45 * 60, lambda: set(fleet.versions().values()) == {new}
+         and {fleet_state(vm) for vm in fleet.members} == {"healthy"}, 10)
+    seconds = time.monotonic() - started
+    work.intact(restarted=True)
+    moment = time.monotonic()
+    wait("every machine to report", 300, lambda: reporting_since(fleet, moment), 3)
+    return {"returned_after_seconds": round(returned), "others_updated_seconds": round(seconds)}
 
 
 @drill
