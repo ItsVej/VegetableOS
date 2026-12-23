@@ -64,6 +64,7 @@ export function WorkspaceAgents({
         untouched. Saving needs no passkey.
       </p>
       {query.isError && <p role="alert">Could not load instructions.</p>}
+      {query.data?.store_error && <p role="alert">{query.data.store_error}</p>}
       {config && (
         <fieldset disabled={saving}>
           <legend>Workspace instructions</legend>

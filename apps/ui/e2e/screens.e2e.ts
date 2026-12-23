@@ -55,7 +55,8 @@ test.describe("real hub", () => {
     expect(session?.signed_in, "no owner session: pass one in CANOPY_STORAGE_STATE").toBe(true);
 
     // The first machine, and the first workspace anywhere, give the detail screens something real.
-    const machines = ((await read("/owner/nodes")) as { node: string }[] | undefined) ?? [];
+    const machines = (await read("/owner/nodes")) as { node: string }[];
+    expect(machines, "the hub lists its machines").toBeInstanceOf(Array);
     let workspace: string | undefined;
     for (const machine of machines) {
       const listing = (await read(`/owner/nodes/${encodeURIComponent(machine.node)}/start-work`)) as

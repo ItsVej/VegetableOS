@@ -129,9 +129,12 @@ it("reports saved and delivered separately for each machine", async () => {
   expect(screen.getByText(/Delivered to running workspaces/)).toBeVisible();
   expect(screen.getByText(/Not delivered yet: demo: guest instructions delivery failed/)).toBeVisible();
 });
-it("speaks of no delivery before anything was saved", async () => {
+it.each([
+  ["never saved", {}, false],
+  ["emptied after it was saved", { "raw-b": { revision: "r0", status: "synced" } }, true],
+])("speaks of delivery only when there is one: %s", async (_, delivered, shown) => {
   const pending = { status: "pending; machine has not acknowledged this revision" };
-  const config = { agents: "", skills: [], revision: "r0", machines: { "raw-a": pending } };
+  const config = { agents: "", skills: [], revision: "r0", machines: { "raw-a": pending, ...delivered } };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => Response.json(url === "/owner/instructions" ? config : [])),
@@ -142,7 +145,7 @@ it("speaks of no delivery before anything was saved", async () => {
     </QueryClientProvider>,
   );
   expect(await screen.findByRole("button", { name: "Save global instructions" })).toBeVisible();
-  expect(screen.queryByText("Delivery")).toBeNull();
+  expect(screen.queryAllByText("Delivery")).toHaveLength(shown ? 1 : 0);
 });
 it("updates a skill to latest or removes it on save", async () => {
   const fetcher = vi.fn(async (_url: string, _options?: RequestInit) => ({
