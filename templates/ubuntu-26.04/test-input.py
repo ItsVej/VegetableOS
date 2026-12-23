@@ -132,6 +132,9 @@ try:
                     '--env', f'OWNER={os.getuid()}:{os.getgid()}',
                     'vegetableos-itest:t14', 'bash', '-ec',
                     'mkfs.ext4 -q -F -b 4096 /work/template-input.raw; '
+                    # A loop device the kernel added after this container started has no node in its /dev.
+                    'read -r free _ < <(losetup --find); '
+                    '[[ -b $free ]] || mknod "$free" b 7 "${free#/dev/loop}"; '
                     'mkdir /transport; loop=$(losetup --find --show /work/template-input.raw); '
                     "trap 'umount /transport 2>/dev/null || :; losetup -d \"$loop\"' EXIT; "
                     'mount "$loop" /transport; cp -a /work/input-stage/. /transport/; '
