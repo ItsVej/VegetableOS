@@ -40,7 +40,9 @@ class Workspace:
         self.ask(fleet, "incus list ws-carrot status=running -f csv -c n",
                  lambda: fleet.request("POST", f"{path}/carrot/start", None, 300))
         fleet.forbid_owner_api()
-        self.sh("printf '[Service]\\nExecStart=/workspace/worker\\n[Install]\\nWantedBy=multi-user.target\\n' "
+        # Releases without fix/workspace-disk-first start services before their disk is there.
+        again = "Restart=always\\nRestartSec=5\\n" if fleet.running == "base" else ""
+        self.sh(f"printf '[Service]\\n{again}ExecStart=/workspace/worker\\n[Install]\\nWantedBy=multi-user.target\\n' "
                 ">/etc/systemd/system/work.service; "
                 "printf '#!/bin/sh\\nwhile sleep 1; do date +%%s >>/workspace/work; sync /workspace/work; done\\n' "
                 ">/workspace/worker; chmod +x /workspace/worker; systemctl enable -q --now work.service")
@@ -240,7 +242,7 @@ def update(fleet):
     """An approved release reaches every machine, one at a time, and stays. Workspaces start again."""
     answering(fleet)
     work = Workspace(fleet)
-    measured = arrives(fleet, {"usr/share/bench-next": "next"})
+    measured = arrives(fleet, {"usr/share/bench-next": "next"}, work=work)
     work.intact(restarted=True)
     return measured
 
@@ -262,7 +264,7 @@ def update_bad_network(fleet):
     return arrives(fleet, {"usr/share/bench-next": os.urandom(50 << 20).hex()}, drop)
 
 
-def arrives(fleet, files, meanwhile=lambda: None):
+def arrives(fleet, files, meanwhile=lambda: None, work=None):
     started = time.monotonic()
     new = updated(fleet, files)
     meanwhile()
@@ -277,6 +279,8 @@ def arrives(fleet, files, meanwhile=lambda: None):
         return set(versions.values()) == {new} and set(fleet.update_states().values()) == {"healthy"}
     wait("every machine to run and keep the new version", 90 * 60 if fleet.running == "base" else 45 * 60, finished, 10)
     seconds = time.monotonic() - started
+    if work:
+        work.intact(restarted=True)
     for vm in fleet.vms:  # Kept means that another restart changes nothing.
         fleet.reboot(vm)
     if set(fleet.versions().values()) != {new}:
@@ -286,7 +290,7 @@ def arrives(fleet, files, meanwhile=lambda: None):
     return {"fleet_updated_seconds": round(seconds)}
 
 
-def returns(fleet, vm, files, minutes, again=False):
+def returns(fleet, vm, files, minutes, again=False, work=None):
     """One machine gets a version that cannot work and must come back by itself."""
     old = fleet.versions()[vm.name]
     new = updated(fleet, files)
@@ -296,6 +300,8 @@ def returns(fleet, vm, files, minutes, again=False):
         answering(fleet, time.monotonic())
         fleet.approve_update()
         went_back(fleet, vm, old, new, minutes)
+    if work:
+        work.intact(restarted=True)
     fleet.reboot(vm)
     if fleet.versions()[vm.name] != old:
         raise BenchError(f"{vm.name} tried the failed version again after a restart")
@@ -328,7 +334,7 @@ def update_broken_member(fleet):
     first = first_to_update(fleet)
     answering(fleet)
     work = Workspace(fleet, first)
-    measured = returns(fleet, first, {"usr/bin/veg-broker": "#!/bin/sh\nexit 1\n"}, 25)
+    measured = returns(fleet, first, {"usr/bin/veg-broker": "#!/bin/sh\nexit 1\n"}, 25, work=work)
     work.intact(restarted=True)
     return measured
 
