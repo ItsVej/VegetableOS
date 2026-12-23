@@ -9,6 +9,9 @@ Remove-ItemProperty -Path 'HKLM:\SYSTEM\Setup' -Name UnattendFile -ErrorAction S
 $cached = Join-Path $env:WINDIR 'Panther\unattend.xml'
 if (Test-Path -LiteralPath $cached) { Remove-Item -LiteralPath $cached -Force }
 
+# Otherwise Stop puts Windows to sleep on its disk, and it wakes up on a machine that may have been updated.
+& "$env:WINDIR\System32\powercfg.exe" /hibernate off
+
 $scheduleSsh = $null
 try {
     $context = @(Get-Volume -FileSystemLabel VEGINSTR -ErrorAction SilentlyContinue |
