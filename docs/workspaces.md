@@ -570,8 +570,10 @@ all guest-class nftables fences without contacting Incus, then explicitly starts
 its disabled service. A failed fence check refuses the start and logs to journal
 and console. First-boot pool creation also installs these fences before Incus.
 Incus never autostarts a workspace: `boot.autostart=false` remains mandatory.
-The only automatic start is after an OS update, for the workspaces that update
-stopped (see [updates](updates.md)). Every start retains its bridge, fence,
+After the health check, `vegetableos-update-resume.service` starts the workspaces
+that ran when the machine was restarted or lost power, and those that an OS
+update stopped (see [updates](updates.md)). A workspace that you stopped stays
+stopped, and Frost keeps every one stopped until you thaw it. Every start retains its bridge, fence,
 policy and snapshot checks.
 The bot fence starts without public ingress; its normal lifecycle restores only
 approved ingress. This boot gate grants no new task or owner authorization.

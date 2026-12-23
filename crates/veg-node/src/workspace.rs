@@ -2321,6 +2321,9 @@ pub(crate) fn owner_lifecycle(action: &str, project: &str) -> Result<Value, Stri
         allow_command(&[action.into(), project.into()])?;
         lifecycle(action, project)
     })();
+    if let Err(reason) = &result {
+        eprintln!("veg-node: {action} {project}: {reason}");
+    }
     Ok(
         serde_json::json!({"status": owner_lifecycle_status(result.as_ref().err().map(String::as_str)), "workspace": project}),
     )
