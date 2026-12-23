@@ -9,6 +9,7 @@ mod bootstrap;
 mod desktop;
 mod fleet_mcp;
 mod instructions;
+mod liveness;
 mod model_transport;
 mod nodeapi;
 mod openapi;
@@ -134,6 +135,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         update_rollout: tokio::task::spawn_blocking(api::updates::load).await?,
         ..Default::default()
     }));
+    // Built before anything else can hold the inbox: what it finds missing here stays missing.
+    let config_path = Path::new("/var/lib/vegetableos-hub-public/owner-access.json");
+    let owner_app = configured_owner_router(
+        config_path,
+        Arc::clone(&inbox),
+        "/usr/share/vegetableos/ui".into(),
+    )?;
     let maintenance = inbox.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
@@ -166,17 +174,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await;
         }
     });
-    let config_path = Path::new("/var/lib/vegetableos-hub-public/owner-access.json");
-    let owner_app = configured_owner_router(
-        config_path,
+    let probe = liveness::Probe::new(
         Arc::clone(&inbox),
-        "/usr/share/vegetableos/ui".into(),
+        nodes.local_addr()?.port(),
+        owners.local_addr()?,
+        &tls.ca,
     )?;
     let owner = async { axum::serve(owners, owner_app).await };
     // Leaves are renewed only at startup; check daily and exit non-zero when renewal is
     // due so `Restart=on-failure` restarts the hub and startup renews them.
     let node = serve_nodes(nodes, acceptor, tls, inbox, Duration::from_hours(24));
-    tokio::select! { result = owner => result?, result = node => result? }
+    tokio::select! { result = owner => result?, result = node => result?, () = probe.run() => {} }
     Ok(())
 }
 
@@ -284,6 +292,18 @@ async fn serve_nodes(
     inbox: Arc<tokio::sync::Mutex<nodeapi::Inbox>>,
     renewal_check: Duration,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // Set once at startup. Connections must never wait for the inbox themselves: `select!`
+    // stops polling a connection while another branch waits, and if that connection's own
+    // request is next in line for the lock, nobody ever gets it again.
+    let (adoption, connections) = {
+        let inbox = inbox.lock().await;
+        (inbox.adoption.clone(), Arc::clone(&inbox.accepted))
+    };
+    let adopted = move |peer: &[u8]| {
+        adoption
+            .as_ref()
+            .and_then(|hub| hub.lock().ok()?.principal(peer))
+    };
     // Bound concurrent handshakes/connections and idle lifetime.
     let permits = Arc::new(tokio::sync::Semaphore::new(64));
     let mut check = tokio::time::interval(renewal_check);
@@ -303,6 +323,7 @@ async fn serve_nodes(
             } => accepted?,
         };
         let (acceptor, tls, inbox) = (acceptor.clone(), tls.clone(), inbox.clone());
+        let (adopted, connections) = (adopted.clone(), Arc::clone(&connections));
         tokio::spawn(async move {
             let permit = permit;
             {
@@ -311,6 +332,7 @@ async fn serve_nodes(
                 else {
                     return;
                 };
+                connections.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(peer) = stream
                     .get_ref()
                     .1
@@ -320,14 +342,10 @@ async fn serve_nodes(
                     return;
                 };
                 let mut principal = nodeapi::serving_principal(&tls, peer.as_ref());
-                if principal == Principal::Anonymous {
-                    let adoption = inbox.lock().await.adoption.clone();
-                    if let Some(hub) = adoption
-                        && let Ok(h) = hub.lock()
-                        && let Some(id) = h.principal(peer.as_ref())
-                    {
-                        principal = Principal::Node(id);
-                    }
+                if principal == Principal::Anonymous
+                    && let Some(id) = adopted(peer.as_ref())
+                {
+                    principal = Principal::Node(id);
                 }
                 if principal == Principal::Anonymous {
                     return;
@@ -346,9 +364,10 @@ async fn serve_nodes(
                     tokio::select! {
                         _ = &mut connection => break,
                         _ = revocation.tick() => {
-                            if nodeapi::serving_principal(&tls, &peer) == Principal::Anonymous {
-                                let adopted = inbox.lock().await.adoption.clone();
-                                if !adopted.is_some_and(|hub| hub.lock().is_ok_and(|h| h.principal(&peer).is_some())) { break; }
+                            if nodeapi::serving_principal(&tls, &peer) == Principal::Anonymous
+                                && adopted(&peer).is_none()
+                            {
+                                break;
                             }
                         }
                     }

@@ -692,54 +692,75 @@ async fn panic_fleet(State(s): State<Shared>) -> Result<Value> {
         &std::fs::read("/var/lib/vegetableos-hub-public/identity.json").map_err(error)?,
     )
     .map_err(error)?;
-    let mut nodes: std::collections::BTreeSet<String> =
-        s.lock().await.telemetry.keys().cloned().collect();
-    if let Some(hub) = &s.lock().await.adoption {
-        nodes.extend(hub.lock().map_err(error)?.enrolled().map_err(error)?);
-    }
-    nodes.insert(
-        identity["node_id"]
-            .as_str()
-            .ok_or_else(|| error("identity"))?
-            .into(),
-    );
-    panic_nodes(s, nodes).await
+    let local = identity["node_id"]
+        .as_str()
+        .ok_or_else(|| error("identity"))?;
+    panic_all(s, local.into()).await
 }
-async fn panic_nodes(s: Shared, nodes: std::collections::BTreeSet<String>) -> Result<Value> {
-    let mut results = Vec::new();
-    let mut failed = false;
-    let mut pending = tokio::task::JoinSet::new();
-    for n in nodes {
+/// Freeze this machine first and on its own: that must work even when the hub's state does not.
+async fn panic_all(s: Shared, local: String) -> Result<Value> {
+    let others = async {
+        let limit = std::time::Duration::from_secs(2);
+        let mut nodes = tokio::time::timeout(limit, members(&s)).await.ok()??;
+        nodes.remove(&local);
+        Some(panic_nodes(s.clone(), nodes).await)
+    };
+    let (mut results, others) =
+        tokio::join!(panic_nodes(s.clone(), [local.clone()].into()), others);
+    let unknown = others.is_none();
+    results.extend(others.unwrap_or_default());
+    panic_report(results, unknown)
+}
+async fn members(s: &Shared) -> Option<std::collections::BTreeSet<String>> {
+    let (mut nodes, adoption) = {
+        let inbox = s.lock().await;
+        let nodes: std::collections::BTreeSet<String> = inbox.telemetry.keys().cloned().collect();
+        (nodes, inbox.adoption.clone())
+    };
+    if let Some(hub) = adoption {
+        let enrolled = tokio::task::spawn_blocking(move || hub.lock().ok()?.enrolled().ok());
+        nodes.extend(enrolled.await.ok()??);
+    }
+    Some(nodes)
+}
+type Panicked = Vec<(String, Result<Value>)>;
+async fn panic_nodes(s: Shared, nodes: std::collections::BTreeSet<String>) -> Panicked {
+    futures_util::future::join_all(nodes.into_iter().map(|n| {
         let s = s.clone();
-        pending.spawn(async move {
+        async move {
             let result = tokio::time::timeout(
                 std::time::Duration::from_secs(9),
                 node(s, n.clone(), vec!["panic".into()]),
             )
             .await
-            .unwrap_or_else(|_| {
-                Err((
-                    StatusCode::GATEWAY_TIMEOUT,
-                    "outcome unknown; do not automatically retry".into(),
-                ))
-            });
+            .unwrap_or_else(|_| Err(outcome_unknown()));
             (n, result)
-        });
-    }
-    while let Some(result) = pending.join_next().await {
-        let (n, result) = result.map_err(error)?;
-        match result {
-            Ok(v) => results.push(json!({"node":n,"result":v.0})),
-            Err((_, e)) => {
-                failed = true;
-                results.push(json!({"node":n,"error":e}));
-            }
         }
-    }
-    if failed {
-        Err((StatusCode::SERVICE_UNAVAILABLE, json!(results).to_string()))
+    }))
+    .await
+}
+fn panic_report(results: Panicked, unknown: bool) -> Result<Value> {
+    let failed = results.iter().any(|(_, result)| result.is_err());
+    let results = json!(
+        results
+            .into_iter()
+            .map(|(n, result)| match result {
+                Ok(v) => json!({"node":n,"result":v.0}),
+                Err((_, e)) => json!({"node":n,"error":e}),
+            })
+            .collect::<Vec<_>>()
+    );
+    if unknown {
+        Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "The hub cannot list the other machines. Freeze them from their consoles. {results}"
+            ),
+        ))
+    } else if failed {
+        Err((StatusCode::SERVICE_UNAVAILABLE, results.to_string()))
     } else {
-        Ok(Json(json!(results)))
+        Ok(Json(results))
     }
 }
 async fn projection(s: Shared, key: &str) -> Json<Value> {
@@ -1177,7 +1198,10 @@ mod multinode_remediation {
         let state = s.clone();
         let started = std::time::Instant::now();
         let task = tokio::spawn(async move {
-            panic_nodes(state, ["a-stale".into(), "z-live".into()].into()).await
+            panic_report(
+                panic_nodes(state, ["a-stale".into(), "z-live".into()].into()).await,
+                false,
+            )
         });
         let cmd = next(&s, "z-live").await;
         assert_eq!(cmd["args"], json!(["panic"]));
@@ -1690,6 +1714,38 @@ mod login_transport_tests {
             let i = inbox.lock().await;
             assert!(i.requests.is_empty() && i.telemetry.is_empty() && i.relay.pending.is_empty());
         }
+    }
+    #[tokio::test]
+    async fn fleet_panic_freezes_the_hub_machine_while_shared_state_is_locked() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let directory = tempfile::tempdir().unwrap();
+        let identity = directory.path().join("identity.json");
+        let socket = directory.path().join("control.sock");
+        std::fs::write(&identity, r#"{"node_id":"hub"}"#).unwrap();
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let inbox: Shared = Arc::default();
+        let _held = inbox.lock().await;
+        let client = LOCAL_PATHS.scope((identity, socket), panic_all(inbox.clone(), "hub".into()));
+        let server = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut bytes = Vec::new();
+            stream.read_to_end(&mut bytes).await.unwrap();
+            assert_eq!(bytes, br#"["panic"]"#);
+            stream
+                .write_all(br#"{"result":{"frozen":true}}"#)
+                .await
+                .unwrap();
+        };
+        let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(client, server)
+        })
+        .await
+        .unwrap();
+        // Frozen here, and honest that the rest of the fleet was not reached.
+        let (status, message) = result.unwrap_err();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(message.contains("Freeze them from their consoles"));
+        assert!(message.contains(r#""frozen":true"#));
     }
     #[tokio::test]
     async fn login_is_session_scoped_ephemeral_and_not_cached() {

@@ -2,6 +2,9 @@
 Description=Prepare hub leaf credentials from root-owned node enrollment
 After=vegetableos-adoption-config.service
 Before=vegetableos-hub.service
+# A failure here cancels the hub's start job, so ask for the hub again a little later.
+OnFailure=vegetableos-hub-retry.service
+StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 User=root

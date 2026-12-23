@@ -197,13 +197,22 @@ done
 # Exactly loopback and the workspace subnet: no LAN/public allowance.
 [ "$(sed -n 's/^IPAddressAllow=//p' /usr/lib/systemd/system/veg-broker.service)" = "$(printf 'localhost\n10.231.0.0/16')" ] || fail=1
 
-# The hub must remain role-gated and bounded on persistent startup failure.
+# The hub must remain role-gated, watched for hangs and never left down after a few crashes.
 for setting in 'User=veg-hub' 'ExecCondition=/usr/bin/grep -qx hub /etc/vegetableos/role' \
-  'ExecStart=/usr/bin/veg-hub' 'StartLimitIntervalSec=60' 'StartLimitBurst=3' \
-  'Restart=on-failure' 'RestartSec=5' 'ProtectSystem=strict' \
+  'ExecStart=/usr/bin/veg-hub' 'StartLimitIntervalSec=0' \
+  'Type=notify' 'WatchdogSec=60' 'TimeoutAbortSec=10' 'LimitCORE=0' \
+  'Restart=always' 'RestartSteps=5' 'RestartMaxDelaySec=30' 'ProtectSystem=strict' \
   'ReadWritePaths=/var/lib/vegetableos-hub' 'CapabilityBoundingSet=' 'StateDirectory=vegetableos-hub'; do
   grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-hub.service || fail=1
 done
+
+grep -qxF 'OnFailure=vegetableos-hub-retry.service' /usr/lib/systemd/system/vegetableos-hub-prepare.service || fail=1
+[ -e /usr/lib/systemd/system/vegetableos-hub-retry.service ] || fail=1
+grep -qxF 'PropagatesStopTo=vegetableos-hub-retry.service' /usr/lib/systemd/system/vegetableos-hub.service || fail=1
+
+# An unattended machine must reset itself after a hang or a kernel panic.
+grep -qx 'RuntimeWatchdogSec=60' /usr/lib/systemd/system.conf.d/50-vegetableos-watchdog.conf || fail=1
+grep -qx 'kernel.panic = 10' /usr/lib/sysctl.d/50-vegetableos-recover.conf || fail=1
 
 grep -qxF 'd /var/lib/vegetableos-egress 0755 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || fail=1
 
