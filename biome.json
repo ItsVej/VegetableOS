@@ -25,6 +25,9 @@
   "linter": {
     "rules": {
       "preset": "recommended"
+    },
+    "domains": {
+      "playwright": "none"
     }
   },
   "assist": {
@@ -38,5 +41,15 @@
     "parser": {
       "tailwindDirectives": true
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["apps/ui/e2e/**", "apps/ui/playwright.config.ts"],
+      "linter": {
+        "domains": {
+          "playwright": "recommended"
+        }
+      }
+    }
+  ]
 }

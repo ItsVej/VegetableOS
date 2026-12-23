@@ -23,3 +23,7 @@ hub.toml.resume
 
 # Local evidence can include deployment details and machine identifiers.
 /reviews/
+
+# Browser harness output: screenshots, traces and axe findings.
+apps/ui/test-results/
+apps/ui/playwright-report/
