@@ -228,6 +228,9 @@ COPY image/rootfs/ /
 COPY --from=workspace-template --chmod=0644 artifacts.json ubuntu-26.04-*.metadata.tar.xz ubuntu-26.04-*.qcow2 /usr/share/vegetableos/workspace-template/
 RUN chmod 0755 /usr/share/vegetableos/workspace-template
 COPY --from=logo /vej-pod.txt /usr/share/vegetableos/vej-pod.txt
+# Correct the clock at any time, not only at start: a machine that wakes up in the past refuses
+# approvals that look like the future.
+RUN sed -i 's/^makestep .*/makestep 1.0 -1/' /etc/chrony.conf
 RUN if bootc generate-completions --help >/dev/null 2>&1; then \
       bootc generate-completions fish > /usr/share/fish/vendor_completions.d/bootc.fish; \
     fi

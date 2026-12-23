@@ -267,10 +267,25 @@ pub fn serve() -> Result<(), String> {
     }
 }
 
+/// Where the hub is, when this machine runs inside another PC and hears no announcements. That PC
+/// writes it at every start. Like an announcement it is only a hint: TLS authenticates the hub.
+const HINT: &str = "/run/vegetableos/hub-hint";
+pub(crate) fn hinted_hub() -> Option<std::net::Ipv4Addr> {
+    fs::read_to_string(HINT).ok()?.trim().parse().ok()
+}
+/// Whether this machine runs inside a PC that its owner keeps using, and that sleeps when they do.
+#[must_use]
+pub fn inside_a_pc() -> bool {
+    Path::new(HINT).exists()
+}
+
 /// Resolve candidate hub addresses on the physical uplink; TLS authenticates them.
 /// # Errors
 /// Missing or ambiguous discovery fails closed.
 pub fn hub_addresses(fleet: &str) -> Result<Vec<std::net::SocketAddr>, String> {
+    if let Some(hub) = hinted_hub() {
+        return Ok(vec![(hub, 9443).into()]);
+    }
     let iface = lan_interface()?.ok_or("no LAN uplink")?;
     let daemon = lan_daemon(&iface)?;
     let result = if fleet.is_empty() {

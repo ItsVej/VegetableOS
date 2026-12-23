@@ -16,11 +16,12 @@ pub async fn run<T: Send + 'static>(
     inbox: &std::sync::Arc<tokio::sync::Mutex<crate::nodeapi::Inbox>>,
     work: impl FnOnce(&mut Store) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    let (store, push) = {
+    let (store, push, adoption) = {
         let inbox = inbox.lock().await;
         (
             inbox.monitoring.clone().ok_or("monitoring unavailable")?,
             inbox.push.clone(),
+            inbox.adoption.clone(),
         )
     };
     let (result, push, events) = tokio::task::spawn_blocking(move || {
@@ -31,7 +32,7 @@ pub async fn run<T: Send + 'static>(
             .map_err(|e| e.to_string())?;
         let result = work(&mut guard)?;
         // Select committed alert rows while serialized, then release SQLite before network I/O.
-        let events = if let Some(push) = &push {
+        let mut events = if let Some(push) = &push {
             guard.push_events(before).unwrap_or_else(|_| {
                 // The sample is committed. Advisory push failure must not reject it.
                 push.failure();
@@ -40,6 +41,16 @@ pub async fn run<T: Send + 'static>(
         } else {
             Vec::new()
         };
+        // A PC that its owner keeps using sleeps every night. Canopy still shows it as offline.
+        events.retain(|(id, rule)| {
+            !matches!(rule.as_str(), "node_offline" | "node_recovered")
+                || !guard.node_of(*id).is_some_and(|node| {
+                    adoption
+                        .as_ref()
+                        .and_then(|hub| hub.lock().ok())
+                        .is_some_and(|hub| hub.inside_a_pc(&node))
+                })
+        });
         drop(guard);
         Ok::<_, String>((result, push, events))
     })
@@ -124,6 +135,11 @@ CREATE TABLE IF NOT EXISTS active_details(node TEXT,workspace TEXT,rule TEXT,id 
             }
         }
         Ok(events)
+    }
+    fn node_of(&self, alert: i64) -> Option<String> {
+        self.db
+            .query_row("SELECT node FROM alerts WHERE id=?", [alert], |r| r.get(0))
+            .ok()
     }
     pub fn register(&self, node: &str, now: i64) -> Result<(), String> {
         if !veg_common::validation::valid_team(node) {

@@ -476,6 +476,44 @@ async fn monitoring_transitions_push_once_with_shared_id() {
         );
     }
 }
+#[tokio::test]
+async fn a_pc_that_sleeps_does_not_wake_the_owner() {
+    let d = tempfile::tempdir().unwrap();
+    let (p, task) = mock_push(d.path(), &[201]);
+    let (adoption, nodes) =
+        crate::adopt::tests::enrolled(d.path(), &["VEGPC-0a1b2c3d4e5f", "S5GX"]);
+    let inbox = Arc::new(tokio::sync::Mutex::new(crate::nodeapi::Inbox {
+        push: Some(p.clone()),
+        monitoring: Some(Arc::new(Mutex::new(
+            crate::rollup::Store::open(&d.path().join("metrics.sqlite")).unwrap(),
+        ))),
+        adoption: Some(adoption),
+        ..Default::default()
+    }));
+    let start = crate::rollup::now() + 1000;
+    let histories: Vec<Vec<crate::alerts::Notification>> =
+        crate::rollup::run(&inbox, move |store| {
+            for node in &nodes {
+                store.ingest(node, &veg_common::monitoring::Sample::default(), start)?;
+            }
+            store.maintain(start + 1000)?;
+            nodes
+                .iter()
+                .map(|node| store.notifications(node, 0))
+                .collect()
+        })
+        .await
+        .unwrap();
+    for history in &histories {
+        assert_eq!(history[0].rule, "node_offline");
+    }
+    let requests = task.join().unwrap();
+    assert_eq!(
+        inspected(&requests[0], "high")["url"],
+        format!("/#alert-{}", histories[1][0].id)
+    );
+    assert_eq!(p.failures.load(Ordering::Relaxed), 0);
+}
 #[test]
 fn unset_subject_refuses_signing() {
     let d = tempfile::tempdir().unwrap();

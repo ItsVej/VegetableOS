@@ -42,6 +42,7 @@ def create():
         fleet.install(WORK / "stick.img")
         fleet.move(WORK / "base")
         fleet.create(WORK / "installed")
+        fleet.stop()
         (WORK / "base" / "ready").write_text(time.strftime("%F %T"))
     finally:
         fleet.close()
@@ -64,16 +65,18 @@ def settled(vm):
 def drill(name, image=None, target=None):
     work = WORK / "drills" / f"{name}-{image or 'base'}"
     work.mkdir(parents=True, exist_ok=True)
-    fleet = Fleet.from_base(WORK / "base", work)
+    members = drills.NEW.get(name)  # Machines that have never started, instead of an enrolled fleet.
+    fleet = Fleet(work, members) if members else Fleet.from_base(WORK / "base", work)
     started, record = time.time(), {"drill": name, "image": image or "base", "started": time.strftime("%FT%TZ", time.gmtime())}
     try:
         # Every other drill tests the image that the machines run.
         fleet.target = target or image if name.startswith("update") else image
         if fleet.target:
             record["digest"] = fleet.files.digest(fleet.target)
-        fleet.start()
-        if image:
-            fleet.update(image)
+        if not members:
+            fleet.start()
+            if image:
+                fleet.update(image)
         record["measured"] = drills.ALL[name](fleet)
         for vm in fleet.vms:  # A fleet that reports can still have a service that does not work.
             if fleet.target and vm.running() and fleet.hub.running():  # Without the hub, reports fail.

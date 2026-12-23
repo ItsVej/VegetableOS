@@ -21,6 +21,8 @@ from owner import Owner
 from vm import VM, BenchError, install, log, push_service, wait
 
 ALL = {}
+INSTALLED = pathlib.Path("/work/installed")
+NEW = {}  # Drills that enrol their own fleet, and its number of members.
 
 
 def drill(function):
@@ -234,6 +236,39 @@ def hub_lost(fleet):
     _, waited = wait("a member to call the push service", 600, told)
     log(f"{service.calls[-1][1]} called the push service after {waited:.0f}s")
     return {"alerted_after_seconds": round(time.monotonic() - started)}
+
+
+def asks_a_model(fleet, vm):
+    """The machine reaches a model through its hub. The provider is a file server on the hub's loopback."""
+    fleet.hub.sh("""umask 077; mkdir -p /run/bench-model/v1; echo '{"data":[]}' >/run/bench-model/v1/models
+touch /var/lib/vegetableos/cliproxyapi/ready; printf %064d 0 >/var/lib/vegetableos/cliproxyapi/broker-key
+echo '{"route":"subscription","upstream":"http://127.0.0.1:8317"}' >/etc/vegetableos/broker/config.json
+systemd-run -q --unit=bench-model python3 -m http.server 8317 --bind 127.0.0.1 --directory /run/bench-model""")
+    request = "curl -sS -o /dev/null -w '%{http_code}' -m 20 http://127.0.0.1:8318/v1/models"
+    wait("the hub to answer a model request", 120, lambda: vm.sh(request, 30) == "200", 5)
+    # With an account but no broker, the hub would count as frozen.
+    fleet.hub.sh("systemctl stop bench-model; cd /var/lib/vegetableos/cliproxyapi; "
+                 "rm ready broker-key /etc/vegetableos/broker/config.json")
+    log(f"{vm.name} got an answer to a model request")
+
+
+@drill
+def behind_nat(fleet):
+    """A machine inside a PC hears no announcements, and nothing can reach it. It must do all that others do."""
+    vm = fleet.members[0]
+    vm.hint = fleet.hub.ip
+    fleet.create(INSTALLED, fleet.target)
+    moment = time.monotonic()
+    fleet.reboot(vm)
+    wait("the machine to report after a restart", 240, lambda: reporting_since(fleet, moment), 3)
+    asks_a_model(fleet, vm)
+    work = Workspace(fleet)
+    measured = arrives(fleet, {"usr/share/bench-next": "next"})
+    work.intact(restarted=True)
+    return measured
+
+
+NEW["behind-nat"] = 1
 
 
 def answering(fleet, moment=None):

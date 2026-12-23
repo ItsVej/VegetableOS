@@ -73,7 +73,7 @@ class Fleet:
             else:
                 vm.wait_shell()
 
-    def update(self, image, vms=None, first="true"):
+    def update(self, image, vms=None, first="true", enrolled=True):
         """Install an image from the bench registry with bootc and reboot into it, once `first` has worked."""
         self.running = image
         vms = vms or self.vms
@@ -82,7 +82,7 @@ class Fleet:
             vm.sh(f"""printf '[[registry]]\\nlocation = "{self.files.address}"\\ninsecure = true\\n' >/etc/containers/registries.conf.d/bench.conf
 bootc switch --transport registry {self.files.address}/{image}:candidate""", 900)
         for vm in vms:
-            self.reboot(vm, first)
+            self.reboot(vm, first, settle=enrolled or vm is self.hub)
         if any(version != self.files.digest(image) for name, version in self.versions().items()
                if name in [vm.name for vm in vms]):
             raise BenchError(f"the fleet does not run {image}: {self.versions()}")
@@ -160,13 +160,13 @@ systemctl restart vegetableos-fleet-agent.service""", 120)
     def update_states(self):
         return {vm.name: json.loads(vm.sh("cat /var/lib/vegetableos/update.json", 20)).get("state") for vm in self.vms}
 
-    def reboot(self, vm, first="true"):
+    def reboot(self, vm, first="true", settle=True):
         before = vm.boot_id()
         if vm is self.hub:
             self.cookie = None  # It returns as the release hub; see allow_owner_api().
         vm.sh(f"systemd-run -q --on-active=1 sh -c {shlex.quote(first + ' && systemctl reboot')}", 10)
         wait(f"{vm.name} to reboot", 300, lambda: vm.boot_id() != before)
-        log(f"{vm.name}: {vm.wait_boot()}, running {vm.sh('. /etc/os-release; bootc status --json | jq -r .status.booted.image.version').strip()}")
+        log(f"{vm.name}: {vm.wait_boot() if settle else 'started'}, running {vm.sh('. /etc/os-release; bootc status --json | jq -r .status.booted.image.version').strip()}")
 
     def stop(self):
         for vm in self.vms:
@@ -212,18 +212,19 @@ systemctl restart vegetableos-fleet-agent.service""", 120)
         for vm in self.vms:
             install(vm, stick)
 
-    def create(self, installed):
+    def create(self, installed, image=None):
         """Boot the installed machines for the first time and enrol them."""
         self.owner = Owner(self.dir)
         self.copy_disks(installed)
         self.start(enrolled=False)
+        if image:
+            self.update(image, enrolled=False)
         self.register_passkey()
         self.allow_owner_api()
         self.enrol()
         self.forbid_owner_api()
         wait("every machine to report", 240, self.all_fresh, 3)
         log("fleet is enrolled and every machine reports")
-        self.stop()
 
     def register_passkey(self):
         hub = self.hub

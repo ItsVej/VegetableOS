@@ -42,6 +42,26 @@ fn machine(n: u8) -> Machine {
         name: String::new(),
     }
 }
+/// A hub that knows one enrolled machine for each of these disks, and their node names.
+pub(crate) fn enrolled(dir: &Path, disks: &[&str]) -> (Shared, Vec<String>) {
+    let hub = hub(&dir.join("adoption.sqlite"));
+    let mut nodes = Vec::new();
+    for (n, disk) in (1..).zip(disks) {
+        let mut machine = machine(n);
+        machine.disk_serial = (*disk).into();
+        let record = serde_json::to_string(&machine).unwrap();
+        hub.lock()
+            .unwrap()
+            .db
+            .execute(
+                "INSERT INTO machines(fingerprint,record,client) VALUES(?1,?2,?3)",
+                params![machine.fingerprint, record, [n]],
+            )
+            .unwrap();
+        nodes.push(format!("node-{}", &machine.fingerprint[..58]));
+    }
+    (hub, nodes)
+}
 #[test]
 fn adoption_spoofing_join_expiry_cap_revocation_and_race() {
     let dir = tempfile::tempdir().unwrap();

@@ -9,6 +9,10 @@ pub mod validation;
 /// Scope shared by the node restore path and owner CLI.
 pub const RESTORE_SCOPE: &str = "Restore rolls back this workspace's local disks and the instance's own Incus configuration and devices to the snapshot. It does not undo pushes, messages, spend or anything outside the VM.";
 
+/// How the disk serial of a machine starts that runs inside a PC its owner keeps using. Such a
+/// machine sleeps when that PC does.
+pub const PC_DISK: &str = "VEGPC-";
+
 /// Version of the `veg` runtime, shared by every daemon and the CLI.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

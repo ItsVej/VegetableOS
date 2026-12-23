@@ -159,6 +159,7 @@ class VM:
     def __init__(self, name, index, directory, memory=6144, cpus=4):
         self.name, self.index, self.dir = name, index, pathlib.Path(directory)
         self.memory, self.cpus = memory, cpus
+        self.hint = None  # The hub's address, for a machine inside a PC that hears no announcements.
         self.ip = f"{LAN}.{10 + index}"
         # vsock addresses are shared by the whole host, so derive them from this container's identity.
         seed = int.from_bytes(os.urandom(3), "big")
@@ -183,7 +184,11 @@ class VM:
             "-drive", f"if=none,id=root,format=qcow2,cache=none,discard=unmap,file={self.disk}",
             "-device", f"virtio-blk-pci,drive=root,serial=BENCH-{self.name.upper()}",
         ]
-        if network:
+        if network and self.hint:
+            args += ["-netdev", "user,id=lan,net=198.18.0.0/24,ipv6=off", "-device", "virtio-net-pci,netdev=lan",
+                     *credential("tmpfiles.extra", "d /run/vegetableos 0755 root root -\n"
+                                 f"f /run/vegetableos/hub-hint 0644 root root - {self.hint}\n")]
+        elif network:
             args += ["-netdev", f"tap,id=lan,ifname={tap},script=no,downscript=no",
                      "-device", f"virtio-net-pci,netdev=lan,mac=52:54:00:77:00:{10 + self.index:02x}"]
         else:
@@ -196,7 +201,7 @@ class VM:
         if self.running():
             raise BenchError(f"{self.name} is already running")
         tap = f"tap{self.index}"
-        if kwargs.get("network", True) and not pathlib.Path(f"/sys/class/net/{tap}").exists():
+        if kwargs.get("network", True) and not self.hint and not pathlib.Path(f"/sys/class/net/{tap}").exists():
             run("ip", "tuntap", "add", tap, "mode", "tap")
             run("ip", "link", "set", tap, "master", "br0", "up")
         self.channel.forget()
