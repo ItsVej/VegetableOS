@@ -1433,7 +1433,29 @@ async fn models_action(s: Shared, headers: axum::http::HeaderMap, action: &str) 
     login_action(s, login_hub()?, headers, action).await
 }
 async fn models(State(s): State<Shared>, headers: axum::http::HeaderMap) -> Result<Value> {
-    models_action(s, headers, "list").await
+    static LIST: Mutex<Option<(std::time::Instant, Value)>> = Mutex::const_new(None);
+    asked_once(&LIST, || models_action(s, headers, "list")).await
+}
+/// Pages that ask together share one answer. It is always to a question put after the page asked,
+/// so a page never shows something older than itself.
+async fn asked_once<F>(
+    last: &Mutex<Option<(std::time::Instant, Value)>>,
+    ask: impl FnOnce() -> F,
+) -> Result<Value>
+where
+    F: Future<Output = Result<Value>>,
+{
+    let arrived = std::time::Instant::now();
+    let mut last = last.lock().await;
+    if let Some((asked, answer)) = &*last
+        && *asked >= arrived
+    {
+        return Ok(Json(answer.clone()));
+    }
+    let asked = std::time::Instant::now();
+    let answer = ask().await?;
+    *last = Some((asked, answer.0.clone()));
+    Ok(answer)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1695,6 +1717,30 @@ mod login_transport_tests {
             let i = inbox.lock().await;
             assert!(i.requests.is_empty() && i.telemetry.is_empty() && i.relay.pending.is_empty());
         }
+    }
+    #[tokio::test]
+    async fn pages_that_ask_together_share_an_answer_no_older_than_themselves() {
+        let (last, questions) = (Mutex::new(None), std::cell::Cell::new(0));
+        let ask = || {
+            asked_once(&last, || async {
+                questions.set(questions.get() + 1);
+                let number = questions.get();
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                if number == 4 {
+                    return Err(error("busy"));
+                }
+                Ok(Json(json!(number)))
+            })
+        };
+        let answers = futures_util::future::join_all((0..40).map(|_| ask())).await;
+        let numbers: Vec<_> = answers.into_iter().map(|a| a.unwrap().0).collect();
+        // The first question was already under way when the others asked.
+        assert_eq!(numbers[0], json!(1));
+        assert!(numbers[1..].iter().all(|number| *number == json!(2)));
+        assert_eq!(ask().await.unwrap().0, json!(3));
+        // A failure is nobody else's answer.
+        assert!(ask().await.is_err());
+        assert_eq!(ask().await.unwrap().0, json!(5));
     }
     #[tokio::test]
     async fn many_tabs_wait_their_turn_at_the_hub_machine_and_frost_does_not() {
