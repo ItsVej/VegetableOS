@@ -14,7 +14,7 @@ from unittest import mock
 
 import owner
 from owner import Owner
-from vm import BenchError, PushService, install, log, wait
+from vm import BenchError, install, log, push_service, wait
 
 ALL = {}
 
@@ -203,7 +203,7 @@ systemctl start --no-block vegetableos-snapshots.service""", check=False)
 @drill
 def hub_lost(fleet):
     """The hub machine dies for good. The owner's phone must hear about it within ten minutes."""
-    service = PushService()
+    service = push_service()
     fleet.allow_owner_api()
     fleet.request("POST", "/owner/push", fleet.owner.phone())
     fleet.forbid_owner_api()
@@ -712,7 +712,7 @@ def finished(veg, settings):
 def machine_removed(fleet):
     """One member is removed while it is on, one while it is off. Only the passkey brings one back."""
     work = Workspace(fleet)
-    service = PushService()
+    service = push_service()
     fleet.allow_owner_api()
     answering(fleet, time.monotonic())
     fleet.request("POST", "/owner/push", fleet.owner.phone())

@@ -1,5 +1,6 @@
 """Machines and LAN for the fleet bench. Runs inside the bench container only."""
 import base64
+import functools
 import hashlib
 import io
 import json
@@ -338,6 +339,17 @@ class PushService:
                     if PUSH_SERVICE.encode() in hello:
                         self.calls.append((time.monotonic(), address[0]))
         threading.Thread(target=serve, daemon=True).start()
+
+
+@functools.cache
+def _push_service():
+    return PushService()
+
+
+def push_service():
+    """One for all drills of a run, because it keeps its address. Each drill starts without calls."""
+    _push_service().calls.clear()
+    return _push_service()
 
 
 class Files:
