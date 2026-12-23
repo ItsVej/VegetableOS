@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 
 import drills
 from fleet import Fleet
-from vm import BenchError, log
+from vm import BenchError, log, wait
 
 WORK = pathlib.Path("/work")
 
@@ -61,8 +61,11 @@ def drill(name, image=None, target=None):
             fleet.update(image)
         record["measured"] = drills.ALL[name](fleet)
         for vm in fleet.vms:  # A fleet that reports can still have a service that does not work.
-            if fleet.target and vm.running() and (state := vm.wait_boot()) != "running":
-                raise BenchError(f"{vm.name} is {state}: {vm.sh('systemctl --failed --no-legend --plain')}")
+            if fleet.target and vm.running():
+                try:  # Resource reports run once per minute, and failed while the hub was away.
+                    wait("every service", 150, lambda: vm.wait_boot() == "running", 10)
+                except BenchError:
+                    raise BenchError(f"{vm.name}: {vm.sh('systemctl --failed --no-legend --plain')}")
         record["result"] = "pass"
     except Exception as error:  # Every failure is a result; keep the disks and say why.
         traceback.print_exc()

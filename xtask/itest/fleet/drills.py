@@ -544,6 +544,8 @@ def machine_removed(fleet):
     _, waited = wait("the approved machine", 180, lambda: shown_as(fleet, nodes[on.name]) == "Ready", 3)
     if shown_as(fleet, nodes[off.name]) != "Wants to come back":
         raise BenchError("approving one machine let the other in")
+    fleet.approve(fleet.request("POST", f"/owner/nodes/{nodes[off.name]}/return"))
+    wait("the other machine, once approved", 180, lambda: shown_as(fleet, nodes[off.name]) == "Ready", 3)
     work.intact()
     return {"back_after_seconds": round(waited)}
 
