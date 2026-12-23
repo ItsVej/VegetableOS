@@ -391,8 +391,8 @@ class WindowsWorkspace:
 def update_windows(fleet):
     """The owner updates the hub over SSH, then the others from Canopy. A Windows workspace works on after it,
     and after an ordinary restart of its machine."""
+    fleet.update(fleet.target, [fleet.hub])  # First, because the old hub hangs over and over.
     work = WindowsWorkspace(fleet, fleet.members[0])
-    fleet.update(fleet.target, [fleet.hub])
     fleet.release(fleet.target, f"v0.2.0-bench.{int(time.time())}")
     fleet.trust_bench_releases()
     fleet.allow_owner_api()
