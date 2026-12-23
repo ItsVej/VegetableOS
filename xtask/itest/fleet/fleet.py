@@ -301,15 +301,17 @@ systemctl restart vegetableos-hub.service""", 120)
                      {"id": options["id"], "assertion": self.owner.sign(options["publicKey"]["challenge"])})
         return self.request("GET", "/owner/status")
 
-    def enrol(self):
+    def enrol(self, vms=None):
+        vms = vms or self.members
+
         def waiting():
             machines = self.request("GET", "/owner/adoption")
             machines = machines.get("machines", machines) if isinstance(machines, dict) else machines
             ready = [m for m in machines if m["state"] == "Awaiting approval"]
-            return ready if len(ready) == len(self.members) else None
+            return ready if len(ready) == len(vms) else None
         machines, waited = wait("members to ask to join", 420, waiting, 3)
         log(f"{len(machines)} members asked to join after {waited:.0f}s")
-        names = {m["fingerprint"]: f"node-{i}" for i, m in enumerate(machines, 1)}
+        names = {m["fingerprint"]: f"node-{i}" for i, m in enumerate(machines, vms[0].index)}
         batch = self.request("POST", "/owner/adoption/prepare", {"machines": names})
         result = self.request("POST", "/owner/adoption/deliver", {
             "id": bytes(batch["operation"]["id"]).hex(), "codes": {},

@@ -121,7 +121,8 @@ cargo xtask release gate --image "$IMAGE"
 cargo xtask itest fleet create --iso path/to/older/vegetableos-live.iso
 cargo xtask itest fleet image candidate "$IMAGE" --iso target/release-build/vegetableos-live.iso
 cargo xtask itest fleet drill --image=candidate hub-hang power-cuts certificates hub-lost \
-  hub-rebuilt update update-bad-network update-broken-hub update-broken-boot
+  hub-rebuilt lost-passkey machine-returns pc-added \
+  update update-bad-network update-broken-hub update-broken-boot update-broken-member
 ```
 
 Without `itest fleet` in that older version, run `create` from the new checkout with the older

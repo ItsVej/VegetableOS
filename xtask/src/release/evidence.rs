@@ -10,20 +10,24 @@ use veg_common::release::Manifest;
 
 /// `gate` is `mise run check`; the rest are drills from `cargo xtask itest fleet`.
 /// A soak takes days, so it counts when it ran but is not required.
-const REQUIRED: [&str; 10] = [
+const REQUIRED: [&str; 14] = [
     "gate",
     "certificates",
     "hub-hang",
     "hub-lost",
     "hub-rebuilt",
+    "lost-passkey",
+    "machine-returns",
+    "pc-added",
     "power-cuts",
     "update",
     "update-bad-network",
     "update-broken-boot",
     "update-broken-hub",
+    "update-broken-member",
 ];
 /// Drills that install a machine. They count only for the exact installer that is signed.
-const INSTALL: [&str; 1] = ["hub-rebuilt"];
+const INSTALL: [&str; 2] = ["hub-rebuilt", "pc-added"];
 pub(super) const FILE: &str = "evidence.json";
 
 /// The image as machines boot it, and the commit it was built from.

@@ -98,7 +98,7 @@ cargo xtask itest fleet drill --image=candidate update-bad-network
 cargo xtask itest fleet drill --image=candidate update-broken-hub update-broken-boot update-broken-member update-retried
 # The hub's disk dies; rebuild it from a member's copy and the recovery code, with power cuts during setup:
 cargo xtask itest fleet image candidate veg:dev --iso target/iso/vegetableos-live.iso
-cargo xtask itest fleet drill --image=candidate hub-rebuilt
+cargo xtask itest fleet drill --image=candidate hub-rebuilt pc-added
 # The owner's passkey is lost while a member is off; their SSH key makes a new one:
 cargo xtask itest fleet drill --image=candidate lost-passkey
 # A passkey that counts its uses must not restart the hub; a busy member must still answer:

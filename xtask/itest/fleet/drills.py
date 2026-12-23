@@ -2,8 +2,10 @@
 import json
 import os
 import pathlib
+import pty
 import random
 import re
+import select
 import shlex
 import shutil
 import socket
@@ -16,7 +18,7 @@ from unittest import mock
 
 import owner
 from owner import Owner
-from vm import BenchError, install, log, push_service, wait
+from vm import VM, BenchError, install, log, push_service, wait
 
 ALL = {}
 
@@ -1102,6 +1104,62 @@ def machine_returns(fleet):
         wait("it to report after a restart", 300, lambda: shown_as(fleet, nodes[fleet.members[0].name]) == "Ready", 3)
         work.intact(restarted=True)
     return {"back_after_seconds": round(slowest)}
+
+
+@drill
+def pc_added(fleet):
+    """Long after the first install, the owner makes a stick with `veg iso add` and one more PC joins."""
+    iso, installed = fleet.installer()
+    answering(fleet)
+    work = Workspace(fleet)
+    fleet.owner_computer()
+    stick = fleet.dir / "add.img"
+    stick.unlink(missing_ok=True)
+    # The owner accepts every suggestion: only an empty drive, the cable, and this file.
+    log(accept_suggestions([f"/work/files/veg-{fleet.running}", "iso", "add", "--plain",
+                            "--iso", iso, "--out", str(stick)]))
+    vm = VM("node3", 3, fleet.dir)
+    (fleet.dir / "node3.install.log").unlink(missing_ok=True)
+    install(vm, stick)
+    stick.unlink()
+    vm.start()
+    vm.wait_shell()
+    fleet.allow_owner_api()
+    started = time.monotonic()
+    fleet.enrol([vm])
+    fleet.members.append(vm)
+    fleet.vms.append(vm)
+    wait("the new machine to report", 300, fleet.all_fresh, 3)
+    seconds = time.monotonic() - started
+    runs(fleet, vm, installed)
+    freeze_and_thaw(fleet, node_id(vm))  # It knows the owner's passkey.
+    work.intact()
+    Workspace(fleet, vm)
+    return {"joined_after_seconds": round(seconds)}
+
+
+def accept_suggestions(command):
+    """Run a guided command in a terminal and press Enter whenever it waits."""
+    primary, secondary = pty.openpty()
+    process = subprocess.Popen(command, stdin=secondary, stdout=secondary, stderr=secondary,
+                               env={**os.environ, "HOME": "/root", "TERM": "xterm"}, start_new_session=True)
+    os.close(secondary)
+    said, deadline = b"", time.monotonic() + 900
+    while time.monotonic() < deadline:
+        if select.select([primary], [], [], 3)[0]:
+            try:
+                said += os.read(primary, 65536)
+            except OSError:  # It ended and closed the terminal.
+                break
+        elif process.poll() is None:
+            os.write(primary, b"\r")
+    else:
+        process.kill()
+    os.close(primary)
+    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", said.decode(errors="replace"))
+    if process.wait(30):
+        raise BenchError(f"{' '.join(command)}: {text[-2000:]}")
+    return text
 
 
 # What must not grow while nobody looks: memory, files and threads of the long-running services, and disks.
