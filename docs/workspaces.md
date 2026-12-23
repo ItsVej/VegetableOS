@@ -452,15 +452,15 @@ journal records whether any Incus snapshot mutation may have started, fsynced
 before the first request. Capture also fsyncs a `frozen-by-capture` marker naming
 that crash capture **before** requesting freeze. It retains this marker on a
 failed freeze request (whose outcome may be uncertain) or a failed resume.
-Tick resumes a frozen VM only with that marker, a matching pre-mutation or
-complete capture record, and no restore barrier or incomplete journal write.
-A pre-mutation record is then removed (`SNAPSHOT-RECOVERED`); successful resume
-clears the marker. A frozen VM without capture ownership stays frozen and emits
+Tick resumes a frozen VM only with that marker, a matching capture record, and
+no restore barrier; successful resume clears the
+marker. Capture and pruning never change the live disks, so tick and the next
+start then remove what exists of an unfinished pair and its record
+(`SNAPSHOT-RECOVERED`). A frozen VM without capture ownership stays frozen and emits
 `SNAPSHOT-FROZEN-UNOWNED`, preserving operator pauses and future panic freezes made outside a capture's freeze window.
 An `incus pause` that lands during that window is undone by the capture's own resume, because `incus pause` does not
-take the workspace lock; the Phase 4 panic freeze must take that lock (or check the marker). A possible mutation remains blocked
-with `SNAPSHOT-FROZEN` or `SNAPSHOT-STUCK`; inspect **both** Incus namespaces.
-Never remove an uncertain pending record without reconciling its pair. Rollback of two disks cannot be one Incus transaction: a durable
+take the workspace lock; the Phase 4 panic freeze must take that lock (or check the marker). An unexpected journal remains blocked
+with `SNAPSHOT-FROZEN` or `SNAPSHOT-STUCK`; inspect **both** Incus namespaces. Rollback of two disks cannot be one Incus transaction: a durable
 `restore.json` records target and pre-pair before the first rollback. A failed or
 interrupted rollback retains this barrier, blocks node-local start and pruning,
 and leaves both recovery pairs for root operator recovery. `boot.autostart=false`

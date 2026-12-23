@@ -193,6 +193,11 @@ pub(crate) fn directory(project: &str) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())?;
     Ok(dir)
 }
+fn project_of(dir: &Path) -> Result<&str, String> {
+    dir.file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("invalid journal directory".into())
+}
 pub(crate) fn durable(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     let path = dir.join(name);
     let tmp = dir.join(".pending");
@@ -200,7 +205,9 @@ pub(crate) fn durable(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String
     safe_path(&tmp)?;
     let mut f = OpenOptions::new()
         .write(true)
-        .create_new(true)
+        .create(true)
+        // A power cut can leave one behind. What it announced never began.
+        .truncate(true)
         .mode(0o600)
         .open(&tmp)
         .map_err(|e| e.to_string())?;
@@ -306,7 +313,8 @@ fn rows(project: &str) -> Result<Vec<Snapshot>, String> {
             .map_err(|_| "invalid journal filename")?;
         if matches!(
             name.as_str(),
-            "restore.json"
+            ".pending" // See durable().
+                | "restore.json"
                 | "broker-refresh-required"
                 | "template-upgrade.json"
                 | "guest-image.json"
@@ -529,9 +537,9 @@ pub(crate) fn capture_owned(project: &str) -> bool {
 /// Under workspace.lock, validate capture recovery but never resume before passkey consumption.
 pub(crate) fn recover_for_thaw(project: &str) -> Result<(), String> {
     if capture_owned(project) {
-        recover_pending(&directory(project)?, true, || Ok(()))?;
+        return recover_pending(&directory(project)?, true, || Ok(()));
     }
-    Ok(())
+    recover_stopped(project) // The timer cannot repair it while the machine is frozen.
 }
 
 // Only a durable capture owner marker authorises tick to resume a frozen VM.
@@ -542,7 +550,7 @@ fn recover_pending(
     frozen: bool,
     mut unfreeze: impl FnMut() -> Result<(), String>,
 ) -> Result<(), String> {
-    if dir.join("restore.json").exists() || dir.join(".pending").exists() {
+    if dir.join("restore.json").exists() {
         return Err("SNAPSHOT-FROZEN: journal or restore recovery required".into());
     }
     let marker = dir.join(CAPTURE_FREEZE);
@@ -567,6 +575,7 @@ fn recover_pending(
         .into_iter()
         .filter(|e| {
             e.file_name().to_string_lossy().starts_with("crash-")
+                || e.file_name().to_string_lossy().starts_with("clean-")
                 || e.file_name().to_string_lossy().starts_with("tenant-")
                 || e.file_name().to_string_lossy().starts_with("change-")
         })
@@ -578,7 +587,7 @@ fn recover_pending(
             if e.file_name().to_str() != Some(&format!("{}.json", record.snapshot.name))
                 || !matches!(
                     record.snapshot.kind,
-                    Kind::Crash | Kind::Tenant | Kind::Change
+                    Kind::Crash | Kind::Clean | Kind::Tenant | Kind::Change
                 )
             {
                 return Err("invalid crash journal record".into());
@@ -590,11 +599,7 @@ fn recover_pending(
     if pending.is_empty() {
         if let Some(owner) = owner {
             // Check clean records and unexpected files too, before resuming.
-            let project = dir
-                .file_name()
-                .and_then(|p| p.to_str())
-                .ok_or("invalid journal directory")?;
-            if !rows(project)?.iter().any(|s| s.name == owner) {
+            if !rows(project_of(dir)?)?.iter().any(|s| s.name == owner) {
                 return Err("SNAPSHOT-FROZEN: capture freeze marker has no complete pair".into());
             }
             if frozen {
@@ -605,11 +610,11 @@ fn recover_pending(
         }
         return Ok(());
     }
-    if pending.len() != 1 || pending[0].1.mutation_started || dir.join(".pending").exists() {
+    if pending.len() != 1 {
         return Err(if frozen {
-            "SNAPSHOT-FROZEN: capture may have mutated Incus; inspect both namespaces"
+            "SNAPSHOT-FROZEN: unexpected journal; inspect both namespaces"
         } else {
-            "SNAPSHOT-STUCK: capture may have mutated Incus; inspect both namespaces"
+            "SNAPSHOT-STUCK: unexpected journal; inspect both namespaces"
         }
         .into());
     }
@@ -629,15 +634,28 @@ fn recover_pending(
         }
         remove(dir, CAPTURE_FREEZE)?;
     }
+    if pending[0].1.mutation_started {
+        // Neither taking nor pruning a snapshot changes the live disks, and this name was
+        // unused before. So what there is of the pair can go.
+        delete_pair(project_of(dir)?, &pending[0].1.snapshot.name)?;
+    }
     remove(
         dir,
         pending[0].0.to_str().ok_or("invalid journal filename")?,
     )?;
     println!(
-        "SNAPSHOT-RECOVERED: {}; no snapshot mutation attempted",
+        "SNAPSHOT-RECOVERED: {}; unfinished snapshot removed",
         dir.display()
     );
     Ok(())
+}
+/// Under workspace.lock: an unfinished snapshot must not keep a workspace off or frozen.
+pub(crate) fn recover_stopped(project: &str) -> Result<(), String> {
+    let dir = directory(project)?;
+    if dir.join("restore.json").exists() {
+        return Ok(()); // allow_start() refuses; both recovery pairs stay.
+    }
+    recover_pending(&dir, false, || Err("not frozen".into()))
 }
 fn freeze_for_capture(
     dir: &Path,
@@ -798,8 +816,8 @@ fn capture_version(
         verify_pair(project, &s.name)?;
         save(project, &s, true, true)
     })();
-    // Always attempt resume even when either storage operation fails. If the
-    // process is killed, the next tick recovers only a proven no-mutation record.
+    // Always attempt resume even when either storage operation fails. If the process is
+    // killed, the next tick or start removes what there is of the pair.
     if kind != Kind::Clean {
         let resumed = ws::state(project, "unfreeze");
         println!(
@@ -1241,14 +1259,18 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn delete_pair(project: &str, name: &str) -> Result<(), String> {
+    for p in paths(project, name) {
+        if incus::api("GET", &p, None, true)?.is_some() {
+            incus::api("DELETE", &p, None, false)?;
+        }
+    }
+    Ok(())
+}
 pub(crate) fn delete_all(project: &str) -> Result<(), String> {
     allow_start(project)?;
     for s in rows(project)? {
-        for p in paths(project, &s.name) {
-            if incus::api("GET", &p, None, true)?.is_some() {
-                incus::api("DELETE", &p, None, false)?;
-            }
-        }
+        delete_pair(project, &s.name)?;
         remove(&directory(project)?, &format!("{}.json", s.name))?;
     }
     Ok(())
@@ -1274,15 +1296,7 @@ mod tests {
     struct Journal(PathBuf);
     impl Journal {
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "veg-snapshot-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            fs::create_dir(&path).unwrap();
+            let path = tempfile::tempdir().unwrap().keep();
             TEST_ROOT.with(|r| *r.borrow_mut() = Some(path.clone()));
             Self(path)
         }
@@ -1669,6 +1683,23 @@ mod tests {
         recover_for_thaw("alpha").unwrap();
         assert!(!capture_owned("alpha"));
         allow_start("alpha").unwrap();
+        // A snapshot that ended early without a freeze must not keep the machine frozen either.
+        save("alpha", &s, false, false).unwrap();
+        recover_for_thaw("alpha").unwrap();
+        allow_start("alpha").unwrap();
+    }
+    #[test]
+    fn a_record_cut_short_while_written_blocks_nothing() {
+        let _journal = Journal::new();
+        let dir = directory("alpha").unwrap();
+        save("alpha", &Snapshot::parse("crash-1-0").unwrap(), true, true).unwrap();
+        fs::write(dir.join(".pending"), b"{\"snap, longer than the next one").unwrap();
+        recover_stopped("alpha").unwrap();
+        allow_start("alpha").unwrap();
+        assert_eq!(rows("alpha").unwrap().len(), 1);
+        durable(&dir, "guest-image.json", b"{}").unwrap();
+        assert_eq!(fs::read(dir.join("guest-image.json")).unwrap(), b"{}");
+        assert!(!dir.join(".pending").exists());
     }
     #[test]
     fn interrupted_capture_without_mutation_unfreezes_and_clears() {
@@ -1723,7 +1754,7 @@ mod tests {
                 .unwrap_err()
                 .contains("capture freeze recovery")
         );
-        for file in ["restore.json", ".pending", "unexpected"] {
+        for file in ["restore.json", "unexpected"] {
             fs::write(dir.join(file), b"{}").unwrap();
             assert!(recover_pending(&dir, true, || panic!("unsafe resume")).is_err());
             fs::remove_file(dir.join(file)).unwrap();
@@ -1760,20 +1791,67 @@ mod tests {
     }
 
     #[test]
-    fn possible_mutation_stays_blocked_and_failed_resume_keeps_record() {
+    fn half_a_snapshot_is_removed_and_the_workspace_starts_again() {
+        let _journal = Journal::new();
+        let dir = directory("alpha").unwrap();
+        let deleted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = deleted.clone();
+        let broken = std::rc::Rc::new(std::cell::Cell::new(true));
+        let fails = broken.clone();
+        // Incus made the first snapshot of the pair, not the second.
+        incus::TEST_API.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |method, path| match method {
+                "GET" => Ok(path.starts_with("/instances/").then(|| json!({}))),
+                "DELETE" if fails.get() => Err("storage busy".into()),
+                "DELETE" => {
+                    seen.borrow_mut().push(path.to_owned());
+                    Ok(None)
+                }
+                _ => panic!("{method} {path}"),
+            }));
+        });
+        for kind in ["crash-1-0", "tenant-1-0", "change-1-0", "clean-1-0"] {
+            let s = Snapshot::parse(kind).unwrap();
+            save("alpha", &Snapshot::parse("crash-9-0").unwrap(), true, true).unwrap();
+            save("alpha", &s, false, true).unwrap();
+            broken.set(true);
+            assert!(recover_stopped("alpha").is_err());
+            assert_blocked("incomplete snapshot pair");
+            broken.set(false);
+            // An interrupted restore keeps everything as it is.
+            fs::write(dir.join("restore.json"), b"{}").unwrap();
+            recover_stopped("alpha").unwrap();
+            assert_blocked("restore recovery");
+            fs::remove_file(dir.join("restore.json")).unwrap();
+            recover_stopped("alpha").unwrap();
+            assert_eq!(
+                deleted.borrow_mut().pop().unwrap(),
+                format!("/instances/ws-alpha/snapshots/{kind}")
+            );
+            allow_start("alpha").unwrap();
+            assert_eq!(rows("alpha").unwrap().len(), 1, "complete pairs stay");
+        }
+        // The VM can also still be frozen: the program died, not the machine.
+        let s = Snapshot::parse("crash-1-0").unwrap();
+        save("alpha", &s, false, true).unwrap();
+        durable(&dir, CAPTURE_FREEZE, s.name.as_bytes()).unwrap();
+        let resumed = std::cell::Cell::new(false);
+        recover_pending(&dir, true, || {
+            assert!(deleted.borrow().is_empty(), "resume first");
+            resumed.set(true);
+            Ok(())
+        })
+        .unwrap();
+        assert!(resumed.get());
+        allow_start("alpha").unwrap();
+        incus::TEST_API.with(|slot| *slot.borrow_mut() = None);
+    }
+    #[test]
+    fn failed_resume_keeps_record() {
         let _journal = Journal::new();
         let s = Snapshot::parse("crash-1-0").unwrap();
         let dir = directory("alpha").unwrap();
-        save("alpha", &s, false, true).unwrap();
         durable(&dir, CAPTURE_FREEZE, s.name.as_bytes()).unwrap();
-        for (frozen, alert) in [(true, "SNAPSHOT-FROZEN"), (false, "SNAPSHOT-STUCK")] {
-            assert!(
-                recover_pending(&dir, frozen, || panic!("unsafe resume"))
-                    .unwrap_err()
-                    .contains(alert)
-            );
-            assert_blocked("incomplete snapshot pair");
-        }
         save("alpha", &s, false, false).unwrap();
         assert!(
             recover_pending(&dir, true, || Err("resume failed".into()))
