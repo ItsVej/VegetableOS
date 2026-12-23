@@ -45,6 +45,9 @@ sudo incus admin shutdown --force && sudo systemctl reboot
 Those releases cut their workspaces off at a restart. The second line lets the hub's own
 workspaces shut down first; the new version starts them again. This one start
 has no automatic way back. `sudo bootc rollback` and another restart return to the old version.
+Thaw a frosted hub first. If `sudo jq .pending_health /var/lib/vegetableos/update.json` says
+`true`, an earlier update of the hub stopped half way; install the version it names in
+`.target.image_digest`; the health check goes back from any other.
 
 Only the manifest's registry reference with `@sha256:…` is passed to `bootc switch`.
 Tags are never upgrade inputs. Stage persists a durable pending-health marker before bootc can create a deployment, and does not reboot. Apply stops workspace task

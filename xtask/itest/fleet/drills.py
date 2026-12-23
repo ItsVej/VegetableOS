@@ -70,6 +70,16 @@ class Workspace:
     def boot_id(self):
         return self.sh("cat /proc/sys/kernel/random/boot_id").strip()
 
+    def needs_closing(self):
+        """Ends as a database does: it needs a few seconds, then writes that it closed properly."""
+        self.sh("mkdir -p /etc/systemd/system/work.service.d; printf '[Service]\nExecStop=/bin/sh -c "
+                "\"sleep 5; cat /proc/sys/kernel/random/boot_id >>/workspace/closed; sync\"\n' "
+                ">/etc/systemd/system/work.service.d/close.conf; systemctl daemon-reload")
+
+    def closed(self):
+        """The starts of this workspace that ended properly."""
+        return self.sh("cat /workspace/closed 2>/dev/null || true").split()
+
     def intact(self, restarted=False):
         """It runs and works on, by itself, and everything that was written is still there."""
         def lines():
@@ -274,18 +284,31 @@ def update_hub_first(fleet):
     fleet.hub.start()
     fleet.hub.wait_boot()
     # A hub starts workspaces once the owner turned models on, which needs a real subscription.
-    # A member has the same broker from the start.
+    # A member has the same broker from the start. As with a real subscription, the model route
+    # starts it, and late: the hub's workspaces have to wait for it.
     config = fleet.members[0].sh("cat /etc/vegetableos/broker/config.json")
-    fleet.hub.sh(f"umask 077; printf %s {shlex.quote(config)} >/etc/vegetableos/broker/config.json; "
-                 "mkdir -p /etc/systemd/system/multi-user.target.wants; "
-                 "ln -s /usr/lib/systemd/system/veg-broker.service /etc/systemd/system/multi-user.target.wants/; "
-                 "systemctl daemon-reload; systemctl start veg-broker.service", 60)
+    fleet.hub.sh(f"""umask 077; printf %s {shlex.quote(config)} >/etc/vegetableos/broker/config.json
+mkdir -p /etc/systemd/system/vegetableos-model-route.service.d
+cat >/etc/systemd/system/vegetableos-model-route.service.d/bench.conf <<'EOF'
+[Unit]
+ConditionPathExists=
+[Service]
+ExecCondition=
+ExecStart=
+ExecStart=/usr/bin/sleep 90
+ExecStart=/usr/bin/systemctl start veg-broker.service
+EOF
+systemctl daemon-reload; systemctl start vegetableos-model-route.service""", 180)
     # One machine is quiet enough for the old hub to stay up while its own workspace is made.
     fleet.plug_members(False)
     own = Workspace(fleet, fleet.hub, old=True)
+    own.needs_closing()
+    before = own.boot
     fleet.plug_members(True)
     fleet.update(fleet.target, [fleet.hub], first="incus admin shutdown --force")  # As in docs/updates.md.
     own.intact(restarted=True)  # From here on, a hub that hangs is a failure.
+    if own.closed() != [before]:
+        raise BenchError("the update cut the hub's workspace off")
     first = first_to_update(fleet)
     work = Workspace(fleet, first, old=True)
     old = fleet.versions()[first.name]
@@ -728,11 +751,7 @@ def clean_restart(fleet):
     """The machine restarts. Programs in its workspace may finish first, but not when it is frosted."""
     work = Workspace(fleet)
     vm, node = work.vm, node_id(work.vm)
-    # Ends as a database does: it needs a few seconds, then writes that it closed properly.
-    work.sh("mkdir -p /etc/systemd/system/work.service.d; printf '[Service]\nExecStop=/bin/sh -c "
-            "\"sleep 5; cat /proc/sys/kernel/random/boot_id >>/workspace/closed; sync\"\n' "
-            ">/etc/systemd/system/work.service.d/close.conf; systemctl daemon-reload")
-    closed = lambda: work.sh("cat /workspace/closed 2>/dev/null || true").split()
+    work.needs_closing()
     # An open terminal must not use up the time that the workspace has.
     vm.sh("systemd-run -q incus exec ws-carrot -- sleep 3600")
     began = time.monotonic()
@@ -740,7 +759,7 @@ def clean_restart(fleet):
     took = time.monotonic() - began
     first = work.boot
     work.intact(restarted=True)
-    if closed() != [first]:
+    if work.closed() != [first]:
         raise BenchError("the restart cut the workspace off")
     second = work.boot
     fleet.allow_owner_api()
@@ -753,7 +772,7 @@ def clean_restart(fleet):
         fleet.request("POST", f"/owner/nodes/{node}/thaw")) or [True], 5)
     fleet.request("POST", f"/owner/nodes/{node}/workspaces/carrot/start", None, 880)
     work.intact(restarted=True)
-    if second in closed():
+    if second in work.closed():
         raise BenchError("frost let go of the workspace while the machine restarted")
     return {"machine_restart_seconds": round(took)}
 
