@@ -23,7 +23,8 @@ bench in a disposable dev VM. Do not run against an appliance or create real pre
    No admission, budget or policy state may change because of monitoring.
 5. For a running VM omit metrics for 299 then 300 seconds; confirm only the latter
    triggers `stuck_vm`. Recover metrics and repeat to verify timer reset. A running VM
-   that writes and sends nothing for twelve five-minute samples triggers it too. A stopped
+   that writes and sends nothing for twelve five-minute samples triggers it too. A sample with
+   `stays_off` for a workspace triggers `workspace_off` at once, until that workspace runs. A stopped
    or idle VM must not trigger this rule. Stop collection for 179 then 180 seconds
    and verify `node_offline` using the hub's receipt clock, without an API reader.
    Repeated maintenance ticks and a hub restart must not repeat the outage event;

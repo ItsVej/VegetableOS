@@ -20,6 +20,11 @@ pub(crate) fn validate_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// As Incus calls it: an Ubuntu workspace has `ws-` before its name.
+pub(crate) fn validate_instance_name(name: &str) -> Result<(), String> {
+    validate_name(name.strip_prefix("ws-").unwrap_or(name))
+}
+
 pub(crate) fn runtime_directory() -> Result<std::path::PathBuf, String> {
     #[cfg(test)]
     if let Some(root) = crate::panic::test_root() {
@@ -1058,9 +1063,11 @@ pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(
                 _ => return Err("workspace is neither stopped nor running; inspect it".into()),
             };
             provision_start(project, running)?;
+            crate::workspace_return::forget(&format!("ws-{project}"));
             Ok(())
         }
         "stop" => {
+            crate::workspace_return::forget(&format!("ws-{project}"));
             let instance = checked_refresh_instance(project)?;
             terminate(project, &instance)
         }
@@ -1098,6 +1105,7 @@ pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(
             crate::changes_vm::remove_workspace_profile(project)?;
             crate::t3_connect::forget(project)?;
             crate::workspace_network::forget(project)?;
+            crate::workspace_return::forget(&format!("ws-{project}"));
             // Reservations are permanent tombstones: holes break linear probing.
             crate::t3_access::sync()?;
             crate::net::ensure()?;
@@ -2393,9 +2401,20 @@ fn missing_template_is_detected_without_allocations() {
 // Owner-only control uses the same lock, policy checks and lifecycle as the CLI.
 // Keep expected refusals in a closed result so local and enrolled relays agree.
 pub(crate) fn owner_lifecycle(action: &str, project: &str) -> Result<Value, String> {
+    lifecycle_if(action, project, &|| true)
+}
+/// Only if it is still `wanted` once nothing else is busy with a workspace.
+pub(crate) fn lifecycle_if(
+    action: &str,
+    project: &str,
+    wanted: &dyn Fn() -> bool,
+) -> Result<Value, String> {
     validate_name(project)?;
     let result = (|| {
         let _lock = owner_lock()?;
+        if !wanted() {
+            return Err(WITHDRAWN.into());
+        }
         let instance = get_instance(project)?.ok_or("workspace not found")?;
         if action == "start" && instance["status_code"] == 103 {
             return Err("workspace already running".into());
@@ -2416,6 +2435,7 @@ pub(crate) fn owner_lifecycle(action: &str, project: &str) -> Result<Value, Stri
 /// Cuts the power of a workspace that does not hear a request to shut down. Only its owner may,
 /// because work that is not on its disk is lost. Nothing here waits for the guest.
 fn power_off(project: &str, instance: &Value) -> Result<(), String> {
+    crate::workspace_return::forget(&format!("ws-{project}"));
     if instance["status_code"] == 102 {
         return Ok(());
     }
@@ -2423,11 +2443,13 @@ fn power_off(project: &str, instance: &Value) -> Result<(), String> {
     change_state(project, "stop", 0, true)?;
     cleanup
 }
+const WITHDRAWN: &str = "no longer wanted";
 pub(crate) const STILL_RUNNING: &str = "workspace did not shut down";
 fn owner_lifecycle_status(error: Option<&str>) -> &'static str {
     match error {
         None => "ok",
         Some(STILL_RUNNING) => "still_running",
+        Some(WITHDRAWN) => "withdrawn",
         Some(e) if e.starts_with("workspace operation already running:") => "busy",
         Some("workspace not found") => "not_found",
         Some("workspace already running") => "already_running",

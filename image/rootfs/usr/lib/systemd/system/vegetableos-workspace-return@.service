@@ -1,0 +1,10 @@
+[Unit]
+Description=Start %i again after its virtual machine died
+After=incus.service
+Requisite=incus.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/veg-node workspace-return %i
+TimeoutStartSec=30min
+UMask=0077

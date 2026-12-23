@@ -578,6 +578,10 @@ that ran when the machine was restarted or lost power, and those that an OS
 update stopped (see [updates](updates.md)). A workspace that you stopped stays
 stopped, and Frost keeps every one stopped until you thaw it. Every start retains its bridge, fence,
 policy and snapshot checks.
+A workspace whose virtual machine process dies, for example because the machine ran out of
+memory, starts again in the same way. After three times in an hour it stays off, and
+Canopy tells you. It also tells you when a workspace did not start again after a restart.
+One that dies after a stop that timed out stays off, and Canopy says nothing about it.
 The bot fence starts without public ingress; its normal lifecycle restores only
 approved ingress. This boot gate grants no new task or owner authorization.
 

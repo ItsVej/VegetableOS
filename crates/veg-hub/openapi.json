@@ -1355,6 +1355,7 @@
                               "memory_pressure",
                               "spend_near_ceiling",
                               "stuck_vm",
+                              "workspace_off",
                               "node_offline"
                             ],
                             "type": "string"
@@ -1400,12 +1401,14 @@
                               "memory_pressure",
                               "spend_near_ceiling",
                               "stuck_vm",
+                              "workspace_off",
                               "node_offline",
                               "node_recovered",
                               "pool_recovered",
                               "memory_pressure_recovered",
                               "spend_near_ceiling_recovered",
-                              "stuck_vm_recovered"
+                              "stuck_vm_recovered",
+                              "workspace_off_recovered"
                             ],
                             "type": "string"
                           },
@@ -4416,6 +4419,7 @@
                               "memory_pressure",
                               "spend_near_ceiling",
                               "stuck_vm",
+                              "workspace_off",
                               "node_offline"
                             ],
                             "type": "string"
@@ -4461,12 +4465,14 @@
                               "memory_pressure",
                               "spend_near_ceiling",
                               "stuck_vm",
+                              "workspace_off",
                               "node_offline",
                               "node_recovered",
                               "pool_recovered",
                               "memory_pressure_recovered",
                               "spend_near_ceiling_recovered",
-                              "stuck_vm_recovered"
+                              "stuck_vm_recovered",
+                              "workspace_off_recovered"
                             ],
                             "type": "string"
                           },

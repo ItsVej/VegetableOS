@@ -72,9 +72,8 @@ export function WorkspacePage({
   const shownName = selected || listing.isPending || offline ? visibleText(name, true) : "Workspace";
   const action = useWorkspaceAction(node, name, selected?.state, kind);
   const metrics = useQuery(metricsQuery(node));
-  const stuck = metrics.data?.active_alerts?.some(
-    (a) => a.rule === "stuck_vm" && a.workspace === (kind ? name : `ws-${name}`),
-  );
+  const alerted = (rule: string) =>
+    metrics.data?.active_alerts?.some((a) => a.rule === rule && a.workspace === (kind ? name : `ws-${name}`));
   const navigate = useNavigate();
   // A machine lists a workspace as Running as soon as it has booted, long before the start has
   // ended. Until then it is starting, and nothing here offers what only a running one can do.
@@ -187,7 +186,13 @@ export function WorkspacePage({
           <a href={`/machines#machine-${encodeURIComponent(node)}`}>Thaw this machine</a>
         </p>
       )}
-      {stuck && running && (
+      {alerted("workspace_off") && selected?.state === "Stopped" && !action.busy && (
+        <p className="notice" role="alert">
+          <strong>{shownName} did not stay on.</strong> Nobody turned it off. {machineName} tried to start it
+          again, and gave up. Nothing was deleted. Start it to try once more.
+        </p>
+      )}
+      {alerted("stuck_vm") && running && (
         <p className="notice" role="alert">
           <strong>{shownName} looks stuck.</strong> It shows no sign of activity. Stop it, then start it
           again. If it does not stop, choose Turn off now under More actions.

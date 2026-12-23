@@ -266,6 +266,9 @@ pub(crate) fn lifecycle(action: &str, name: &str) -> Result<Value, String> {
         if !is_pilot(&instance) {
             return Ok("not_found");
         }
+        if !start {
+            crate::workspace_return::forget(name);
+        }
         let mut pending_setup = false;
         if start {
             let address = reserved_address(name)?;
@@ -338,6 +341,9 @@ pub(crate) fn lifecycle(action: &str, name: &str) -> Result<Value, String> {
             ) {
                 eprintln!("Windows setup watcher for {name}: {error}");
             }
+        }
+        if start {
+            crate::workspace_return::forget(name);
         }
         Ok("ok")
     })();

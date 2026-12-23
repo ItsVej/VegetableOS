@@ -51,6 +51,7 @@ pub enum AlertKind {
     BatteryLow,
     Offline,
     Stuck,
+    Off,
     // Historical decoding only: decision 64 retired spending ceilings and alerts.
     Spend,
 }

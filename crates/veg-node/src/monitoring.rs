@@ -136,7 +136,7 @@ pub(crate) fn openmetrics(text: &str) -> Result<BTreeMap<String, Metrics>, Strin
         let Some(vm) = map.get("name") else {
             continue;
         };
-        if crate::workspace::validate_name(vm).is_err() {
+        if crate::workspace::validate_instance_name(vm).is_err() {
             continue;
         }
         let Some(n) = value
@@ -406,15 +406,23 @@ fn workspace_metrics() -> Result<BTreeMap<String, Metrics>, String> {
     let inventory = crate::incus::api("GET", "/instances?recursion=1", None, false)?
         .ok_or("missing inventory")?;
     for instance in inventory.as_array().ok_or("invalid inventory")? {
-        if instance["type"] != "virtual-machine" || instance["status"] != "Running" {
+        let off = instance["status"] == "Stopped";
+        if instance["type"] != "virtual-machine" || !off && instance["status"] != "Running" {
             continue;
         }
         let name = instance["name"].as_str().ok_or("missing instance name")?;
-        crate::workspace::validate_name(name)?;
+        crate::workspace::validate_instance_name(name)?;
+        if off && !crate::workspace_return::gave_up(name) {
+            continue;
+        }
         if !workspaces.contains_key(name) && workspaces.len() >= 32 {
             continue;
         }
         let metrics = workspaces.entry(name.into()).or_default();
+        if off {
+            metrics.insert("stays_off".into(), 1.0);
+            continue;
+        }
         if !scrape_ok {
             continue; // It runs, and nothing else is known of it now.
         }
