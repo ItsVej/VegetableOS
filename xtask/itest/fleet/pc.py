@@ -14,6 +14,7 @@ from vm import LAN, OVMF, VM, BenchError, log, run, wait
 
 INTERNET = "203.0.113.1"  # An address that the workspace rules count as the Internet.
 RELEASE = pathlib.Path("/srv/release")
+GIVEN = pathlib.Path("/srv/given")  # The same release as a folder that somebody was given.
 # What else runs on the PC: programs on each kind of address, and a Kubernetes service that only turns
 # into a container's address after the output hook.
 KUBERNETES = """
@@ -146,6 +147,12 @@ def publish(fleet, pc, image):
     manifest, signature = fleet.owner.sign_release("v0.1.0-beta.99", fleet.files.digest(image), iso, veg)
     (RELEASE / "manifest.json").write_text(manifest)
     (RELEASE / "manifest.json.sig").write_text(signature)
+    shutil.rmtree(GIVEN, ignore_errors=True)
+    GIVEN.mkdir()
+    for name in ("manifest.json", "manifest.json.sig"):
+        shutil.copy(RELEASE / name, GIVEN)
+    shutil.copy(RELEASE / "veg-x86_64-unknown-linux-musl", GIVEN / "veg")
+    (GIVEN / "vegetableos-live.iso").symlink_to(iso)
     disk = pc.dir / "release.raw"
     run("truncate", "-s", "10G", str(disk))
     run("mkfs.ext4", "-q", "-d", str(RELEASE), str(disk))
@@ -159,10 +166,14 @@ def owner_computer(fleet, pc):
     config = pathlib.Path("/root/.ssh/config")
     config.write_text(f"Host pc\n  HostName {pc.ip}\n  User owner\nHost pc 127.0.0.1\n  IdentityFile /root/.ssh/key\n{config.read_text()}")
 
-    def veg(*arguments, answer="", until=None, code=0):
+    def veg(*arguments, answer="", until=None, code=0, folder=False):
+        """With `folder`, `veg` lies in a folder with its release, and nothing is downloaded."""
+        program, source = RELEASE / "veg-x86_64-unknown-linux-musl", {"VEG_RELEASE_SOURCE": str(RELEASE)}
+        if folder:
+            program, source = GIVEN / "veg", {}
         command = subprocess.Popen(
-            [str(RELEASE / "veg-x86_64-unknown-linux-musl"), "machine", *arguments], text=True, stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "HOME": "/root", "VEG_RELEASE_SOURCE": str(RELEASE)})
+            [str(program), "machine", *arguments], text=True, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, "HOME": "/root", **source})
         command.stdin.write(answer)
         command.stdin.close()
         text = ""

@@ -1,7 +1,7 @@
 //! The owner's half of `veg machine`: it asks the hub and the owner, and lets the PC do the rest.
 use super::{USAGE, pc};
 use crate::{
-    download::Release,
+    download::{Release, gigabytes},
     iso::add::{invitation, settings},
     owner::{SshTransport, SystemSshTransport},
     workspace::{classify_ssh_error, default_ssh_config, hub_alias},
@@ -18,6 +18,7 @@ use veg_common::install_config::{Blank, Network, SMALL_ROOT_GIB, Storage, Target
 /// The PC runs this copy until its own is in place. Then the whole folder goes.
 const FOLDER: &str = r#""$HOME/.veg-machine""#;
 const COPY: &str = r#""$HOME/.veg-machine/veg""#;
+const INSTALLER: &str = r#" --installer "$HOME/.veg-machine/veg".iso"#;
 const PROGRAM: &str = "/usr/local/bin/vegetableos-machine";
 const PLATFORM: &str = "x86_64-unknown-linux-musl";
 /// Our own exit status, for a PC that cannot do this at all.
@@ -172,6 +173,8 @@ pub(super) fn add(args: &[&str]) -> Result<i32, String> {
         }
     }
     let source = match std::env::var("VEG_RELEASE_SOURCE") {
+        // The PC cannot reach a folder on this computer, so it gets the installer from here.
+        Ok(_) if Release::latest()?.here().is_some() => String::new(),
         Ok(source)
             if source
                 .chars()
@@ -234,6 +237,12 @@ fn join(pc: &Pc, hub: &Hub, memory: &str, source: &str) -> Result<i32, String> {
                 println!("Nothing was changed.");
                 return Ok(1);
             }
+            let release = Release::latest().map_err(|e| format!("{e}\nNothing was changed."))?;
+            let mut installer = "";
+            if let Some(iso) = release.checked_here()? {
+                send(pc, &iso, release.manifest.iso.size)?;
+                installer = INSTALLER;
+            }
             println!(
                 "Asking your hub to let it in. Canopy goes away for a moment; workspaces keep running."
             );
@@ -263,13 +272,61 @@ fn join(pc: &Pc, hub: &Hub, memory: &str, source: &str) -> Result<i32, String> {
             if !child.wait().is_ok_and(|s| s.success()) || !matches!(written, Some(Ok(()))) {
                 return Err(format!("Cannot send the settings to {}.", pc.called()));
             }
-            settings_file = format!(" --settings {COPY}.toml");
+            settings_file = format!(" --settings {COPY}.toml{installer}");
             after = r#"; code=$?; rm -f "$HOME/.veg-machine/veg.toml"; exit $code"#;
         }
         code => return Ok(code),
     }
     let setup = pc.here(COPY, &format!("setup {options}{settings_file}"));
     pc.run(&format!("{}{after}", root(&setup)), None, true)
+}
+/// Copy the installer to the PC, which then needs no download.
+fn send(pc: &Pc, iso: &Path, size: u64) -> Result<(), String> {
+    use std::io::Read;
+    let failed = || {
+        format!(
+            "Cannot copy the installer to {}. It needs {} of free space there, in your home folder. Nothing was changed.",
+            pc.called(),
+            gigabytes(size)
+        )
+    };
+    let mut file = File::open(iso).map_err(|e| e.to_string())?;
+    let mut child = pc
+        .command(&format!("umask 077; cat >{COPY}.iso"), false)
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let mut there = child.stdin.take().ok_or("no connection")?;
+    let (mut block, mut done, line) = (vec![0; 1 << 20], 0, std::io::stdout().is_terminal());
+    let mut shown = std::time::Instant::now();
+    let what = format!("Copying VegetableOS to {}", pc.called());
+    if !line {
+        println!("{what}: {}", gigabytes(size));
+    }
+    loop {
+        let n = file.read(&mut block).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        if there.write_all(&block[..n]).is_err() {
+            break; // Its exit status says so too.
+        }
+        done += n as u64;
+        if line && (done == size || shown.elapsed().as_millis() > 500) {
+            shown = std::time::Instant::now();
+            print!("\r{what}: {} of {}  ", gigabytes(done), gigabytes(size));
+            let _ = std::io::stdout().flush();
+        }
+    }
+    drop(there);
+    if line {
+        println!();
+    }
+    if child.wait().is_ok_and(|s| s.success()) && done == size {
+        Ok(())
+    } else {
+        Err(failed())
+    }
 }
 fn agreed() -> Result<bool, String> {
     let answer = ask("\nContinue? (Y/n) ")?;

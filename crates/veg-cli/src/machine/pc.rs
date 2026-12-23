@@ -55,6 +55,8 @@ struct Asked<'a> {
     hub: Option<Ipv4Addr>,
     memory: Option<u64>,
     settings: Option<&'a Path>,
+    /// The checked installer, when the owner's computer has sent it along.
+    installer: Option<&'a Path>,
     source: Option<&'a str>,
 }
 impl<'a> Asked<'a> {
@@ -70,6 +72,7 @@ impl<'a> Asked<'a> {
                 "--hub" => asked.hub = value.parse().ok(),
                 "--memory" => asked.memory = value.parse().ok(),
                 "--settings" => asked.settings = Some(Path::new(value)),
+                "--installer" => asked.installer = Some(Path::new(value)),
                 "--source" => asked.source = Some(value),
                 _ => return Err(super::USAGE.into()),
             }
@@ -576,7 +579,7 @@ fn begin(asked: &Asked, before: Option<Machine>, settings: &str) -> Result<(), S
         machine.packages.dedup();
         save(&machine)?;
     }
-    folder(&machine, settings)?;
+    folder(&machine, settings, asked.installer)?;
     service(&machine, asked.source)
 }
 fn unit(machine: &Machine, source: Option<&str>) -> String {
@@ -613,7 +616,7 @@ fn service(machine: &Machine, source: Option<&str>) -> Result<(), String> {
     )
 }
 /// The service's own folder. Others may see that it is there, and how much it holds.
-fn folder(machine: &Machine, settings: &str) -> Result<(), String> {
+fn folder(machine: &Machine, settings: &str, installer: Option<&Path>) -> Result<(), String> {
     let data = &machine.data;
     if account().is_none() {
         let home = data.to_str().ok_or("invalid folder")?;
@@ -649,6 +652,14 @@ fn folder(machine: &Machine, settings: &str) -> Result<(), String> {
         let (code, vars) = firmware().ok_or_else(|| std::io::Error::other("OVMF is missing"))?;
         fs::copy(code, machine.file("code.fd"))?;
         fs::copy(vars, machine.file("vars-new.fd"))?;
+        if let Some(from) = installer {
+            let iso = machine.file("installer.iso");
+            fs::copy(from, &iso)?;
+            File::open(&iso)?.sync_all()?;
+            fs::set_permissions(&iso, fs::Permissions::from_mode(0o600))?;
+            chown(&iso, Some(user), Some(group))?;
+        }
+        // Last: with these settings the service continues on its own.
         let mut join = tempfile::NamedTempFile::new_in(data)?;
         join.write_all(settings.as_bytes())?;
         chown(join.path(), Some(user), Some(group))?;

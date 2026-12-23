@@ -157,6 +157,24 @@ fn a_folder_works_like_the_web() {
     assert_eq!(fs::read(path).unwrap(), image());
 }
 #[test]
+fn a_given_folder_holds_veg_with_its_release() {
+    let dir = tempfile::tempdir().unwrap();
+    let (iso, veg) = (image(), dir.path().join("veg"));
+    assert_eq!(beside(&veg), None);
+    publish(dir.path(), "v1.0.0", &iso);
+    let source = beside(&veg).unwrap();
+    let open = || Release::open(Source::parse(&source).unwrap(), &keys(), PART).unwrap();
+    assert_eq!(open().checked_here().unwrap(), None, "only parts");
+    let whole = dir.path().join("vegetableos-live.iso");
+    fs::write(&whole, &iso).unwrap();
+    let found = open().checked_here().unwrap().unwrap();
+    assert_eq!(found, fs::canonicalize(&whole).unwrap());
+    fs::write(&whole, "something else").unwrap();
+    assert!(open().checked_here().unwrap_err().contains("not used"));
+    fs::remove_file(dir.path().join("manifest.json.sig")).unwrap();
+    assert_eq!(beside(&veg), None);
+}
+#[test]
 fn an_interrupted_download_continues_where_it_stopped() {
     let (web, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     publish(web.path(), "v0.0.1", &image());

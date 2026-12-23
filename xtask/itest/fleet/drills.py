@@ -436,6 +436,21 @@ def pc(fleet):
         raise BenchError(f"the PC is not as it was: {after}\nBefore: {before}")
     fleet.vms.remove(computer)
     fleet.members.remove(computer)
+
+    # Again, by an owner who was given a folder with `veg` and its release. The PC downloads nothing.
+    computer.outside("umount /srv/release")
+    started = time.monotonic()
+    link = re.search(r"#join=([0-9a-f]{64})\n", veg("add", "pc", "--memory", "6", answer="\n", until="#join=", folder=True))
+    measured["from_a_folder_seconds"] = round(time.monotonic() - started)
+    fleet.sign_in()
+    fleet.adopt({link[1]: "turnip"})
+    if not re.search("Turnip (joined|is running)", veg("add", "pc", folder=True)):
+        raise BenchError("the command does not say that the machine joined")
+    if computer.outside("ls -A /home/owner | grep veg-machine || :").strip():
+        raise BenchError("the copied installer is still in the owner's home folder")
+    veg("remove", "pc", answer="REMOVE\n", folder=True)
+    if (after := computer.outside(SNAPSHOT)) != before:
+        raise BenchError(f"the PC is not as it was: {after}\nBefore: {before}")
     computer.cut_power()
     computer.disk.unlink()
     return measured

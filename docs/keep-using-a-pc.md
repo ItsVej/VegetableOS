@@ -23,6 +23,9 @@ On the computer where you set up your hub:
 
 `my-laptop` is what you type after `ssh`. For that computer itself, leave the name out.
 
+If you were given a folder with `veg` and a release in it, run `veg` in that folder. It then copies the installer to the
+PC over SSH, and neither of them downloads anything.
+
 The command first shows how much memory and disk it will use, and changes nothing until you agree. It then installs
 VegetableOS, which takes about 15 minutes. You can close the terminal: the PC continues by itself, and the same command
 shows how far it is. At the end you get a link. Open it on your phone or computer, choose a name and approve with your

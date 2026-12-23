@@ -280,8 +280,8 @@ systemctl restart vegetableos-hub.service""", 120)
     def forbid_owner_api(self):
         # Not while it runs, and its socket would start it again.
         self.hub.sh("systemctl stop vegetableos-adoption.socket vegetableos-hub.service bench-jwks; "
-                    "umount --lazy /usr/bin/veg-hub && "  # The model ingress runs it too.
-                    "rm /run/vegetableos/owner-test-jwks && "
+                    "for _ in $(seq 30); do umount /usr/bin/veg-hub && break; sleep 1; done; "  # A timer runs it too.
+                    "! findmnt -n /usr/bin/veg-hub && rm /run/vegetableos/owner-test-jwks && "
                     "systemctl start vegetableos-adoption.socket vegetableos-hub.service", 120)
         self.cookie = None
 

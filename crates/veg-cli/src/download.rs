@@ -133,6 +133,15 @@ fn reason(stderr: &[u8]) -> String {
     line.chars().filter(|c| !c.is_control()).take(200).collect()
 }
 
+/// The folder of this command, if somebody was given `veg` together with its release.
+fn beside(program: &Path) -> Option<String> {
+    let folder = program.parent()?;
+    let whole = ["manifest.json", "manifest.json.sig"]
+        .iter()
+        .all(|name| folder.join(name).is_file());
+    whole.then(|| folder.to_str().map(ToOwned::to_owned))?
+}
+
 /// A release whose signature was accepted. Its files still have to match it.
 pub(crate) struct Release {
     pub(crate) manifest: Manifest,
@@ -140,10 +149,13 @@ pub(crate) struct Release {
     part: u64,
 }
 impl Release {
-    /// The newest release, or the one that `VEG_RELEASE_SOURCE` points to.
+    /// The newest release, or the one that `VEG_RELEASE_SOURCE` points to, or the one that this
+    /// command lies in.
     pub(crate) fn latest() -> Result<Self, String> {
         let source = std::env::var("VEG_RELEASE_SOURCE")
-            .unwrap_or_else(|_| veg_common::updates::DEFAULT_SOURCE.into());
+            .ok()
+            .or_else(|| beside(&std::env::current_exe().ok()?))
+            .unwrap_or_else(|| veg_common::updates::DEFAULT_SOURCE.into());
         let keys: Vec<ReleaseKey> =
             serde_json::from_str(release::KEYS).map_err(|e| e.to_string())?;
         let mut found = Self::open(Source::parse(&source)?, &keys, release::ISO_PART)?;
@@ -180,6 +192,27 @@ impl Release {
             files,
             part,
         })
+    }
+    /// The whole installer, when this release is a folder on this computer. Not checked yet.
+    pub(crate) fn here(&self) -> Option<PathBuf> {
+        let folder = url::Url::parse(&self.files.base).ok()?;
+        let folder = (folder.scheme() == "file").then(|| folder.to_file_path().ok())??;
+        Some(folder.join(&self.manifest.iso.name)).filter(|iso| iso.is_file())
+    }
+    /// The same, checked.
+    pub(crate) fn checked_here(&self) -> Result<Option<PathBuf>, String> {
+        let Some(iso) = self.here() else {
+            return Ok(None);
+        };
+        eprintln!("Checking the installer in {}…", iso.display());
+        let file = File::open(&iso).map_err(|e| format!("cannot read {}: {e}", iso.display()))?;
+        release::verify_iso(&self.manifest, file).map_err(|_| {
+            format!(
+                "{} does not match the signed release, so it was not used.",
+                iso.display()
+            )
+        })?;
+        Ok(Some(iso))
     }
     /// `veg` itself, for a platform such as `x86_64-unknown-linux-musl`.
     pub(crate) fn program(&self, platform: &str) -> Option<&CliArtifact> {
@@ -330,7 +363,7 @@ fn paused(what: &str, have: u64, size: u64) -> String {
     )
 }
 #[allow(clippy::cast_precision_loss)] // One decimal of a gigabyte.
-fn gigabytes(bytes: u64) -> String {
+pub(crate) fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
 }
 fn cache() -> Result<PathBuf, String> {
@@ -357,6 +390,10 @@ pub(crate) fn installer() -> Result<PathBuf, String> {
     crate::update::newer(&found.manifest.created, crate::update::COMMITTED)?;
     let (tag, size) = (&found.manifest.tag, found.manifest.iso.size);
     eprintln!("VegetableOS {tag}: signature checked.");
+    if let Some(path) = found.checked_here()? {
+        crate::iso::validate_input(&path)?;
+        return Ok(path);
+    }
     let line = std::io::stderr().is_terminal();
     let mut shown: Option<Instant> = None;
     let path = found.installer(&cache()?, |done| {
