@@ -40,7 +40,7 @@ fn encryption_rfc8291_vector_and_randomized_roundtrip() {
 fn vapid_signature_claims_and_persistence() {
     let d = tempfile::tempdir().unwrap();
     let p = configured(d.path());
-    let a = p.authorization("https://fcm.googleapis.com", 1000).unwrap();
+    let a = p.authorization("https://fcm.googleapis.com", 4600).unwrap();
     let token = a
         .strip_prefix("vapid t=")
         .unwrap()
@@ -92,6 +92,40 @@ fn vapid_signature_claims_and_persistence() {
     )
     .unwrap();
     assert!(Push::open(d.path()).is_err());
+}
+#[test]
+fn members_hold_finished_messages_about_the_hub_and_nothing_else() {
+    let d = tempfile::tempdir().unwrap();
+    let p = configured(d.path());
+    assert!(p.hub_messages().unwrap().down.is_empty());
+    p.subscribe(sub()).unwrap();
+    let messages = p.hub_messages().unwrap();
+    let secret =
+        SecretKey::from_slice(&decode("q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94").unwrap())
+            .unwrap();
+    let auth = decode(&sub().keys.auth).unwrap();
+    for (held, state) in [(&messages.down, "down"), (&messages.back, "back")] {
+        let [message] = held.as_slice() else {
+            panic!("one device")
+        };
+        assert_eq!(message.url, sub().endpoint);
+        verify_independently(&message.authorization);
+        let token = message.authorization.split('.').nth(1).unwrap();
+        let claims: serde_json::Value = serde_json::from_slice(&decode(token).unwrap()).unwrap();
+        let left = claims["exp"].as_u64().unwrap() - now();
+        assert!((22 * 3600..24 * 3600).contains(&left), "{left}");
+        let text = encryption::decrypt(&message.body, &secret, &auth).unwrap();
+        let text: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        assert_eq!(text["hub"], state);
+        assert_eq!(text["url"], "/#monitoring");
+    }
+    // A delivery in progress must not look like a dead hub.
+    let delivering = p.stored.lock().unwrap();
+    assert!(p.hub_messages().is_err());
+    drop(delivering);
+    // Holding them must not reveal what would be needed to write another one.
+    let held = serde_json::to_string(&messages).unwrap();
+    assert!(!held.contains(&sub().keys.auth) && !held.contains(&sub().keys.p256dh));
 }
 #[test]
 fn endpoints_payloads_urgency_and_digest() {

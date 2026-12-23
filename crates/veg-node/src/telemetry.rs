@@ -46,7 +46,7 @@ pub(crate) fn send(route: &str, value: &serde_json::Value) -> Result<serde_json:
     stream.write_all(&body).map_err(|e| e.to_string())?;
     receive(&mut stream)
 }
-fn connect(
+pub(crate) fn connect(
     read_timeout: Duration,
 ) -> Result<(StreamOwned<ClientConnection, TcpStream>, String), String> {
     let path = Path::new("/var/lib/vegetableos/tls/local.json");
@@ -239,13 +239,13 @@ fn write_hashed(
         Err("template artifact sha256 mismatch".into())
     }
 }
-fn receive(stream: &mut impl Read) -> Result<serde_json::Value, String> {
+/// The connection ended or stalled before the whole answer arrived.
+pub(crate) const INCOMPLETE: &str = "incomplete hub response";
+pub(crate) fn receive(stream: &mut impl Read) -> Result<serde_json::Value, String> {
     let mut header = Vec::new();
     while !header.ends_with(b"\r\n\r\n") {
         let mut byte = [0];
-        stream
-            .read_exact(&mut byte)
-            .map_err(|_| "incomplete hub response")?;
+        stream.read_exact(&mut byte).map_err(|_| INCOMPLETE)?;
         header.push(byte[0]);
         if header.len() > 8192 {
             return Err("hub response header too large".into());
@@ -276,9 +276,7 @@ fn receive(stream: &mut impl Read) -> Result<serde_json::Value, String> {
         .filter(|n| *n <= 1024 * 1024)
         .ok_or("unbounded hub response")?;
     let mut bytes = vec![0; size];
-    stream
-        .read_exact(&mut bytes)
-        .map_err(|_| "incomplete hub response")?;
+    stream.read_exact(&mut bytes).map_err(|_| INCOMPLETE)?;
     serde_json::from_slice(&bytes).map_err(|_| "invalid hub response".into())
 }
 
@@ -309,6 +307,7 @@ pub(crate) fn serve() -> Result<(), String> {
     let mut agent = Agent::new();
     std::thread::spawn(crate::browser_shell::serve);
     std::thread::spawn(crate::browser_desktop::serve);
+    std::thread::spawn(crate::hub_watch::serve);
     std::thread::spawn(|| {
         loop {
             let tasks =

@@ -13,6 +13,7 @@ mod fleet_mcp;
 mod garm;
 mod github;
 mod guest_mcp;
+mod hub_watch;
 mod incus;
 mod init;
 mod instructions;
