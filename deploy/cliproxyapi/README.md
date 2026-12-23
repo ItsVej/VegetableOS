@@ -39,7 +39,7 @@ not substitute similarly named forks or the management UI repository.
 
 A binary pin makes the executable auditable independently of mutable upstream
 container tags, and avoids Go/build dependencies in the host. Quadlet runs it
-read-only in the same digest-pinned Fedora 44 base used by the image's logo stage.
+read-only in the same digest-pinned Fedora 45 base used by the image's logo stage.
 The MIT notice is shipped in the host. Bumps require source/config review and a
 new archive hash. The host image carries only this operator component. The build uses skopeo to
 bundle the digest-pinned Fedora base as `/usr/share/vegetableos/cliproxyapi/base.oci.tar`.
@@ -77,8 +77,8 @@ binds only the broker client key read-only from the adapter directory; neither
 the OAuth store nor adapter config is exposed, including files created later.
 The broker also uses `PrivatePIDs=yes`, hiding host/adapter processes from its
 private `/proc`, including the alternative `/proc/<adapter pid>/root` and `mem`
-paths. The host image is Fedora 44, which ships
-[systemd 259](https://packages.fedoraproject.org/pkgs/systemd/systemd/fedora-44.html).
+paths. The host image is Fedora 45, which ships
+[systemd 262](https://packages.fedoraproject.org/pkgs/systemd/systemd/fedora-45.html).
 [PrivatePIDs was added in 257](https://www.freedesktop.org/software/systemd/man/258/systemd.exec.html#PrivatePIDs=);
 the image check requires both systemd >= 257 and the effective unit setting.
 No adapter user namespace is added: the PID boundary closes this path without

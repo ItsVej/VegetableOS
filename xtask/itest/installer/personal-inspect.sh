@@ -29,7 +29,7 @@ sed -n '1p' "$CREDENTIALS_DIRECTORY/fixture-secrets" > /run/s9-wifi-pattern
 sed -n '2p' "$CREDENTIALS_DIRECTORY/fixture-secrets" > /run/s9-tunnel-pattern
 grep -Fq -f /run/s9-wifi-pattern /etc/NetworkManager/system-connections/vegetableos-wifi.nmconnection
 jq -r .TunnelSecret /etc/cloudflared/$id.json | grep -Fxq -f /run/s9-tunnel-pattern
-sed -e '/# BEGIN OWNER/,/# END OWNER/d' -e "s/{{TUNNEL_ID}}/$id/g" -e 's/{{SSH_HOSTNAME}}/fake-t18.example.invalid/g' \
+sed -e '/# BEGIN MCP/,/# END MCP/d' -e '/# BEGIN OWNER/,/# END OWNER/d' -e "s/{{TUNNEL_ID}}/$id/g" -e 's/{{SSH_HOSTNAME}}/fake-t18.example.invalid/g' \
   -e 's/{{ACCESS_TEAM}}/fake-t18-team/g' -e 's/{{ACCESS_AUD}}/0000000000000000000000000000000000000000000000000000000000000000/g' \
   /usr/share/vegetableos/cloudflared-fleet.yml > /run/s9-expected.yml
 cmp /run/s9-expected.yml /etc/cloudflared/config.yml
@@ -43,8 +43,8 @@ for attempt in $(seq 1 60); do systemctl is-active --quiet sshd.service && break
 systemctl is-active --quiet sshd.service
 sshd -t
 sshd -T > /run/s9-sshd.txt
-grep -qx 'passwordauthentication no' /run/s9-sshd.txt
-grep -qx 'kbdinteractiveauthentication no' /run/s9-sshd.txt
+grep -qix 'passwordauthentication no' /run/s9-sshd.txt
+grep -qix 'kbdinteractiveauthentication no' /run/s9-sshd.txt
 systemctl start vegetableos-facts.service
 jq -e '.node_role == "hub" and .firstboot == "ok" and .tunnel_access == "acknowledged"' /run/vegetableos/facts.json
 /usr/libexec/vegetableos-overview-facts tunnel
@@ -75,6 +75,9 @@ scan() {
 }
 scan JOURNAL /run/s11-journal.txt
 scan VAR-LOG /var/log
+# The kernel refuses the first open of a composefs file over 2 GiB after a boot: overlayfs
+# loads its verity data without O_LARGEFILE. Every later open works, so do the first one here.
+find /usr -xdev -type f -size +2G -exec sh -c 'for file; do head -c 1 "$file" >/dev/null 2>&1 || :; done' _ {} +
 # /usr is the actual booted immutable image; /sysroot/composefs holds the
 # stored image objects and metadata (no mutable firstboot credential files).
 scan IMAGE /usr /sysroot/composefs

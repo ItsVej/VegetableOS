@@ -950,7 +950,7 @@ it("does not adopt another provider's terminal verification as Codex", async () 
     expect(onVerified).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Connect ChatGPT" }));
     expect(await screen.findByRole("button", { name: "Review ChatGPT settings" })).toBeVisible();
-    expect(onVerified).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onVerified).toHaveBeenCalledTimes(1));
   } finally {
     vi.unstubAllGlobals();
   }

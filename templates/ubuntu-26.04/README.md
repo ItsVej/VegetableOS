@@ -10,9 +10,8 @@ cargo xtask itest template
 ```
 
 The builder requires the repository toolchain (including pnpm/Biome), Python
-3.11+, curl, Docker, and the existing installer suite
-image `vegetableos-itest:t14` (build its pinned-base Dockerfile through the dev
-bench setup). Assembly is privileged **inside Docker**, with networking disabled,
+3.11+, curl and Docker. It first builds the suite image `vegetableos-itest:t14` from
+its pinned-base Dockerfile. Assembly is privileged **inside Docker**, with networking disabled,
 no Docker socket, no home mount, and only the template output directory writable.
 The suite image supplies QEMU, filesystem tools and GnuPG. Its installed package
 versions are an external build-tool input; record its image ID with evidence.
@@ -328,8 +327,10 @@ requires a valid InRelease signature from pinned key
 and that index's SHA-256/size/version/architecture/filename entry for the deb.
 The signed payload is extracted selectively: no maintainer scripts, apt source,
 cron updater, vendor AppArmor profile, management service or setuid helper is
-installed. Cached signed metadata is immutable by hash; an upstream metadata
-rotation requires retaining those cache inputs or reviewing a new lock.
+installed. Brave replaces InRelease and Packages at the same URL with every release,
+and its signing key when it adds one, so the locked copies are committed as
+`assets/brave-*`. To update Brave, replace InRelease and Packages together with the
+deb's entry in `downloads.json`.
 The snapshot supplies shared libraries and DejaVu/Liberation fonts.
 
 One unmodified Brave binary lives at `/opt/brave.com/brave/brave.real`. Root-owned

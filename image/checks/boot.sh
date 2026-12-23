@@ -15,7 +15,7 @@ rpm -q bootc composefs systemd-boot-unsigned incus incus-client curl kmod iprout
     qemu-device-display-virtio-vga qemu-device-usb-redirect \
     spice-glib python3-gobject-base || fail 'required host package missing'
 for package in incus incus-client incus-agent; do
-    [ "$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$package")" = '6.23-3.fc44.veg1' ] \
+    [ "$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$package")" = '6.23-3.fc45.veg1' ] \
         || fail "missing patched Fedora package: $package"
 done
 grep -Fxq 'Environment=INCUS_EDK2_PATH=/usr/share/edk2/ovmf' /usr/lib/systemd/system/incus.service \
