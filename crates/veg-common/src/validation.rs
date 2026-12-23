@@ -316,10 +316,14 @@ pub fn workspace_prepare_message(message: &str) -> &str {
     if workspace_sizing_message(message) {
         return message;
     }
+    // A machine on an older release still names the places Canopy had then.
     if let Some(name) = message.strip_prefix("Workspace '").and_then(|s| {
-        s.strip_suffix(
-            "' already exists. Find it under Garden or Machines → View machine → Workspaces.",
-        )
+        s.strip_suffix("' already exists. Find it under Workspaces.")
+            .or_else(|| {
+                s.strip_suffix(
+                    "' already exists. Find it under Garden or Machines → View machine → Workspaces.",
+                )
+            })
     }) && (1..=40).contains(&name.len())
         && name.as_bytes()[0].is_ascii_lowercase()
         && name.as_bytes()[name.len() - 1].is_ascii_alphanumeric()
@@ -472,8 +476,10 @@ fn origin_mismatch_points_to_owner_app_configuration() {
 
 #[test]
 fn workspace_collision_message_is_closed_and_names_the_machine_list() {
-    let message = "Workspace 'test' already exists. Find it under Garden or Machines → View machine → Workspaces.";
+    let message = "Workspace 'test' already exists. Find it under Workspaces.";
     assert_eq!(workspace_prepare_message(message), message);
+    let older = "Workspace 'test' already exists. Find it under Garden or Machines → View machine → Workspaces.";
+    assert_eq!(workspace_prepare_message(older), older);
     for name in ["bad/name", "UPPER", "", "test\nsecret", "test' injection"] {
         let unsafe_message = message.replace("'test'", &format!("'{name}'"));
         assert_ne!(workspace_prepare_message(&unsafe_message), unsafe_message);
