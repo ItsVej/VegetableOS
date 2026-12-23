@@ -372,11 +372,12 @@ pub(crate) fn set_state(name: &str, start: bool) -> Result<(), String> {
         crate::panic::allow_operations()?;
     }
     stop_requested(name, !start)?;
-    let action = if start { "start" } else { "stop" };
+    // Windows may install its own updates before it shuts down.
+    let (action, seconds) = if start { ("start", 60) } else { ("stop", 300) };
     api(
         "PUT",
         &format!("/instances/{name}/state"),
-        Some(&json!({"action":action,"timeout":60,"force":false,"stateful":false})),
+        Some(&json!({"action":action,"timeout":seconds,"force":false,"stateful":false})),
         false,
     )?;
     Ok(())
