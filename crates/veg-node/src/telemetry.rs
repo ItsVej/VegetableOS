@@ -401,8 +401,9 @@ pub(crate) fn serve() -> Result<(), String> {
         }
     });
     loop {
-        agent.poll(|reply| send("control", reply));
-        std::thread::sleep(Duration::from_secs(2));
+        if !agent.poll(|reply| send("control", reply)) {
+            agent.rest(Duration::from_secs(2));
+        }
     }
 }
 
@@ -428,34 +429,84 @@ fn cached_connection<T>(
 
 type Command = (serde_json::Value, Vec<String>);
 struct Agent {
+    /// Changes, one after the other.
     normal: std::sync::mpsc::Sender<Command>,
+    questions: std::sync::mpsc::Sender<Command>,
     completed: std::sync::mpsc::Receiver<serde_json::Value>,
     results: std::sync::mpsc::Sender<serde_json::Value>,
     reply: serde_json::Value,
     run: fn(Vec<String>) -> serde_json::Value,
+}
+fn workers(
+    count: usize,
+    run: fn(Vec<String>) -> serde_json::Value,
+    results: &std::sync::mpsc::Sender<serde_json::Value>,
+) -> std::sync::mpsc::Sender<Command> {
+    let (sender, commands) = std::sync::mpsc::channel::<Command>();
+    let commands = Arc::new(std::sync::Mutex::new(commands));
+    for _ in 0..count {
+        let (commands, results) = (commands.clone(), results.clone());
+        std::thread::spawn(move || {
+            loop {
+                let next = commands.lock().ok().and_then(|queue| queue.recv().ok());
+                let Some((id, args)) = next else { return };
+                let _ = results.send(serde_json::json!({"id":id,"result":run(args)}));
+            }
+        });
+    }
+    sender
+}
+/// What Canopy asks to show its screens. These change nothing and wait for no lock, so they need not
+/// wait behind a workspace that takes minutes to start.
+fn is_question(args: &[String]) -> bool {
+    let verb = |index: usize| args.get(index).map(String::as_str);
+    match verb(0) {
+        Some("fleet") => matches!(verb(1), Some("nodes" | "status" | "list_workspaces")),
+        Some(verb) => matches!(
+            verb,
+            "start-work-status"
+                | "paused-tasks"
+                | "update-check"
+                | "update-status"
+                | "workspace-snapshots"
+                | "workspace-network-show"
+                | "windows-network-show"
+                | "workspace-skills-list"
+                | "network-control-addresses"
+        ),
+        None => false,
+    }
 }
 impl Agent {
     fn new() -> Self {
         Self::with_runner(execute)
     }
     fn with_runner(run: fn(Vec<String>) -> serde_json::Value) -> Self {
-        let (normal, commands) = std::sync::mpsc::channel::<Command>();
         let (results, completed) = std::sync::mpsc::channel();
-        let output = results.clone();
-        std::thread::spawn(move || {
-            for (id, args) in commands {
-                let _ = output.send(serde_json::json!({"id":id,"result":run(args)}));
-            }
-        });
+        let normal = workers(1, run, &results);
+        let questions = workers(3, run, &results);
         Self {
             run,
             normal,
+            questions,
             completed,
             results,
             reply: serde_json::Value::Null,
         }
     }
-    fn poll(&mut self, send: impl FnOnce(&serde_json::Value) -> Result<serde_json::Value, String>) {
+    /// Wait for the next visit to the hub, but not when there is an answer to bring.
+    fn rest(&mut self, pause: Duration) {
+        if !self.reply.is_null() {
+            std::thread::sleep(pause); // It could not be delivered.
+        } else if let Ok(reply) = self.completed.recv_timeout(pause) {
+            self.reply = reply;
+        }
+    }
+    /// Visit the hub once. Returns whether it had a command, because then it may have more.
+    fn poll(
+        &mut self,
+        send: impl FnOnce(&serde_json::Value) -> Result<serde_json::Value, String>,
+    ) -> bool {
         if self.reply.is_null() {
             self.reply = self.completed.try_recv().unwrap_or(serde_json::Value::Null);
         }
@@ -499,10 +550,17 @@ impl Agent {
                         let _ = results.send(serde_json::json!({"id":id,"result":run(args)}));
                     });
                 } else {
-                    let _ = self.normal.send((id.clone(), args));
+                    let queue = if is_question(&args) {
+                        &self.questions
+                    } else {
+                        &self.normal
+                    };
+                    let _ = queue.send((id.clone(), args));
                 }
+                return true;
             }
         }
+        false
     }
 }
 fn expire_device_reply(reply: &mut serde_json::Value) {
@@ -784,6 +842,8 @@ mod tests {
         fn run(args: Vec<String>) -> serde_json::Value {
             if args[0] == "panic" {
                 PANIC.store(true, std::sync::atomic::Ordering::SeqCst);
+            } else if args[0] == "paused-tasks" {
+                return json!("answered");
             } else {
                 let mut busy = BUSY.lock().unwrap();
                 *busy = true;
@@ -802,6 +862,15 @@ mod tests {
             .unwrap();
         assert!(!timeout.timed_out());
         drop(busy);
+        // Another start waits its turn. A question does not, and its answer ends the rest at once.
+        assert!(agent.poll(|_| Ok(json!({"id":3,"args":["workspace-start","b"]}))));
+        assert!(agent.poll(|_| Ok(json!({"id":4,"args":["paused-tasks"]}))));
+        agent.rest(Duration::from_secs(60));
+        assert_eq!(agent.reply, json!({"id":4,"result":"answered"}));
+        assert!(!agent.poll(|reply| {
+            assert_eq!(reply["id"], 4);
+            Ok(serde_json::Value::Null)
+        }));
         agent.poll(|_| Ok(json!({"id":2,"args":["panic"]})));
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while !PANIC.load(std::sync::atomic::Ordering::SeqCst)
@@ -813,6 +882,9 @@ mod tests {
         *BUSY.lock().unwrap() = false;
         WAKE.notify_all();
         assert!(panicked);
+        agent.rest(Duration::from_secs(60));
+        let first = agent.reply["id"].clone();
+        assert!(first == 1 || first == 2, "{first}");
     }
     #[test]
     fn relay_refuses_host_setup_entry_points() {
