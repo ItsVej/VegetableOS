@@ -25,37 +25,43 @@ def drill(function):
 
 
 class Workspace:
-    """A real workspace on the first member, made from Canopy, with something writing in it."""
+    """A real workspace on the first member, or another one, made from Canopy, with something writing in it."""
 
-    def __init__(self, fleet):
+    def __init__(self, fleet, vm=None):
         fleet.allow_owner_api()
         answering(fleet, time.monotonic())
-        self.vm = fleet.members[0]
+        self.vm = vm or fleet.members[0]
         node = self.vm.sh("jq -r .node_id /var/lib/vegetableos/tls/local.json").strip()
         path = f"/owner/nodes/{node}/workspaces"
         # A machine that has just started still unpacks the template, and says so.
-        wait("the machine to be ready for a workspace", 600, lambda: fleet.request("POST", path, {
-            "name": "carrot", "vcpu": 2, "memory_gib": 2, "size_gib": 10, "t3_connect": False}, 900), 10)
-        for attempt in range(6):
-            try:
-                fleet.request("POST", f"{path}/carrot/start", None, 300)
-                break
-            except (BenchError, OSError):
-                if fleet.running != "base" or attempt == 5:
-                    raise
-                log("the installed hub hangs; restarting it by hand")  # See answering().
-                fleet.hub.sh("systemctl restart vegetableos-hub.service", 120)
-                answering(fleet, time.monotonic())
-                if "RUNNING" in self.vm.sh("incus list ws-carrot -f csv -c s"):
-                    break
+        self.ask(fleet, "incus list ws-carrot -f csv -c n", lambda: wait(
+            "the machine to be ready for a workspace", 600, lambda: fleet.request("POST", path, {
+                "name": "carrot", "vcpu": 2, "memory_gib": 2, "size_gib": 10, "t3_connect": False}, 300), 10))
+        self.ask(fleet, "incus list ws-carrot status=running -f csv -c n",
+                 lambda: fleet.request("POST", f"{path}/carrot/start", None, 300))
         fleet.forbid_owner_api()
-        self.sh("printf '[Service]\\nExecStart=/workspace/worker\\n[Install]\\nWantedBy=multi-user.target\\n' "
+        # Releases without fix/workspace-disk-first start services before their disk is there.
+        again = "Restart=always\\nRestartSec=5\\n" if fleet.running == "base" else ""
+        self.sh(f"printf '[Service]\\n{again}ExecStart=/workspace/worker\\n[Install]\\nWantedBy=multi-user.target\\n' "
                 ">/etc/systemd/system/work.service; "
                 "printf '#!/bin/sh\\nwhile sleep 1; do date +%%s >>/workspace/work; sync /workspace/work; done\\n' "
                 ">/workspace/worker; chmod +x /workspace/worker; systemctl enable -q --now work.service")
         self.boot, self.seen = self.boot_id(), []
         self.intact()
         log("a workspace is at work")
+
+    def ask(self, fleet, done, request):
+        for attempt in range(6):
+            try:
+                return request()
+            except (BenchError, OSError):
+                if fleet.running != "base" or attempt == 5:
+                    raise
+                log("the installed hub hangs; restarting it by hand")  # See answering().
+                fleet.hub.sh("systemctl restart vegetableos-hub.service", 120)
+                answering(fleet, time.monotonic())
+                if "ws-carrot" in self.vm.sh(done):
+                    return None
 
     def sh(self, script, timeout=30):
         return self.vm.sh(f"incus exec ws-carrot -- sh -c {shlex.quote(script)}", timeout)
@@ -67,8 +73,10 @@ class Workspace:
         """It runs and works on, by itself, and everything that was written is still there."""
         def lines():
             written = self.sh("cat /workspace/work").split("\n")
-            return written if len(written) > len(before) + 5 or written[:len(before)] != before else None
-        before = self.seen
+            # What it wrote before a restart does not show that it works again.
+            found.append(len(written))
+            return written if len(written) > found[0] + 5 or written[:len(before)] != before else None
+        before, found = self.seen, []
         after, _ = wait("the workspace to work on", 420, lines, 5)
         if not all(re.fullmatch(r"\d{10}", line) for line in after[:-1]) or after[:len(before)] != before:
             raise BenchError("the workspace lost or damaged work")
@@ -234,7 +242,7 @@ def update(fleet):
     """An approved release reaches every machine, one at a time, and stays. Workspaces start again."""
     answering(fleet)
     work = Workspace(fleet)
-    measured = arrives(fleet, {"usr/share/bench-next": "next"})
+    measured = arrives(fleet, {"usr/share/bench-next": "next"}, work=work)
     work.intact(restarted=True)
     return measured
 
@@ -256,7 +264,7 @@ def update_bad_network(fleet):
     return arrives(fleet, {"usr/share/bench-next": os.urandom(50 << 20).hex()}, drop)
 
 
-def arrives(fleet, files, meanwhile=lambda: None):
+def arrives(fleet, files, meanwhile=lambda: None, work=None):
     started = time.monotonic()
     new = updated(fleet, files)
     meanwhile()
@@ -271,6 +279,8 @@ def arrives(fleet, files, meanwhile=lambda: None):
         return set(versions.values()) == {new} and set(fleet.update_states().values()) == {"healthy"}
     wait("every machine to run and keep the new version", 90 * 60 if fleet.running == "base" else 45 * 60, finished, 10)
     seconds = time.monotonic() - started
+    if work:
+        work.intact(restarted=True)
     for vm in fleet.vms:  # Kept means that another restart changes nothing.
         fleet.reboot(vm)
     if set(fleet.versions().values()) != {new}:
@@ -280,7 +290,7 @@ def arrives(fleet, files, meanwhile=lambda: None):
     return {"fleet_updated_seconds": round(seconds)}
 
 
-def returns(fleet, vm, files, minutes, again=False):
+def returns(fleet, vm, files, minutes, again=False, work=None):
     """One machine gets a version that cannot work and must come back by itself."""
     old = fleet.versions()[vm.name]
     new = updated(fleet, files)
@@ -290,6 +300,8 @@ def returns(fleet, vm, files, minutes, again=False):
         answering(fleet, time.monotonic())
         fleet.approve_update()
         went_back(fleet, vm, old, new, minutes)
+    if work:
+        work.intact(restarted=True)
     fleet.reboot(vm)
     if fleet.versions()[vm.name] != old:
         raise BenchError(f"{vm.name} tried the failed version again after a restart")
@@ -312,6 +324,21 @@ def fleet_state(vm):
     return vm.sh("jq -r .state /var/lib/vegetableos/update.json", 10).strip()
 
 
+def first_to_update(fleet):
+    return min(fleet.members, key=lambda vm: vm.sh("jq -r .node_id /var/lib/vegetableos/tls/local.json").strip())
+
+
+@drill
+def update_broken_member(fleet):
+    """The new version boots, but its workspaces cannot reach a model. Work survives there and back."""
+    first = first_to_update(fleet)
+    answering(fleet)
+    work = Workspace(fleet, first)
+    measured = returns(fleet, first, {"usr/bin/veg-broker": "#!/bin/sh\nexit 1\n"}, 25, work=work)
+    work.intact(restarted=True)
+    return measured
+
+
 @drill
 def update_broken_hub(fleet):
     """The new version boots, but its hub does not run."""
@@ -321,8 +348,7 @@ def update_broken_hub(fleet):
 @drill
 def update_broken_boot(fleet):
     """The new version's kernel panics on every start. The first machine to get it must recover alone."""
-    first = min(fleet.members, key=lambda vm: vm.sh(
-        "jq -r .node_id /var/lib/vegetableos/tls/local.json").strip())
+    first = first_to_update(fleet)
     measured = returns(fleet, first, {"usr/lib/systemd/systemd": "#!/bin/sh\nexit 1\n"}, 25, again=True)
     panics = (fleet.dir / f"{first.name}.serial.log").read_text(errors="replace").count("Kernel panic - not syncing")
     if panics != 2:
@@ -403,7 +429,8 @@ def consumed(vm):
 
 def freeze_and_thaw(fleet, node):
     """The machine itself checks the passkey before it resumes."""
-    fleet.request("POST", f"/owner/nodes/{node}/panic")
+    # After a hub restart, a machine is offline until it connects again.
+    wait("the machine to take the order", 90, lambda: [fleet.request("POST", f"/owner/nodes/{node}/panic")], 3)
     fleet.approve(fleet.request("POST", f"/owner/nodes/{node}/thaw"))
 
 
@@ -517,6 +544,8 @@ def machine_removed(fleet):
     _, waited = wait("the approved machine", 180, lambda: shown_as(fleet, nodes[on.name]) == "Ready", 3)
     if shown_as(fleet, nodes[off.name]) != "Wants to come back":
         raise BenchError("approving one machine let the other in")
+    fleet.approve(fleet.request("POST", f"/owner/nodes/{nodes[off.name]}/return"))
+    wait("the other machine, once approved", 180, lambda: shown_as(fleet, nodes[off.name]) == "Ready", 3)
     work.intact()
     return {"back_after_seconds": round(waited)}
 

@@ -17,13 +17,19 @@ export type UpdateRow = {
     current_version: string;
     current_digest: string;
     available: boolean;
-    /** The release is already downloaded here from a stopped update; approving finishes it. */
+    /** Only 0.1.0-beta.23 and older send this. False: it refuses updates until it has restarted. */
     resumable?: boolean;
     reason?: string | null;
     checked_at: number;
     target: { version: string; image_digest: string; manifest_digest?: string };
     /** `restarted` maps each workspace the last update stopped to how its automatic start went. */
-    progress: { state: string; error?: string; restarted?: Record<string, string> };
+    progress: {
+      state: string;
+      error?: string;
+      restarted?: Record<string, string>;
+      pending_health?: boolean;
+      target?: { version: string };
+    };
     preflight?: { blockers?: Blocker[]; will_stop?: string[] } | null;
     rollout?: LegacyRollout;
   };
@@ -73,10 +79,13 @@ const planQuery = {
 } as const;
 
 const blockers = (row: UpdateRow) => row.result?.preflight?.blockers ?? [];
+const stuck = (row: UpdateRow) =>
+  row.result?.resumable === false && row.result.progress.pending_health === true;
+/** Its download goes on after the rollout gave up on it. */
+const downloading = (row: UpdateRow) =>
+  row.result?.progress.state === "approved" && row.result.progress.pending_health === true;
 const selectableUpdate = (row: UpdateRow) =>
-  !!row.result?.available &&
-  (row.result.progress.state !== "undo_failed" || row.result.resumable === true) &&
-  blockers(row).length === 0;
+  !!row.result?.available && !stuck(row) && !downloading(row) && blockers(row).length === 0;
 const finished = (rollout: Rollout | null) =>
   !rollout || ["applied", "failed", "consume_refused", "interrupted"].includes(rollout.state);
 const rolloutKey = (rollout: Rollout) => `${rollout.started_at ?? 0}:${rollout.operation_digest ?? ""}`;
@@ -236,8 +245,6 @@ export function restartText(result: NonNullable<UpdateRow["result"]>) {
     .map(([workspace, status]) => {
       const name = visibleText(workspace, true);
       if (status === "pending") return `${name} is starting again after the update.`;
-      if (status === "interrupted")
-        return `${name} didn't start again: the restart was interrupted. Start it from Workspaces.`;
       if (status === "upgrade_required")
         return `${name} stayed stopped after the update: it needs a configuration upgrade. On the machine, run sudo veg-node workspace upgrade ${name}, then start it.`;
       if (status === "task_paused")
@@ -591,7 +598,7 @@ export function Updates() {
       sentence = "The hub restarted during the update; check each machine.";
     } else if (inspect || rollout?.undo_failures?.length) {
       title = `Update stopped. ${inspect ? nameOf(inspect.node) : "A machine"} needs a look`;
-      sentence = `A downloaded update couldn't be cleared${inspect ? ` from ${nameOf(inspect.node)}` : ""}. Don't restart it yet.`;
+      sentence = "The downloaded version couldn't be removed. It may start at the machine's next restart.";
     } else if (healthy > 0) {
       title = "Update stopped partway";
       sentence = `${healthy} of ${plural(nodes.length, "machine")} ${healthy === 1 ? "is" : "are"} on ${version}. The rest are safely on their previous version.`;
@@ -639,7 +646,6 @@ export function Updates() {
   const locked = view !== "idle";
   const stops = selectedRows.flatMap((row) => stopsOf(row).map((name) => visibleText(name, true)));
   const knownStops = selectedRows.every((row) => row.result?.preflight);
-  const resuming = selectedRows.length > 0 && selectedRows.every((row) => row.result?.resumable === true);
   const first = selectedRows[0];
   const again = () => {
     void progress.refetch();
@@ -657,7 +663,7 @@ export function Updates() {
         const name = visibleText(row.name || row.node, true);
         const reasons = blockers(row).map((blocker) => blockerText(blocker, name));
         const result = row.result;
-        const wedged = result?.available && result.resumable === true;
+        const waiting = result?.progress.pending_health && result.progress.target?.version;
         const reasonId = `update-reason-${row.node}`;
         return (
           <li className="update-machine" key={row.node} data-selected={selected.includes(row.node)}>
@@ -715,16 +721,18 @@ export function Updates() {
                         </span>
                       </>
                     )}
-                    {wedged && !reasons.length && <p>Downloaded, waiting to restart</p>}
+                    {waiting && result.progress.state !== "restarting" && (
+                      <p>
+                        {stuck(row)
+                          ? `${name} can only be updated again after a restart, which may start ${visibleText(waiting, true)}.`
+                          : downloading(row)
+                            ? `${visibleText(waiting, true)} is still downloading.`
+                            : `${visibleText(waiting, true)} is downloaded and starts at the next restart.`}
+                      </p>
+                    )}
                     {reasons.map((reason) => (
                       <p key={reason}>{reason}</p>
                     ))}
-                    {result.progress.state === "undo_failed" && !result.resumable && (
-                      <p>
-                        {name} still holds a downloaded update we couldn't clear. Don't restart it until
-                        you've checked it.
-                      </p>
-                    )}
                     {result.progress.error && <p>The machine said: {visibleText(result.progress.error)}</p>}
                     {restartText(result).map((line) => (
                       <p key={line}>{line}</p>
@@ -755,7 +763,7 @@ export function Updates() {
               : node.phase === "undone"
                 ? `Downloaded update removed. Still on ${oldVersion(node.node)}.`
                 : node.phase === "undo_failed"
-                  ? "Still holds a downloaded update. Don't restart it yet."
+                  ? "Still has the downloaded version. It may start at the next restart."
                   : node.phase === "failed"
                     ? "The update stopped here."
                     : over
@@ -1023,11 +1031,9 @@ export function Updates() {
         <footer className="update-actions">
           {view === "idle" && available.length > 0 && (
             <Button disabled={selected.length === 0} onClick={() => void start()}>
-              {resuming
-                ? "Finish update"
-                : selected.length === 1 && first
-                  ? `Update ${nameOf(first.node)}`
-                  : `Update ${plural(selected.length, "machine")}`}
+              {selected.length === 1 && first
+                ? `Update ${nameOf(first.node)}`
+                : `Update ${plural(selected.length, "machine")}`}
             </Button>
           )}
           {view === "preparing" && <Button disabled>Preparing…</Button>}
@@ -1112,7 +1118,7 @@ export function updateStatus(result: NonNullable<UpdateRow["result"]>) {
     consumed: "Approval accepted",
     stage_undone: "Unstaged approval cleared",
     rollback_requested: "Rollback requested",
-    undo_failed: "Needs inspection: staged image kept",
+    undo_failed: "Downloaded update kept",
     staged: "Staged",
     restarting: "Restarting",
     healthy: "Healthy",

@@ -250,8 +250,10 @@ systemctl restart vegetableos-hub.service""", 120)
         raise failure
 
     def forbid_owner_api(self):
-        self.hub.sh("systemctl stop vegetableos-hub.service bench-jwks; umount /usr/bin/veg-hub && "  # Not while it runs.
-                    "rm /run/vegetableos/owner-test-jwks && systemctl start vegetableos-hub.service", 120)
+        # Not while it runs, and its socket would start it again.
+        self.hub.sh("systemctl stop vegetableos-adoption.socket vegetableos-hub.service bench-jwks; "
+                    "umount /usr/bin/veg-hub && rm /run/vegetableos/owner-test-jwks && "
+                    "systemctl start vegetableos-adoption.socket vegetableos-hub.service", 120)
         self.cookie = None
 
     def request(self, method, path, body=None, timeout=60):

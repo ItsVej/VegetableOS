@@ -276,8 +276,7 @@ pub(crate) fn check() -> Result<Value, String> {
     }
     let reason = refusal(&target, &status)?;
     let progress = read()?;
-    let resumable = reason.is_none() && resumable(&progress, &target)?;
-    let mut result = json!({"current_digest":current,"current_version":current_version,"available":reason.is_none(),"reason":reason,"resumable":resumable,"target":target,"progress":progress,"checked_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs()});
+    let mut result = json!({"current_digest":current,"current_version":current_version,"available":reason.is_none(),"reason":reason,"target":target,"progress":progress,"checked_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs()});
     if reason.is_none() {
         result["preflight"] = preflight();
     }
@@ -411,66 +410,24 @@ pub(crate) fn consume(body: &str) -> Result<Value, String> {
     crate::panic::allow_operations()?;
     let current = read()?;
     let target = verified_target()?;
-    let resume = resumable(&current, &target)?;
-    if current["pending_health"] == true && !resume {
+    // An update that ended early can be replaced, but not a download or a restart that goes on.
+    let ended = matches!(
+        current["state"].as_str(),
+        Some("staged" | "failed" | "undo_failed")
+    );
+    if current["pending_health"] == true && !(ended && current["boot_id"] == boot_id()?) {
         return Err("previous update health is still pending".into());
     }
     matching(&a.operation, &target)?;
     require_newer(&target)?;
+    let mut record = json!({});
+    if let Some(stopped) = current.get(RESTART) {
+        record[RESTART] = stopped.clone(); // The earlier attempt already stopped these.
+    }
     consume_assertion(&a.operation, &a.assertion)?;
-    if resume {
-        return record_resumed(current, &a.operation);
-    }
-    record_consumed(&target, &a.operation)
-}
-/// A stopped rollout can leave this exact release staged and awaiting restart.
-/// bootc cannot discard it, so a fresh owner approval of the same release may
-/// finish it instead of wedging the machine until an unplanned reboot.
-/// A failed apply (for example a frozen workspace) leaves the same deployment staged.
-fn resumable(record: &Value, target: &Target) -> Result<bool, String> {
-    let waiting = record["state"] == "staged"
-        || (record["state"] == "failed" && record["failed_step"] == "apply")
-        || (record["state"] == "undo_failed"
-            && (record["undo_from"] == "staged" || record["undo_from"] == "approved"));
-    if !waiting
-        || record["pending_health"] != true
-        || record["target"] != serde_json::to_value(target).map_err(|e| e.to_string())?
-    {
-        return Ok(false);
-    }
-    // Any reboot since staging has already activated or discarded the deployment.
-    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|e| e.to_string())?;
-    Ok(record["boot_id"].as_str() == Some(boot.as_str()))
-}
-const RESUME_FIELDS: [&str; 5] = [
-    "state",
-    "error",
-    "failed_step",
-    "undo_from",
-    "operation_digest",
-];
-fn record_resumed(mut record: Value, operation: &Operation) -> Result<Value, String> {
-    // Undo must restore exactly what this approval found; only a consumed,
-    // still-standing approval may make the deployment apply-able.
-    let before: serde_json::Map<String, Value> = RESUME_FIELDS
-        .iter()
-        .filter_map(|key| record.get(*key).map(|v| ((*key).to_owned(), v.clone())))
-        .collect();
-    record["resumed_from"] = Value::Object(before);
-    record["operation_digest"] = json!(veg_common::identity::hex(&operation.digest()));
-    record["state"] = json!("staged");
-    record["resumed"] = json!(true);
-    if let Some(record) = record.as_object_mut() {
-        record.remove("error");
-        record.remove("failed_step");
-        record.remove("undo_from");
-    }
-    save(&record)?;
-    audit(
-        "approved_resume",
-        record["operation_digest"].as_str().map(str::to_owned),
-    )?;
-    Ok(record)
+    // From here on no health check waits for it, so no restart may activate it.
+    discard("staged")?;
+    record_consumed(record, &target, &a.operation)
 }
 fn consume_assertion(operation: &Operation, assertion: &Value) -> Result<(), String> {
     #[cfg(test)]
@@ -487,8 +444,14 @@ fn consume_assertion(operation: &Operation, assertion: &Value) -> Result<(), Str
         )
         .map_err(|e| e.to_string())
 }
-fn record_consumed(target: &Target, operation: &Operation) -> Result<Value, String> {
-    let mut record = json!({"state":"consumed","target":target,"operation_digest":veg_common::identity::hex(&operation.digest())});
+fn record_consumed(
+    mut record: Value,
+    target: &Target,
+    operation: &Operation,
+) -> Result<Value, String> {
+    record["state"] = json!("consumed");
+    record["target"] = json!(target);
+    record["operation_digest"] = json!(veg_common::identity::hex(&operation.digest()));
     // Persist consumption even if bootc status fails after the assertion is spent.
     save(&record)?;
     audit(
@@ -536,11 +499,6 @@ pub(crate) fn apply() -> Result<Value, String> {
         return Err("no approved staged update".into());
     }
     record["state"] = json!("restarting");
-    // A requested restart spends a resumed approval: nothing is left to restore.
-    if let Some(fields) = record.as_object_mut() {
-        fields.remove("resumed");
-        fields.remove("resumed_from");
-    }
     save(&record)?;
     audit(
         "apply_requested",
@@ -552,17 +510,41 @@ pub(crate) fn apply() -> Result<Value, String> {
     )?;
     Ok(json!({"state":"restarting"}))
 }
-/// Whether this machine still has the release from an attempt that it went back from.
-fn kept(target: &Target) -> bool {
-    holds(target, "rollback")
-}
 fn holds(target: &Target, slot: &str) -> bool {
     bootc_status()
         .is_ok_and(|status| status["status"][slot]["image"]["imageDigest"] == target.image_digest)
 }
+/// Remove a version that this machine has but does not run, if there is one. `bootc rollback`
+/// also drops a staged version, but changes the boot order.
+fn discard(slot: &str) -> Result<(), String> {
+    let version = || -> Result<Value, String> {
+        let status = bootc_status()?;
+        let version = status["status"].get(slot);
+        version.cloned().ok_or("staged version unknown".into())
+    };
+    let found = version()?;
+    if found.is_null() {
+        return Ok(());
+    }
+    let id = found["composefs"]["verity"].as_str();
+    let id = id.ok_or("staged version unknown")?;
+    // An approval on the hub comes here from a sandbox in which bootc cannot write.
+    let outside = ["--quiet", "--wait", "--collect", "/usr/bin/bootc"];
+    let result = command(
+        "/usr/bin/systemd-run",
+        &[&outside[..], &["delete-deployment", id]].concat(),
+    );
+    // It can still fail to tidy up once the version itself is gone.
+    match result {
+        Err(_) if version().is_ok_and(|left| left.is_null()) => Ok(()),
+        result => result.map(drop),
+    }
+}
 fn stage_target(target: &Target) -> Result<(), String> {
-    if kept(target) {
-        return Ok(()); // bootc refuses to download it again.
+    if holds(target, "rollback") {
+        // This machine went back from it. bootc refuses to download it again, and starting the
+        // old copy would also bring back the settings of that day.
+        discard("rollback")?;
     }
     // bootc keeps the layers it has, so trying again goes on where a bad connection broke off.
     let (started, mut attempts) = (std::time::Instant::now(), 5);
@@ -581,9 +563,9 @@ fn stage_target(target: &Target) -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_secs(60));
     }
 }
+/// Whether the next restart leaves this machine as it is.
 fn nothing_staged() -> bool {
-    bootc_status()
-        .is_ok_and(|status| status["status"].is_object() && status["status"]["staged"].is_null())
+    bootc_status().is_ok_and(|status| status["status"].get("staged").is_some_and(Value::is_null))
 }
 // Preflight the whole allocation before pausing any task. Old templates are
 // expected between OS updates; missing/stopped VMs need no shutdown.
@@ -667,18 +649,6 @@ fn apply_reboot(record: &mut Value) -> Result<(), String> {
         "restarting",
         record["operation_digest"].as_str().map(str::to_owned),
     )?;
-    let target: Target =
-        serde_json::from_value(record["target"].clone()).map_err(|e| e.to_string())?;
-    if kept(&target) {
-        // Nothing is staged, so nothing happens at shutdown: do both steps here.
-        command("/usr/bin/bootc", &["rollback"])?;
-        if let Err(e) = crate::trial::arm() {
-            // The second rollback swaps the entries, so a default set by name would be the new one.
-            crate::trial::settle()?;
-            command("/usr/bin/bootc", &["rollback"])?;
-            return Err(e);
-        }
-    }
     command("/usr/bin/systemctl", &["reboot"])?;
     Ok(())
 }
@@ -691,7 +661,7 @@ fn worker_lock(action: &str) -> Result<ws::OperationLock, String> {
         // record it so a fresh approval can finish the update.
         let busy = match action {
             "apply" => "restarting",
-            "stage" => "approved",
+            "stage" | "undo" => "approved", // Undo has already stopped the download.
             _ => return,
         };
         if let Ok(mut record) = read()
@@ -703,22 +673,6 @@ fn worker_lock(action: &str) -> Result<ws::OperationLock, String> {
             let _ = save(&record);
         }
     })
-}
-/// Undoing a resumed approval restores exactly what that approval found.
-fn restore_resumed(record: &mut Value) {
-    if let Some(fields) = record.as_object_mut() {
-        let before = fields.remove("resumed_from");
-        fields.remove("resumed");
-        for key in RESUME_FIELDS {
-            fields.remove(key);
-        }
-        if let Some(Value::Object(before)) = before {
-            fields.extend(before);
-        }
-    }
-    if !record["state"].is_string() {
-        record["state"] = json!("staged");
-    }
 }
 pub(crate) fn worker(action: &str) -> Result<(), String> {
     let mut lock = Some(worker_lock(action)?);
@@ -735,29 +689,13 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
                 record["pending_health"] = json!(true);
                 record["boot_id"] = json!(boot_id()?);
                 save(&record)?;
-                // Workspaces need not wait for the download. Nothing else changes this record until
-                // it ends: approvals and restarts refuse it, and undo stops the download first.
+                // Workspaces need not wait for the download. Approvals and restarts refuse until it
+                // ends, and undo stops it first. Only the list of workspaces to start can change.
                 lock.take();
-                stage_target(&target)?;
+                let staged = stage_target(&target);
+                record = read()?;
+                staged?;
                 record["state"] = json!("staged");
-            }
-            // A resumed approval keeps the deployment that is already staged.
-            "stage" if record["state"] == "staged" && record["resumed"] == true => {
-                let target = verified_target()?;
-                if serde_json::to_value(&target).map_err(|e| e.to_string())? != record["target"] {
-                    return Err("release changed after approval".into());
-                }
-                require_newer(&target)?;
-            }
-            // Undoing a resumed approval returns to the staged state it found.
-            // Includes a resumed approval whose re-check failed at stage; never a
-            // record whose restart was already requested.
-            "undo"
-                if record["resumed"] == true
-                    && (record["state"] == "staged"
-                        || (record["state"] == "failed" && record["failed_step"] == "stage")) =>
-            {
-                restore_resumed(&mut record);
             }
             // The hub undoes every machine of a failed rollout, also one whose attempt is over.
             "undo"
@@ -767,15 +705,15 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
             {
                 return Ok(());
             }
-            "undo"
-                if record["pending_health"] == true
-                    || record["state"] == "approved"
-                    || (record["state"] == "failed" && record["failed_step"] == "stage") =>
-            {
-                if record["pending_health"] == true && !nothing_staged() {
-                    // bootc 1.17.1 exposes no verified composefs discard-only command.
-                    // rollback also changes boot ordering; never substitute it for undo.
-                    return Err("cannot discard staged composefs deployment with bootc 1.17.1; pending health retained; operator inspection required".into());
+            "undo" => {
+                if record["pending_health"] == true {
+                    if matches!(
+                        record["state"].as_str(),
+                        Some("restarting" | "rollback_requested")
+                    ) {
+                        return Err("this machine is already restarting".into());
+                    }
+                    discard("staged")?;
                 }
                 record["pending_health"] = json!(false);
                 record["state"] = json!("stage_undone");
@@ -793,11 +731,6 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
         if action == "stage" && record["state"] == "approved" && nothing_staged() {
             // The download failed: nothing waits for a restart, and the owner can simply try again.
             record["pending_health"] = json!(false);
-        }
-        if action == "undo" && record["state"] != "undo_failed" {
-            // An undo that could not discard a staged deployment leaves it waiting.
-            // A repeated undo keeps the state the first one found.
-            record["undo_from"] = record["state"].clone();
         }
         record["error"] = json!(e);
         record["failed_step"] = json!(action);
@@ -1043,14 +976,9 @@ pub(crate) fn health() -> Result<(), String> {
 }
 const RESTART: &str = "restart_after_update";
 fn remember_restarts(record: &mut Value, workspaces: Vec<String>, windows: Vec<String>) {
-    let merge = |key: &str, names: Vec<String>| {
-        let mut all: Vec<String> = record[RESTART][key]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect();
-        for name in names {
+    let merge = |key: &str, added: Vec<String>| {
+        let mut all = names(&record[RESTART], key);
+        for name in added {
             if !all.contains(&name) {
                 all.push(name);
             }
@@ -1100,11 +1028,15 @@ fn resume_running() -> Result<(), String> {
     Ok(())
 }
 /// Just after boot the lifecycle lock is often taken, and the model broker may not answer yet.
+/// Those pass within half a minute. A workspace that starts and fails must not keep the others off.
 fn start_patiently(start: &dyn Fn() -> Result<Value, String>) -> Value {
+    let started = std::time::Instant::now();
     let mut status = json!("busy");
     for _ in 0..10 {
         status = start().map_or_else(|_| json!("failed"), |v| v["status"].clone());
-        if status != "busy" && status != "refused" && status != "failed" {
+        if status != "busy" && status != "refused" && status != "failed"
+            || status != "busy" && started.elapsed() >= std::time::Duration::from_secs(30)
+        {
             break;
         }
         #[cfg(not(test))]
@@ -1112,78 +1044,72 @@ fn start_patiently(start: &dyn Fn() -> Result<Value, String>) -> Value {
     }
     status
 }
-/// Start the workspaces an update stopped, once, after a healthy (or rolled back) boot.
-/// Does nothing without a list.
+/// Start the workspaces an update stopped, also if that update never came to its restart.
+/// Does nothing without a list; `health()` drops it on a machine that is not well.
 fn resume_updated() -> Result<(), String> {
     let lock = || ws::operation_lock_within(std::time::Duration::from_secs(120));
-    let names = |restart: &Value, key: &str| -> Vec<String> {
-        restart[key]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect()
-    };
-    let (digest, workspaces, windows) = {
+    let (digest, restart) = {
         let _lock = lock()?;
         let mut record = read()?;
-        if record["pending_health"] == true
-            || !matches!(record["state"].as_str(), Some("healthy" | "rolled_back"))
-        {
+        let waiting = matches!(
+            record["state"].as_str(),
+            Some("restarting" | "rollback_requested")
+        );
+        if record["pending_health"] == true || waiting || record.get(RESTART).is_none() {
             return Ok(());
         }
-        let Some(restart) = record.as_object_mut().and_then(|r| r.remove(RESTART)) else {
-            // A run that died part-way left its unreached starts pending; say so.
-            let mut stale = false;
-            if let Some(restarted) = record["restarted"].as_object_mut() {
-                for status in restarted.values_mut().filter(|s| *s == "pending") {
-                    *status = json!("interrupted");
-                    stale = true;
-                }
-            }
-            return if stale { save(&record) } else { Ok(()) };
-        };
-        let (workspaces, windows) = (names(&restart, "workspaces"), names(&restart, "windows"));
-        // Claim the list before starting anything: a crash part-way never starts a
-        // workspace twice, and what it did not reach stays visible as pending.
-        record["restarted"] = workspaces
+        let restart = record[RESTART].clone();
+        record["restarted"] = ["workspaces", "windows"]
             .iter()
-            .chain(&windows)
-            .map(|name| (name.clone(), json!("pending")))
+            .flat_map(|key| names(&restart, key))
+            .map(|name| (name, json!("pending")))
             .collect::<serde_json::Map<_, _>>()
             .into();
         save(&record)?;
-        (record["operation_digest"].clone(), workspaces, windows)
+        (record["operation_digest"].clone(), restart)
     };
-    let report = |name: &str, status: Value| -> Result<(), String> {
+    // Only what was tried leaves the list: after a power cut here, the next start does the rest.
+    let report = |key: &str, name: &str, status: Value| -> Result<(), String> {
         let _lock = lock()?;
         let mut record = read()?;
-        // A later approval owns the record now; never mix this update's results in.
-        if record["operation_digest"] != digest || !record["restarted"].is_object() {
-            return Ok(());
+        if let Some(list) = record[RESTART][key].as_array_mut() {
+            list.retain(|other| other != name);
         }
-        record["restarted"][name] = status;
+        if ["workspaces", "windows"]
+            .iter()
+            .all(|key| names(&record[RESTART], key).is_empty())
+            && let Some(fields) = record.as_object_mut()
+        {
+            fields.remove(RESTART);
+        }
+        // A later approval owns the record now; never mix this update's results in.
+        if record["operation_digest"] == digest && record["restarted"].is_object() {
+            record["restarted"][name] = status;
+        }
         save(&record)
     };
-    // One unsaved result must not keep the remaining workspaces stopped.
-    let report = |name: &str, status: Value| {
-        if let Err(e) = report(name, status) {
-            eprintln!("veg-node: update-resume: {name}: result not saved: {e}");
+    for key in ["workspaces", "windows"] {
+        for name in names(&restart, key) {
+            let status = if key == "windows" {
+                start_patiently(&|| crate::windows_workspace::lifecycle(true, &name))
+            } else {
+                start_patiently(&|| ws::owner_lifecycle("start", &name))
+            };
+            // One unsaved result must not keep the remaining workspaces stopped.
+            if let Err(e) = report(key, &name, status) {
+                eprintln!("veg-node: update-resume: {name}: result not saved: {e}");
+            }
         }
-    };
-    for name in workspaces {
-        report(
-            &name,
-            start_patiently(&|| ws::owner_lifecycle("start", &name)),
-        );
-    }
-    for name in windows {
-        report(
-            &name,
-            start_patiently(&|| crate::windows_workspace::lifecycle(true, &name)),
-        );
     }
     audit("workspaces_restarted", digest.as_str().map(str::to_owned))
+}
+fn names(restart: &Value, key: &str) -> Vec<String> {
+    restart[key]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect()
 }
 pub(crate) fn packages(project: &str, force: bool) -> Result<Value, String> {
     ws::validate_name(project)?;
@@ -1518,7 +1444,7 @@ mod tests {
                         "panic_status" => Ok(json!("clear")),
                         "drop-status" => Ok(json!(false)),
                         "/usr/bin/bootc" if args[0] == "status" => Ok(json!(
-                            json!({"status":{"booted":{"image":{"imageDigest":*boot.borrow(),"timestamp":"2099-01-01T00:00:00Z"}}}})
+                            json!({"status":{"staged":null,"booted":{"image":{"imageDigest":*boot.borrow(),"timestamp":"2099-01-01T00:00:00Z"}}}})
                                 .to_string()
                         )),
                         "/usr/bin/systemctl" if args[0] == "is-active" && outcome == "rollback" => {
@@ -1730,14 +1656,20 @@ mod tests {
             }));
         });
         let restart = json!({"workspaces":["gone"],"windows":["gone-win"]});
-        for state in ["restarting", "rollback_requested", "failed"] {
-            save(&json!({"state":state,"pending_health":state != "failed",RESTART:restart}))
-                .unwrap();
+        for state in ["restarting", "rollback_requested", "staged"] {
+            save(&json!({"state":state,"pending_health":true,RESTART:restart})).unwrap();
             resume().unwrap();
             assert_eq!(read().unwrap()[RESTART], restart);
             assert!(read().unwrap().get("restarted").is_none());
         }
-        for state in ["healthy", "rolled_back"] {
+        // The last three: approved again after an update that stopped them, then a power cut.
+        for state in [
+            "healthy",
+            "rolled_back",
+            "approved",
+            "failed",
+            "stage_undone",
+        ] {
             save(&json!({"state":state,"pending_health":false,RESTART:restart})).unwrap();
             resume().unwrap();
             let record = read().unwrap();
@@ -1747,21 +1679,17 @@ mod tests {
                 json!({"gone":"not_found","gone-win":"not_found"})
             );
             assert!(record.get("restarted").is_some());
-            // The claimed list is spent: a second run starts nothing.
-            save(&json!({"state":state,"pending_health":false})).unwrap();
+            // The list is spent: a second run starts nothing.
             resume().unwrap();
-            assert!(read().unwrap().get("restarted").is_none());
-            // A run that died part-way leaves its unreached starts marked interrupted.
-            save(
-                &json!({"state":state,"pending_health":false,"restarted":{"a":"ok","b":"pending"}}),
-            )
-            .unwrap();
-            resume().unwrap();
-            assert_eq!(
-                read().unwrap()["restarted"],
-                json!({"a":"ok","b":"interrupted"})
-            );
+            assert_eq!(read().unwrap(), record);
         }
+        // Power fails while the first one starts: the next boot still knows both.
+        save(&json!({"state":"healthy","pending_health":false,RESTART:restart})).unwrap();
+        crate::incus::TEST_API.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(|_, _| panic!("power cut")));
+        });
+        assert!(std::panic::catch_unwind(resume).is_err());
+        assert_eq!(read().unwrap()[RESTART], restart);
         // A start that finds a newer approval's record leaves that record alone.
         save(&json!({"state":"healthy","pending_health":false,"operation_digest":"old",RESTART:restart})).unwrap();
         crate::incus::TEST_API.with(|slot| {
@@ -1879,6 +1807,10 @@ mod tests {
                 "verified-target" => Ok(json!(fixture_target())),
                 "/usr/bin/bootc" if args[0] == "switch" => {
                     tries.set(tries.get() + 1);
+                    // Meanwhile the last workspace of an earlier attempt runs again.
+                    let mut record = read().unwrap();
+                    record.as_object_mut().unwrap().remove(RESTART);
+                    save(&record).unwrap();
                     Err("garbage collection".into())
                 }
                 "/usr/bin/bootc" => {
@@ -1895,9 +1827,16 @@ mod tests {
                 _ => Ok(json!("")),
             }));
         });
-        save(&json!({"state":"approved","target":fixture_target()})).unwrap();
+        save(&json!({"state":"approved","target":fixture_target(),
+            RESTART:{"workspaces":["carrot"]}}))
+        .unwrap();
         worker("stage").unwrap();
-        assert_eq!(read().unwrap()["state"], "staged");
+        let record = read().unwrap();
+        assert_eq!(record["state"], "staged");
+        assert!(
+            record.get(RESTART).is_none(),
+            "the owner may have stopped it since"
+        );
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
         crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
     }
@@ -1934,12 +1873,19 @@ mod tests {
                     let old = format!("sha256:{}", "c".repeat(64));
                     let booted =
                         json!({"image":{"imageDigest":old,"timestamp":"2020-01-01T00:00:00Z"}});
-                    let kept = json!({"image":{"imageDigest":fixture_target().image_digest}});
+                    let kept = json!({"image":{"imageDigest":fixture_target().image_digest},
+                        "composefs":{"verity":"kept"}});
                     let status = json!({"status":{"booted":booted,"staged":null,"rollback":kept}});
                     Ok(json!(status.to_string()))
                 }
-                "/usr/bin/bootc" | "/usr/bin/bootctl" => {
-                    seen.borrow_mut().push(args[0].as_str().unwrap().to_owned());
+                "/usr/bin/bootc" | "/usr/bin/systemd-run" => {
+                    let words: Vec<_> = args
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|a| a.as_str().unwrap())
+                        .collect();
+                    seen.borrow_mut().push(words.join(" "));
                     Ok(json!(""))
                 }
                 "/usr/bin/systemctl" if args[0] == "reboot" => {
@@ -1951,13 +1897,17 @@ mod tests {
         });
         save(&json!({"state":"approved","target":fixture_target()})).unwrap();
         worker("stage").unwrap();
-        assert!(calls.borrow().is_empty(), "nothing to download");
         apply().unwrap();
         worker("apply").unwrap();
-        // It gets one start again, like any other new version.
+        // The copy that it still has would start with the settings of that day.
+        let fresh = format!("switch {}", fixture_target().image);
         assert_eq!(
             *calls.borrow(),
-            ["rollback", "set-default", "set-oneshot", "reboot"]
+            [
+                "--quiet --wait --collect /usr/bin/bootc delete-deployment kept",
+                fresh.as_str(),
+                "reboot"
+            ]
         );
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
         crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
@@ -1980,16 +1930,9 @@ mod tests {
         assert!(worker("undo").is_err());
         let record = read().unwrap();
         assert_eq!(record["state"], "undo_failed");
-        assert_eq!(record["undo_from"], "staged");
         assert_eq!(record["pending_health"], true);
+        assert_eq!(record["error"], "staged version unknown");
         assert!(worker("undo").is_err());
-        assert_eq!(read().unwrap()["undo_from"], "staged");
-        assert!(
-            record["error"]
-                .as_str()
-                .unwrap()
-                .contains("cannot discard staged composefs")
-        );
         save(&json!({"state":"approved","pending_health":false})).unwrap();
         worker("undo").unwrap();
         assert_eq!(read().unwrap()["state"], "stage_undone");
@@ -1997,28 +1940,54 @@ mod tests {
         crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
     }
     #[test]
-    #[allow(clippy::too_many_lines)] // Keep the resume, undo and spend sequence together.
-    fn fleet_update_fresh_approval_resumes_the_same_staged_release_only() {
+    #[allow(clippy::too_many_lines)] // One machine's way from a cancelled update to the next one.
+    fn a_cancelled_update_is_not_activated_and_the_next_one_takes_its_place() {
         let dir = tempfile::tempdir().unwrap();
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
         let target = fixture_target();
-        let release = target.clone();
-        let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let observed = calls.clone();
+        let broken = format!("sha256:{}", "d".repeat(64));
+        let staged = std::rc::Rc::new(std::cell::RefCell::new(json!(broken)));
+        let online = std::rc::Rc::new(std::cell::Cell::new(false));
+        let working = std::rc::Rc::new(std::cell::Cell::new(true));
+        let (release, now, up) = (target.clone(), staged.clone(), online.clone());
+        let works = working.clone();
         crate::panic::EFFECT.with(|f| {
-            *f.borrow_mut() = Some(Box::new(move |name, args| {
-                observed.borrow_mut().push((name.to_owned(), args.clone()));
-                match name {
-                    "verified-target" => Ok(json!(release)),
-                    "/usr/bin/bootc" if args[0] == "status" => Ok(json!(
-                        json!({"status":{"booted":{"image":{"imageDigest":format!("sha256:{}","c".repeat(64)),"timestamp":"2000-01-01T00:00:00Z"}}}})
-                            .to_string()
-                    )),
-                    "/usr/bin/bootc" => panic!("a resumed stage must not run bootc {args}"),
-                    "panic_status" => Ok(json!("clear")),
-                    "drop-status" => Ok(json!(false)),
-                    _ => Ok(json!("")),
+            *f.borrow_mut() = Some(Box::new(move |name, args| match name {
+                "verified-target" => Ok(json!(release)),
+                "/usr/bin/bootc" if args[0] == "switch" => {
+                    if !up.get() {
+                        return Err("connection reset".into());
+                    }
+                    *now.borrow_mut() = json!(release.image_digest);
+                    Ok(json!(""))
                 }
+                "/usr/bin/systemd-run" => {
+                    if !works.get() {
+                        return Err("read-only file system".into());
+                    }
+                    assert_eq!(args[4], "delete-deployment");
+                    assert_eq!(args[5], now.replace(Value::Null), "only the staged one");
+                    // The version is gone, also when bootc cannot tidy up behind it.
+                    Err("no space left on device".into())
+                }
+                "/usr/bin/bootc" => {
+                    assert_eq!(args[0], "status", "undo must not touch the boot order");
+                    let old = format!("sha256:{}", "c".repeat(64));
+                    let staged = match &*now.borrow() {
+                        Value::Null => Value::Null,
+                        digest => {
+                            json!({"image":{"imageDigest":digest},"composefs":{"verity":digest}})
+                        }
+                    };
+                    Ok(json!(
+                        json!({"status":{"staged":staged,"booted":
+                        {"image":{"imageDigest":old,"timestamp":"2000-01-01T00:00:00Z"}}}})
+                        .to_string()
+                    ))
+                }
+                "panic_status" => Ok(json!("clear")),
+                "drop-status" => Ok(json!(false)),
+                _ => Ok(json!("")),
             }));
         });
         let operation = Operation {
@@ -2035,85 +2004,66 @@ mod tests {
             ]),
         };
         let body = json!({"operation":operation,"assertion":null}).to_string();
-        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
-        let staged = json!({"state":"staged","pending_health":true,"boot_id":boot,"previous_digest":format!("sha256:{}","c".repeat(64)),"target":target,"error":"update-apply failed"});
-        // A different staged release stays wedged behind its pending health check.
-        let mut other = staged.clone();
-        other["target"]["version"] = json!("v9.9.9");
-        save(&other).unwrap();
-        assert_eq!(
-            consume(&body).unwrap_err(),
-            "previous update health is still pending"
-        );
-        // A reboot since staging means the deployment is no longer waiting.
-        let mut rebooted = staged.clone();
-        rebooted["boot_id"] = json!("an earlier boot");
-        save(&rebooted).unwrap();
+        let mut release = json!(target);
+        release["image_digest"] = json!(broken);
+        let waiting = json!({"state":"staged","pending_health":true,"boot_id":boot_id().unwrap(),"target":release});
+        save(&waiting).unwrap();
+
+        // Another machine could not run it. The next restart must not activate it here.
+        working.set(false);
+        assert!(worker("undo").is_err());
+        let record = read().unwrap();
+        assert_eq!(record["state"], "undo_failed");
+        assert_eq!(record["pending_health"], true, "it could still start");
         assert!(consume(&body).is_err());
-        // An apply refusal (frozen workspace) after staging is resumable too, and
-        // undoing that resumed approval restores the refusal: never a bare staged record.
-        let mut failed_apply = staged.clone();
-        failed_apply["state"] = json!("failed");
-        failed_apply["failed_step"] = json!("apply");
-        save(&failed_apply).unwrap();
-        assert_eq!(consume(&body).unwrap()["state"], "staged");
-        worker("undo").unwrap();
-        let restored = read().unwrap();
-        assert_eq!(restored["state"], "failed");
-        assert_eq!(restored["failed_step"], "apply");
-        assert_eq!(restored["error"], "update-apply failed");
-        assert!(restored.get("resumed").is_none() && restored.get("resumed_from").is_none());
-        assert_eq!(apply().unwrap_err(), "no approved staged update");
-        let mut undo_failed = staged.clone();
-        undo_failed["state"] = json!("undo_failed");
-        undo_failed["undo_from"] = json!("staged");
-        save(&undo_failed).unwrap();
-        assert_eq!(consume(&body).unwrap()["state"], "staged");
-        undo_failed["undo_from"] = json!("failed");
-        save(&undo_failed).unwrap();
-        assert!(consume(&body).is_err());
-        let mut failed_stage = staged.clone();
-        failed_stage["state"] = json!("failed");
-        failed_stage["failed_step"] = json!("stage");
-        save(&failed_stage).unwrap();
-        assert!(consume(&body).is_err());
-        save(&staged).unwrap();
-        let record = consume(&body).unwrap();
-        assert_eq!(record["state"], "staged");
-        assert_eq!(record["resumed"], true);
-        assert_eq!(record["pending_health"], true);
-        assert_eq!(record["previous_digest"], staged["previous_digest"]);
-        assert!(record.get("error").is_none());
+        assert_eq!(read().unwrap(), record, "and its health check must stay");
+        working.set(true);
+        for _ in 0..2 {
+            worker("undo").unwrap();
+            assert!(staged.borrow().is_null());
+            let record = read().unwrap();
+            assert_eq!(record["state"], "stage_undone");
+            assert_eq!(record["pending_health"], false);
+        }
+
+        // An update that ended without an undo, for example because the hub died, is replaced.
+        // The workspaces that its restart already stopped still come back.
+        let stopped = json!({"workspaces":["demo"],"windows":[]});
+        for (state, accepted) in [
+            ("staged", true),
+            ("failed", true),
+            ("undo_failed", true),
+            ("approved", false),
+            ("restarting", false),
+            ("rollback_requested", false),
+        ] {
+            *staged.borrow_mut() = json!(broken);
+            let mut left = waiting.clone();
+            left["state"] = json!(state);
+            left[RESTART] = stopped.clone();
+            save(&left).unwrap();
+            assert_eq!(consume(&body).is_ok(), accepted, "{state}");
+            assert_eq!(staged.borrow().is_null(), accepted, "{state}");
+            assert_eq!(read().unwrap()[RESTART], stopped);
+        }
+        assert!(worker("undo").is_err(), "too late to stop a restart");
+        assert_eq!(*staged.borrow(), broken);
+
+        // A failed download leaves nothing behind either, and can be tried again.
+        save(&waiting).unwrap();
+        consume(&body).unwrap();
+        worker("stage").unwrap_err();
+        assert_eq!(read().unwrap()["pending_health"], false);
+        online.set(true);
+        consume(&body).unwrap();
         worker("stage").unwrap();
         assert_eq!(read().unwrap()["state"], "staged");
-        // Once its restart is requested, a resumed approval is spent: a later undo
-        // must never turn the record back into an apply-able staged one.
-        let snapshot = read().unwrap();
-        apply().unwrap();
-        let mut done = read().unwrap();
-        assert!(done.get("resumed").is_none() && done.get("resumed_from").is_none());
-        done["state"] = json!("healthy");
-        done["pending_health"] = json!(false);
-        save(&done).unwrap();
-        let _ = worker("undo");
-        assert_ne!(read().unwrap()["state"], "staged");
-        save(&snapshot).unwrap();
-        // Undo after a resume returns to the staged state instead of undo_failed.
-        worker("undo").unwrap();
-        let record = read().unwrap();
-        assert_eq!(record["state"], "staged");
-        assert!(record.get("resumed").is_none());
-        assert_eq!(
-            calls
-                .borrow()
-                .iter()
-                .filter(|(n, _)| n == "consume-update")
-                .count(),
-            3
-        );
-        // Undo restores the staged record exactly as this approval found it.
-        assert_eq!(record["error"], "update-apply failed");
-        assert_eq!(record["operation_digest"], staged["operation_digest"]);
+        assert_eq!(*staged.borrow(), target.image_digest);
+
+        let mut earlier = waiting.clone();
+        earlier["boot_id"] = json!("an earlier boot");
+        save(&earlier).unwrap();
+        assert!(consume(&body).is_err(), "its health check comes first");
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
         crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
     }
@@ -2131,7 +2081,7 @@ mod tests {
             }));
         });
         let operation: Operation = serde_json::from_value(json!({"kind":"os-update","node":"batch","target":"fleet","id":vec![0;32],"expires":0,"parameters":{}})).unwrap();
-        assert!(record_consumed(&fixture_target(), &operation).is_err());
+        assert!(record_consumed(json!({}), &fixture_target(), &operation).is_err());
         assert_eq!(read().unwrap()["state"], "failed");
         assert_eq!(read().unwrap()["error"], "status failed");
         assert!(read().unwrap()["operation_digest"].is_string());

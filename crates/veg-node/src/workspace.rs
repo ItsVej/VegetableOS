@@ -695,6 +695,10 @@ fn hostname_script(project: &str) -> Result<String, String> {
     ))
 }
 
+/// The template mounts /workspace beside the owner's own services, which then may not find their
+/// files. This makes them wait. The guest reads it when it boots, so it works from the next start.
+const DISK_FIRST: &str = "d=/etc/systemd/system/veg-workspace-volume.service.d; mkdir -p $d; printf '%s\\n' '[Unit]' DefaultDependencies=no After=systemd-remount-fs.service 'Before=local-fs.target shutdown.target' Conflicts=shutdown.target > $d/50-disk-first.conf";
+
 fn configure_network(project: &str) -> Result<(), String> {
     #[cfg(test)]
     if let Some(result) = crate::panic::effect("configure_network", json!(project)) {
@@ -707,7 +711,7 @@ fn configure_network(project: &str) -> Result<(), String> {
     let policy = crate::workspace_network::read(project)?;
     let status = serde_json::to_string(&policy).map_err(|e| e.to_string())?;
     let script = format!(
-        "set -eu; {}; {}; mkdir -p /etc/vegetableos; printf '%s\\n' '{status}' > /etc/vegetableos/network-policy.json; chmod 644 /etc/vegetableos/network-policy.json",
+        "set -eu; {}; {DISK_FIRST}; {}; mkdir -p /etc/vegetableos; printf '%s\\n' '{status}' > /etc/vegetableos/network-policy.json; chmod 644 /etc/vegetableos/network-policy.json",
         hostname_script(project)?,
         network_script(&address, policy.internet)
     );
@@ -1810,6 +1814,27 @@ mod tests {
         assert_eq!(
             fs::read_to_string(etc.join("cloud/cloud.cfg.d/99-vegetableos-hostname.cfg")).unwrap(),
             "preserve_hostname: true\n"
+        );
+    }
+
+    #[test]
+    fn the_workspace_disk_is_mounted_before_the_services_that_live_on_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = DISK_FIRST.replace("/etc/", &format!("{}/", dir.path().display()));
+        for _ in 0..2 {
+            assert!(
+                std::process::Command::new("/bin/sh")
+                    .args(["-euc", &script])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let unit = "systemd/system/veg-workspace-volume.service.d/50-disk-first.conf";
+        assert_eq!(
+            fs::read_to_string(dir.path().join(unit)).unwrap(),
+            "[Unit]\nDefaultDependencies=no\nAfter=systemd-remount-fs.service\n\
+             Before=local-fs.target shutdown.target\nConflicts=shutdown.target\n"
         );
     }
 

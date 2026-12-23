@@ -326,7 +326,7 @@
         "/var/lib/vegetableos/ledger.sqlite",
         "/var/lib/vegetableos/update.json"
       ],
-      "services": [],
+      "services": ["systemd-run --wait /usr/bin/bootc delete-deployment"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
