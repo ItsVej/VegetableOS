@@ -110,11 +110,11 @@ chmod 755 /run/veg-node-bench; chcon --reference=/usr/bin/veg-node /run/veg-node
 mount --bind /run/veg-node-bench /usr/bin/veg-node
 systemctl restart vegetableos-fleet-agent.service""", 120)
 
-    def approve_update(self, new=None):
+    def approve_update(self, new=None, vms=None):
         """The owner reviews the update in Canopy and signs it with the passkey, for machines without it."""
         self.sign_in()
         nodes = [vm.sh("jq -r .node_id /var/lib/vegetableos/tls/local.json").strip()
-                 for vm in self.vms if self.versions()[vm.name] != new]
+                 for vm in vms or self.vms if self.versions()[vm.name] != new]
         offered = [row["node"] for row in self.request("GET", "/owner/updates")]
         if not set(nodes) <= set(offered):
             raise BenchError(f"Canopy offers updates for {offered}")
@@ -158,6 +158,8 @@ systemctl restart vegetableos-fleet-agent.service""", 120)
 
     def reboot(self, vm):
         before = vm.boot_id()
+        if vm is self.hub:
+            self.cookie = None  # It returns as the release hub; see allow_owner_api().
         vm.sh("systemd-run -q --on-active=1 systemctl reboot", 10)
         wait(f"{vm.name} to reboot", 300, lambda: vm.boot_id() != before)
         log(f"{vm.name}: {vm.wait_boot()}, running {vm.sh('. /etc/os-release; bootc status --json | jq -r .status.booted.image.version').strip()}")

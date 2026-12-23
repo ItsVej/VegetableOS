@@ -970,8 +970,11 @@ pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(
         crate::panic::allow_operations()?;
     }
     let starting = if action == "start" {
-        crate::snapshot::allow_start(project)?;
         let instance = checked_instance(project)?;
+        if instance["status_code"] == 102 {
+            crate::snapshot::recover_stopped(project)?;
+        }
+        crate::snapshot::allow_start(project)?;
         crate::task_token::check_start(project, instance["status_code"] == 103)?;
         Some(instance)
     } else {

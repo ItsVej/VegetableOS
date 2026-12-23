@@ -57,6 +57,8 @@ What does not come back:
   workspaces are still there. A machine that you removed after it is back; remove it
   once more. If you replaced your passkey after it, run
   [`veg owner recover`](owner-authorisation.md#i-lost-my-passkey).
+- **The hub's SSH key.** Your computer still knows the old one and refuses the new hub.
+  Run the `ssh-keygen -R` line that `veg recover stick` printed, once.
 - **The hub's console password.** Sign in with your SSH key and set a new one.
 - Usage history and notifications you had already dismissed.
 

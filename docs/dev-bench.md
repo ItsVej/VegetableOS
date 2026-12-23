@@ -60,11 +60,13 @@ cargo xtask itest fleet image candidate veg:dev
 cargo xtask itest fleet drill --image=candidate hub-hang
 # From the installed release to that image, as a signed release approved with the passkey:
 cargo xtask itest fleet drill --to=candidate update
+# From a release whose hub hangs: the hub over SSH first, then the others from Canopy:
+cargo xtask itest fleet drill --to=candidate update-hub-first
 # The same over a member's slow connection that drops out:
 cargo xtask itest fleet drill --image=candidate update-bad-network
 # A new version whose hub or kernel cannot work must undo itself:
-cargo xtask itest fleet drill --image=candidate update-broken-hub update-broken-boot
-# The hub's disk dies; rebuild it from a member's copy and the recovery code:
+cargo xtask itest fleet drill --image=candidate update-broken-hub update-broken-boot update-broken-member update-retried
+# The hub's disk dies; rebuild it from a member's copy and the recovery code, with power cuts during setup:
 cargo xtask itest fleet image candidate veg:dev --iso target/iso/vegetableos-live.iso
 cargo xtask itest fleet drill --image=candidate hub-rebuilt
 # The owner's passkey is lost while a member is off; their SSH key makes a new one:
