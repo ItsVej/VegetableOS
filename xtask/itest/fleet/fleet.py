@@ -56,7 +56,8 @@ class Fleet:
     def copy_disks(self, source):
         for vm in self.vms:
             vm.disk.unlink(missing_ok=True)
-            run("qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
+            # Windows changes data while it is being written. A btrfs checksum of that is wrong, so do without.
+            run("qemu-img", "create", "-q", "-f", "qcow2", "-o", "nocow=on", "-F", "qcow2",
                 "-b", str(pathlib.Path(source) / vm.disk.name), str(vm.disk))
             shutil.copy(pathlib.Path(source) / vm.vars.name, vm.vars)
 

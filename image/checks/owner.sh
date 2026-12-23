@@ -8,7 +8,9 @@ for tool in fish fzf zoxide eza bat atuin starship sudo visudo useradd chpasswd;
 fish -n /etc/fish/conf.d/vegetableos.fish
 fish -c 'test -z "$ATUIN_CONFIG_DIR"'
 for tool in veg veg-node incus; do test -s "/usr/share/fish/vendor_completions.d/$tool.fish"; done
-for tool in git systemctl; do test -s "/usr/share/fish/completions/$tool.fish"; done
+# Ask fish, not the disk: recent versions carry their own completions inside the program.
+fish -c 'complete -C "git comm"' | grep -qP '^commit\t'
+fish -c 'complete -C "systemctl resta"' | grep -qP '^restart\t'
 if bootc generate-completions --help >/dev/null 2>&1; then
     test -s /usr/share/fish/vendor_completions.d/bootc.fish
 fi
