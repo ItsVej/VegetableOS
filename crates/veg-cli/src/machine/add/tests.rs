@@ -21,3 +21,23 @@ fn the_hub_says_which_address_it_uses() {
     assert_eq!(address(b"[]"), None);
     assert_eq!(address(b"RTNETLINK answers: Network is unreachable"), None);
 }
+
+#[test]
+fn an_incomplete_copy_of_the_installer_does_not_stay() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join(".veg-machine");
+    let copy = |size: usize| {
+        std::fs::create_dir_all(&folder).unwrap();
+        let script = keep_whole(size as u64);
+        let mut shell = Command::new("sh")
+            .args(["-c", &script])
+            .env("HOME", home.path())
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        shell.stdin.take().unwrap().write_all(b"installer").unwrap();
+        shell.wait().unwrap().success()
+    };
+    assert!(copy(9) && folder.join("veg.iso").exists());
+    assert!(!copy(10) && !folder.exists());
+}

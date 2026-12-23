@@ -239,7 +239,7 @@ fn join(pc: &Pc, hub: &Hub, memory: &str, source: &str) -> Result<i32, String> {
             }
             let release = Release::latest().map_err(|e| format!("{e}\nNothing was changed."))?;
             let mut installer = "";
-            if let Some(iso) = release.checked_here()? {
+            if let Some(iso) = release.given()? {
                 send(pc, &iso, release.manifest.iso.size)?;
                 installer = INSTALLER;
             }
@@ -280,19 +280,25 @@ fn join(pc: &Pc, hub: &Hub, memory: &str, source: &str) -> Result<i32, String> {
     let setup = pc.here(COPY, &format!("setup {options}{settings_file}"));
     pc.run(&format!("{}{after}", root(&setup)), None, true)
 }
-/// Copy the installer to the PC, which then needs no download.
+fn keep_whole(size: u64) -> String {
+    format!(
+        r#"trap "" INT HUP TERM; umask 077; cat >{COPY}.iso; [ "$(stat -c %s {COPY}.iso)" = {size} ] || {{ rm -rf {FOLDER}; exit 1; }}"#
+    )
+}
+/// Copy the installer to the PC, which then needs no download. The PC removes an incomplete copy
+/// itself, because this command may be gone by then.
 fn send(pc: &Pc, iso: &Path, size: u64) -> Result<(), String> {
     use std::io::Read;
     let failed = || {
         format!(
-            "Cannot copy the installer to {}. It needs {} of free space there, in your home folder. Nothing was changed.",
+            "Cannot copy the installer to {}. Check the connection, and that your home folder there has {} of free space. Then run the same command.",
             pc.called(),
             gigabytes(size)
         )
     };
     let mut file = File::open(iso).map_err(|e| e.to_string())?;
     let mut child = pc
-        .command(&format!("umask 077; cat >{COPY}.iso"), false)
+        .command(&keep_whole(size), false)
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;

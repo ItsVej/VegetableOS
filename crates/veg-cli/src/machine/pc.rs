@@ -312,7 +312,9 @@ fn look(asked: &Asked) -> Result<Pc, String> {
         })
         .max_by_key(|(folder, _)| free(Path::new(folder)).unwrap_or(0) >> 30)
         .ok_or("no place for the disk")?;
-    let free = (free(Path::new(place.0))? + old.as_ref().map_or(0, used)) >> 30;
+    // And the installer that waits in the home folder moves over, or goes.
+    let sent = asked.installer.map_or(0, |iso| waiting(iso, place.0));
+    let free = (free(Path::new(place.0))? + old.as_ref().map_or(0, used) + sent) >> 30;
     let before = old.map(|old| old.memory_gib);
     let chosen = asked
         .memory
@@ -326,6 +328,16 @@ fn look(asked: &Asked) -> Result<Pc, String> {
         free,
         place,
     })
+}
+/// The size of a file, if it takes space from this folder. Parts of one btrfs look like different
+/// disks, except for their size.
+fn waiting(file: &Path, folder: &str) -> u64 {
+    let size = |path: &Path| rustix::fs::statvfs(path).ok().map(|space| space.f_blocks);
+    if size(file) == size(Path::new(folder)) {
+        fs::metadata(file).map_or(0, |file| file.len())
+    } else {
+        0
+    }
 }
 /// Workspaces are virtual machines too, inside this one.
 fn nested(pc: &str) -> Result<(), String> {
@@ -654,7 +666,8 @@ fn folder(machine: &Machine, settings: &str, installer: Option<&Path>) -> Result
         fs::copy(vars, machine.file("vars-new.fd"))?;
         if let Some(from) = installer {
             let iso = machine.file("installer.iso");
-            fs::copy(from, &iso)?;
+            // Without a second copy of gigabytes, where that is possible.
+            fs::rename(from, &iso).or_else(|_| fs::copy(from, &iso).map(drop))?;
             File::open(&iso)?.sync_all()?;
             fs::set_permissions(&iso, fs::Permissions::from_mode(0o600))?;
             chown(&iso, Some(user), Some(group))?;

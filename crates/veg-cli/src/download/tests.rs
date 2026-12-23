@@ -165,6 +165,7 @@ fn a_given_folder_holds_veg_with_its_release() {
     let source = beside(&veg).unwrap();
     let open = || Release::open(Source::parse(&source).unwrap(), &keys(), PART).unwrap();
     assert_eq!(open().checked_here().unwrap(), None, "only parts");
+    assert_eq!(open().given().unwrap(), None, "the PC gets these itself");
     let whole = dir.path().join("vegetableos-live.iso");
     fs::write(&whole, &iso).unwrap();
     let found = open().checked_here().unwrap().unwrap();

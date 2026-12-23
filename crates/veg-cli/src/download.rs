@@ -147,18 +147,27 @@ pub(crate) struct Release {
     pub(crate) manifest: Manifest,
     files: Source,
     part: u64,
+    /// This command lies in the release's folder.
+    beside: bool,
 }
 impl Release {
     /// The newest release, or the one that `VEG_RELEASE_SOURCE` points to, or the one that this
     /// command lies in.
     pub(crate) fn latest() -> Result<Self, String> {
-        let source = std::env::var("VEG_RELEASE_SOURCE")
-            .ok()
-            .or_else(|| beside(&std::env::current_exe().ok()?))
+        let chosen = std::env::var("VEG_RELEASE_SOURCE").ok();
+        let given = if chosen.is_none() {
+            std::env::current_exe().ok().and_then(|veg| beside(&veg))
+        } else {
+            None
+        };
+        let beside = given.is_some();
+        let source = chosen
+            .or(given)
             .unwrap_or_else(|| veg_common::updates::DEFAULT_SOURCE.into());
         let keys: Vec<ReleaseKey> =
             serde_json::from_str(release::KEYS).map_err(|e| e.to_string())?;
         let mut found = Self::open(Source::parse(&source)?, &keys, release::ISO_PART)?;
+        found.beside = beside;
         if source == veg_common::updates::DEFAULT_SOURCE {
             // A newer release may appear halfway: stay with the one that was checked.
             found.files = Source::parse(
@@ -191,6 +200,7 @@ impl Release {
             manifest,
             files,
             part,
+            beside: false,
         })
     }
     /// The whole installer, when this release is a folder on this computer. Not checked yet.
@@ -213,6 +223,17 @@ impl Release {
             )
         })?;
         Ok(Some(iso))
+    }
+    /// The checked installer, if this computer has the release: whole, or in parts beside this command.
+    pub(crate) fn given(&self) -> Result<Option<PathBuf>, String> {
+        if let Some(iso) = self.checked_here()? {
+            return Ok(Some(iso));
+        }
+        if self.beside {
+            eprintln!("Joining the parts of the installer…");
+            return self.installer(&cache()?, |_| {}).map(Some);
+        }
+        Ok(None)
     }
     /// `veg` itself, for a platform such as `x86_64-unknown-linux-musl`.
     pub(crate) fn program(&self, platform: &str) -> Option<&CliArtifact> {
