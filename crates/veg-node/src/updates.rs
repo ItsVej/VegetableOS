@@ -4,7 +4,8 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, io::Write, path::Path};
 use veg_common::{authz::Operation, updates::Target};
 const STATE: &str = "/var/lib/vegetableos/update.json";
-fn command(program: &str, args: &[&str]) -> Result<String, String> {
+const STAGE: &str = "vegetableos-update-stage.service";
+pub(crate) fn command(program: &str, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
     if let Some(result) = crate::panic::effect(program, json!(args)) {
         return result?
@@ -12,8 +13,15 @@ fn command(program: &str, args: &[&str]) -> Result<String, String> {
             .map(str::to_owned)
             .ok_or("invalid test output".into());
     }
+    let limit = match args {
+        // A question that gets no answer must not use up the time for a verdict on an update.
+        ["status" | "is-active", ..] => "60",
+        // Some gigabytes over a slow connection.
+        ["switch", ..] => "10800",
+        _ => "840",
+    };
     let output = std::process::Command::new("/usr/bin/timeout")
-        .args(["--signal=KILL", "840", program])
+        .args(["--signal=KILL", limit, program])
         .args(args)
         .env_clear()
         .env("PATH", "/usr/sbin:/usr/bin")
@@ -43,10 +51,12 @@ fn source() -> Result<String, String> {
         .trim()
         .into())
 }
+fn bootc_status() -> Result<Value, String> {
+    serde_json::from_str(&command("/usr/bin/bootc", &["status", "--json"])?)
+        .map_err(|e| e.to_string())
+}
 fn booted() -> Result<String, String> {
-    let status: Value = serde_json::from_str(&command("/usr/bin/bootc", &["status", "--json"])?)
-        .map_err(|e| e.to_string())?;
-    Ok(veg_common::updates::booted_digest(&status)?.into())
+    Ok(veg_common::updates::booted_digest(&bootc_status()?)?.into())
 }
 fn state_path(name: &str) -> Result<std::path::PathBuf, String> {
     #[cfg(test)]
@@ -251,8 +261,7 @@ fn audit(step: &str, digest: Option<String>) -> Result<(), String> {
 }
 pub(crate) fn check() -> Result<Value, String> {
     let target = verified_target()?;
-    let status: Value = serde_json::from_str(&command("/usr/bin/bootc", &["status", "--json"])?)
-        .map_err(|e| e.to_string())?;
+    let status = bootc_status()?;
     let current = veg_common::updates::booted_digest(&status)?;
     let current_version = status
         .pointer("/status/booted/image/version")
@@ -421,7 +430,8 @@ pub(crate) fn consume(body: &str) -> Result<Value, String> {
 fn resumable(record: &Value, target: &Target) -> Result<bool, String> {
     let waiting = record["state"] == "staged"
         || (record["state"] == "failed" && record["failed_step"] == "apply")
-        || (record["state"] == "undo_failed" && record["undo_from"] == "staged");
+        || (record["state"] == "undo_failed"
+            && (record["undo_from"] == "staged" || record["undo_from"] == "approved"));
     if !waiting
         || record["pending_health"] != true
         || record["target"] != serde_json::to_value(target).map_err(|e| e.to_string())?
@@ -502,11 +512,13 @@ fn record_consumed(target: &Target, operation: &Operation) -> Result<Value, Stri
     Ok(record)
 }
 pub(crate) fn stage() -> Result<Value, String> {
-    command(
-        "/usr/bin/systemctl",
-        &["start", "vegetableos-update-stage.service"],
-    )?;
-    read()
+    let done = command("/usr/bin/systemctl", &["start", STAGE]);
+    let record = read()?;
+    // A long download goes on without holding up this machine's other work; the hub looks again.
+    if record["state"] == "approved" && record["pending_health"] == true {
+        return Ok(record);
+    }
+    done.map(|_| record)
 }
 pub(crate) fn undo() -> Result<Value, String> {
     command(
@@ -540,8 +552,38 @@ pub(crate) fn apply() -> Result<Value, String> {
     )?;
     Ok(json!({"state":"restarting"}))
 }
+/// Whether this machine still has the release from an attempt that it went back from.
+fn kept(target: &Target) -> bool {
+    holds(target, "rollback")
+}
+fn holds(target: &Target, slot: &str) -> bool {
+    bootc_status()
+        .is_ok_and(|status| status["status"][slot]["image"]["imageDigest"] == target.image_digest)
+}
 fn stage_target(target: &Target) -> Result<(), String> {
-    command("/usr/bin/bootc", &["switch", &target.image]).map(|_| ())
+    if kept(target) {
+        return Ok(()); // bootc refuses to download it again.
+    }
+    // bootc keeps the layers it has, so trying again goes on where a bad connection broke off.
+    let (started, mut attempts) = (std::time::Instant::now(), 5);
+    loop {
+        let result = command("/usr/bin/bootc", &["switch", &target.image]).map(drop);
+        attempts -= 1;
+        let tired = attempts == 0 || started.elapsed() >= std::time::Duration::from_hours(1);
+        // It can still fail to tidy up once the new version is in place, and then refuses it.
+        if result.is_ok() || holds(target, "staged") {
+            return Ok(());
+        }
+        if tired {
+            return result;
+        }
+        #[cfg(not(test))]
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}
+fn nothing_staged() -> bool {
+    bootc_status()
+        .is_ok_and(|status| status["status"].is_object() && status["status"]["staged"].is_null())
 }
 // Preflight the whole allocation before pausing any task. Old templates are
 // expected between OS updates; missing/stopped VMs need no shutdown.
@@ -618,14 +660,25 @@ fn apply_reboot(record: &mut Value) -> Result<(), String> {
     for (project, instance) in running {
         ws::maintenance_stop(&project, &instance)?;
     }
-    record["boot_id"] =
-        json!(fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|e| e.to_string())?);
+    record["boot_id"] = json!(boot_id()?);
     record["pending_health"] = json!(true);
     save(record)?;
     audit(
         "restarting",
         record["operation_digest"].as_str().map(str::to_owned),
     )?;
+    let target: Target =
+        serde_json::from_value(record["target"].clone()).map_err(|e| e.to_string())?;
+    if kept(&target) {
+        // Nothing is staged, so nothing happens at shutdown: do both steps here.
+        command("/usr/bin/bootc", &["rollback"])?;
+        if let Err(e) = crate::trial::arm() {
+            // The second rollback swaps the entries, so a default set by name would be the new one.
+            crate::trial::settle()?;
+            command("/usr/bin/bootc", &["rollback"])?;
+            return Err(e);
+        }
+    }
     command("/usr/bin/systemctl", &["reboot"])?;
     Ok(())
 }
@@ -634,14 +687,18 @@ fn apply_reboot(record: &mut Value) -> Result<(), String> {
 fn worker_lock(action: &str) -> Result<ws::OperationLock, String> {
     let wait = std::time::Duration::from_secs(if action == "apply" { 120 } else { 20 });
     ws::operation_lock_within(wait).inspect_err(|e| {
-        // A restart that never started must not leave the machine "restarting"
-        // forever; record it so a fresh approval can finish the update.
-        if action == "apply"
-            && let Ok(mut record) = read()
-            && record["state"] == "restarting"
+        // A download or restart that never started must not look busy forever;
+        // record it so a fresh approval can finish the update.
+        let busy = match action {
+            "apply" => "restarting",
+            "stage" => "approved",
+            _ => return,
+        };
+        if let Ok(mut record) = read()
+            && record["state"] == busy
         {
             record["state"] = json!("failed");
-            record["failed_step"] = json!("apply");
+            record["failed_step"] = json!(action);
             record["error"] = json!(e);
             let _ = save(&record);
         }
@@ -664,7 +721,7 @@ fn restore_resumed(record: &mut Value) {
     }
 }
 pub(crate) fn worker(action: &str) -> Result<(), String> {
-    let _lock = worker_lock(action)?;
+    let mut lock = Some(worker_lock(action)?);
     let mut record = read()?;
     let result = (|| {
         match action {
@@ -676,11 +733,11 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
                 require_newer(&target)?;
                 // Write tracking before bootc can create a deployment (including ambiguous errors).
                 record["pending_health"] = json!(true);
-                record["boot_id"] = json!(
-                    fs::read_to_string("/proc/sys/kernel/random/boot_id")
-                        .map_err(|e| e.to_string())?
-                );
+                record["boot_id"] = json!(boot_id()?);
                 save(&record)?;
+                // Workspaces need not wait for the download. Nothing else changes this record until
+                // it ends: approvals and restarts refuse it, and undo stops the download first.
+                lock.take();
                 stage_target(&target)?;
                 record["state"] = json!("staged");
             }
@@ -702,8 +759,20 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
             {
                 restore_resumed(&mut record);
             }
-            "undo" if record["pending_health"] == true || record["state"] == "approved" => {
-                if record["pending_health"] == true {
+            // The hub undoes every machine of a failed rollout, also one whose attempt is over.
+            "undo"
+                if record["pending_health"] != true
+                    && record["state"] != "approved"
+                    && !(record["state"] == "failed" && record["failed_step"] == "stage") =>
+            {
+                return Ok(());
+            }
+            "undo"
+                if record["pending_health"] == true
+                    || record["state"] == "approved"
+                    || (record["state"] == "failed" && record["failed_step"] == "stage") =>
+            {
+                if record["pending_health"] == true && !nothing_staged() {
                     // bootc 1.17.1 exposes no verified composefs discard-only command.
                     // rollback also changes boot ordering; never substitute it for undo.
                     return Err("cannot discard staged composefs deployment with bootc 1.17.1; pending health retained; operator inspection required".into());
@@ -721,6 +790,10 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
         )
     })();
     if let Err(e) = &result {
+        if action == "stage" && record["state"] == "approved" && nothing_staged() {
+            // The download failed: nothing waits for a restart, and the owner can simply try again.
+            record["pending_health"] = json!(false);
+        }
         if action == "undo" && record["state"] != "undo_failed" {
             // An undo that could not discard a staged deployment leaves it waiting.
             // A repeated undo keeps the state the first one found.
@@ -738,21 +811,32 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
     }
     result
 }
+/// Whether the hub's model route should be up. It never starts before the owner signs in to it,
+/// or while the safety switch is on (vegetableos-model-route.service).
+fn models_ready() -> bool {
+    let root = crate::trial::root();
+    root.join("var/lib/vegetableos/cliproxyapi/ready").exists()
+        && !root.join("var/lib/vegetableos/panic.json").exists()
+        && fs::read(root.join("etc/vegetableos/broker/config.json"))
+            .ok()
+            .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+            .is_some_and(|config| config["route"] == "subscription")
+}
 fn critical_units_active() -> bool {
+    let hub = crate::t3_access::is_hub();
     // Incus never starts without a workspace pool, and the broker listens on its bridge.
-    let workspaces: &[&str] = if crate::pool::exists() {
-        &["incus.service", "veg-broker.service"]
-    } else {
-        &[]
-    };
+    let workspaces = crate::pool::exists();
     // is-active with several units succeeds if ANY unit is active.
     [
-        "vegetableos-fleet-agent.service",
-        "vegetableos-node-control.socket",
+        ("vegetableos-fleet-agent.service", true),
+        ("vegetableos-node-control.socket", true),
+        ("incus.service", workspaces),
+        ("veg-broker.service", workspaces && (!hub || models_ready())),
+        // Active means that the hub passed its own check (Type=notify).
+        ("vegetableos-hub.service", hub),
     ]
     .iter()
-    .chain(workspaces)
-    .all(|unit| command("/usr/bin/systemctl", &["is-active", unit]).is_ok())
+    .all(|(unit, needed)| !needed || command("/usr/bin/systemctl", &["is-active", unit]).is_ok())
 }
 #[test]
 fn a_machine_without_workspaces_can_be_updated() {
@@ -774,6 +858,43 @@ fn a_machine_without_workspaces_can_be_updated() {
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }
 #[test]
+fn a_hub_needs_its_own_service_and_the_model_route_only_once_it_has_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.into()));
+    let down = std::rc::Rc::new(std::cell::RefCell::new("veg-broker.service"));
+    let inactive = down.clone();
+    crate::panic::EFFECT.with(|f| {
+        *f.borrow_mut() = Some(Box::new(move |_, args| {
+            if args[1] == *inactive.borrow() {
+                return Err("inactive".into());
+            }
+            Ok(json!("active"))
+        }));
+    });
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    fs::create_dir_all(root.join("var/lib/incus/storage-pools/workspaces")).unwrap();
+    assert!(!critical_units_active(), "a member's workspaces need it");
+    write("etc/vegetableos/role", "hub\n");
+    assert!(critical_units_active(), "nobody signed in to a model yet");
+    write(
+        "etc/vegetableos/broker/config.json",
+        r#"{"route":"subscription"}"#,
+    );
+    write("var/lib/vegetableos/cliproxyapi/ready", "");
+    assert!(!critical_units_active());
+    write("var/lib/vegetableos/panic.json", "{}");
+    assert!(critical_units_active(), "the safety switch keeps it off");
+    *down.borrow_mut() = "vegetableos-hub.service";
+    assert!(!critical_units_active());
+    crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+}
+#[test]
 fn one_inactive_critical_unit_refuses_healthy_rollback() {
     crate::panic::EFFECT.with(|f| {
         *f.borrow_mut() = Some(Box::new(|name, args| {
@@ -788,74 +909,133 @@ fn one_inactive_critical_unit_refuses_healthy_rollback() {
     assert!(!critical_units_active());
     crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
 }
+/// Whether this machine does its job: its services run, and it can reach the hub.
+fn working() -> bool {
+    critical_units_active() && crate::hub_watch::answers()
+}
+/// Wait until a check passes and keeps passing: a service that crashes in a loop is up at times.
+fn settles(mut check: impl FnMut() -> bool) -> bool {
+    use std::time::{Duration, Instant};
+    let (hold, patience) = if cfg!(test) {
+        (Duration::ZERO, Duration::ZERO)
+    } else {
+        (Duration::from_mins(1), Duration::from_mins(10))
+    };
+    let deadline = Instant::now() + patience;
+    let mut passing: Option<Instant> = None;
+    loop {
+        if check() {
+            if passing.get_or_insert_with(Instant::now).elapsed() >= hold {
+                return true;
+            }
+        } else if Instant::now() >= deadline {
+            return false;
+        } else {
+            passing = None;
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    }
+}
+fn boot_id() -> Result<String, String> {
+    fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|e| e.to_string())
+}
+/// Whether the next start is a new version's first. Only the start that staged a version may
+/// give it one: after a failed trial, this machine is back on the old version and stays there.
+pub(crate) fn awaits_first_boot() -> Result<bool, String> {
+    let record = read()?;
+    Ok(record["pending_health"] == true
+        && record["state"] != "rollback_requested"
+        && record["boot_id"] == boot_id()?)
+}
+/// Leave a version that does not work. Nothing that goes wrong on the way may keep it running.
+fn go_back(record: &Value) -> Result<(), String> {
+    let log = |result: Result<(), String>| {
+        if let Err(e) = result {
+            eprintln!("veg-node: update-health: {e}");
+        }
+    };
+    log(save(record));
+    log(audit("rollback_requested", None));
+    // Asking bootc twice would select the failed version again.
+    if !crate::trial::armed()
+        && !bootc_status().is_ok_and(|status| status["status"]["rollbackQueued"] == true)
+    {
+        log(command("/usr/bin/bootc", &["rollback"]).map(drop));
+    }
+    command("/usr/bin/systemctl", &["reboot"])?;
+    // An error, so that systemd asks again if this machine is still running in a while.
+    Err("Unhealthy update boot; returning to the previous version".into())
+}
 pub(crate) fn health() -> Result<(), String> {
-    let _lock = ws::operation_lock_within(std::time::Duration::from_secs(20))?;
+    // Most starts follow no update. Whatever is wrong then, going back would not help.
+    if match read() {
+        Ok(record) => record["pending_health"] != true,
+        Err(_) => !crate::trial::armed(),
+    } {
+        return Ok(());
+    }
+    // Busy with a workspace: systemd asks again. Never restart in the middle of that.
+    let _lock = ws::operation_lock_within(std::time::Duration::from_mins(5))?;
     let mut record = read()?;
     if record["pending_health"] != true {
         return Ok(());
     }
-    let id = fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|e| e.to_string())?;
+    let id = boot_id()?;
     if record["boot_id"] == id {
-        return Ok(());
+        return if record["state"] == "rollback_requested" {
+            go_back(&record)
+        } else {
+            Ok(())
+        };
     }
     let rollback = record["state"] == "rollback_requested"
         || (record["previous_digest"] != record["target"]["image_digest"]
             && booted().is_ok_and(|d| record["previous_digest"] == d));
-    let expected = if rollback {
-        &record["previous_digest"]
-    } else {
-        &record["target"]["image_digest"]
-    };
-    let deadline = std::time::Instant::now()
-        + if cfg!(test) {
-            std::time::Duration::ZERO
-        } else {
-            std::time::Duration::from_secs(300)
-        };
-    let healthy = loop {
-        if booted().is_ok_and(|d| *expected == d) && critical_units_active() {
-            break true;
-        }
-        if std::time::Instant::now() >= deadline {
-            break false;
-        }
-        std::thread::sleep(std::time::Duration::from_secs(5));
-    };
     if rollback {
+        // The hub may be down for the same reason, and there is nothing older to return to.
+        let healthy = settles(|| {
+            booted().is_ok_and(|d| record["previous_digest"] == d) && critical_units_active()
+        });
+        let status = bootc_status()?;
+        if status["status"]["rollbackQueued"] == true
+            && veg_common::updates::booted_digest(&status)
+                .is_ok_and(|d| record["previous_digest"] == d)
+        {
+            // The boot loader fell back by itself; make bootc agree, or the next start would
+            // try the failed version again.
+            command("/usr/bin/bootc", &["rollback"])?;
+        }
+        if booted().is_ok_and(|d| record["previous_digest"] == d) {
+            crate::trial::settle()?;
+        } else {
+            record["error"] = json!("could not return to the previous version");
+        }
         record["state"] = json!(if healthy { "rolled_back" } else { "failed" });
         if !healthy && let Some(fields) = record.as_object_mut() {
             // An unhealthy machine leaves its workspaces stopped for inspection.
             fields.remove(RESTART);
         }
-    } else if healthy {
-        if let Err(e) = command("/usr/lib/systemd/systemd-bless-boot", &["good"]) {
-            eprintln!("update healthy; bless-boot unavailable: {e}");
-            record["bless_boot_warning"] = json!(e);
-            audit("bless_boot_unavailable", None)?;
-        } else {
-            let remembered = (|| {
-                // This root-only target was verified at consume and again at stage.
-                // The update source need not still serve it after reboot.
-                let target: Target =
-                    serde_json::from_value(record["target"].clone()).map_err(|e| e.to_string())?;
-                if booted()? != target.image_digest {
-                    return Err("booted image changed".into());
-                }
-                remember_release(&target)
-            })();
-            if let Err(e) = remembered {
-                record["installed_release_warning"] = json!(e);
+    } else if settles(|| booted().is_ok_and(|d| record["target"]["image_digest"] == d) && working())
+    {
+        crate::trial::settle()?;
+        let remembered = (|| {
+            // This root-only target was verified at consume and again at stage.
+            // The update source need not still serve it after reboot.
+            let target: Target =
+                serde_json::from_value(record["target"].clone()).map_err(|e| e.to_string())?;
+            if booted()? != target.image_digest {
+                return Err("booted image changed".into());
             }
+            remember_release(&target)
+        })();
+        if let Err(e) = remembered {
+            record["installed_release_warning"] = json!(e);
         }
         record["state"] = json!("healthy");
     } else {
         record["state"] = json!("rollback_requested");
         record["boot_id"] = json!(id);
-        save(&record)?;
-        audit("rollback_requested", None)?;
-        command("/usr/bin/bootc", &["rollback"])?;
-        command("/usr/bin/systemctl", &["reboot"])?;
-        return Err("Unhealthy update boot; rollback reboot queued; blessing blocked".into());
+        return go_back(&record);
     }
     record["pending_health"] = json!(false);
     save(&record)?;
@@ -1272,7 +1452,6 @@ mod tests {
     fn fleet_update_stage_worker_apply_health_end_to_end() {
         for outcome in [
             "healthy",
-            "blessed",
             "record_failed",
             "rollback",
             "already_previous",
@@ -1308,9 +1487,6 @@ mod tests {
                         )),
                         "/usr/bin/systemctl" if args[0] == "is-active" && outcome == "rollback" => {
                             Err("unhealthy service".into())
-                        }
-                        "/usr/lib/systemd/systemd-bless-boot" if !matches!(outcome, "blessed" | "record_failed") => {
-                            Err("boot counting unavailable".into())
                         }
                         _ => Ok(json!("")),
                     }
@@ -1382,6 +1558,9 @@ mod tests {
                 *current.borrow_mut() = previous.clone();
             }
             calls.borrow_mut().clear();
+            if outcome != "rollback" {
+                crate::trial::test_boot(dir.path(), "new", "bootc_fedora-44-0.conf");
+            }
             if outcome == "record_failed" {
                 let path = state_path("installed-release.json").unwrap();
                 fs::remove_file(&path).unwrap();
@@ -1403,20 +1582,16 @@ mod tests {
                 save(&record).unwrap();
                 health().unwrap();
             } else {
-                assert!(
-                    !calls
-                        .borrow()
-                        .iter()
-                        .any(|(n, a)| n == "/usr/bin/bootc" && *a == json!(["rollback"]))
-                );
+                let calls = calls.borrow();
+                let called =
+                    |name: &str, args: &Value| calls.iter().any(|(n, a)| n == name && a == args);
+                assert!(!called("/usr/bin/bootc", &json!(["rollback"])));
+                assert!(called("/usr/bin/bootctl", &json!(["set-default", ""])));
             }
             let record = read().unwrap();
             assert_eq!(
                 record["state"],
-                if matches!(
-                    outcome,
-                    "healthy" | "blessed" | "record_failed" | "already_target"
-                ) {
+                if matches!(outcome, "healthy" | "record_failed" | "already_target") {
                     "healthy"
                 } else if outcome == "rollback" {
                     "failed"
@@ -1429,9 +1604,6 @@ mod tests {
             let restarts = outcome != "rollback";
             assert_eq!(record.get(RESTART).is_some(), restarts);
             if matches!(outcome, "healthy" | "already_target") {
-                assert!(record["bless_boot_warning"].is_string());
-            }
-            if outcome == "blessed" {
                 let installed = installed_release().unwrap().unwrap();
                 assert_eq!(installed.tag, target.version);
                 assert_eq!(installed.image_digest, target.image_digest);
@@ -1527,7 +1699,6 @@ mod tests {
                 let dir = tempfile::tempdir().unwrap();
                 crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
                 crate::panic::EFFECT.with(|f| *f.borrow_mut() = Some(Box::new(move |name, args| {
-                    assert_ne!(name, "/usr/bin/systemd-bless-boot");
                     assert!(!(name == "/usr/bin/bootc" && args[0] == "rollback"));
                     if name == "/usr/bin/bootc" && args[0] == "status" {
                         return Ok(json!(json!({"status":{"booted":{"image":{"imageDigest":format!("sha256:{}", "a".repeat(64))}}}}).to_string()));
@@ -1549,13 +1720,172 @@ mod tests {
         }
     }
     #[test]
-    fn fleet_update_undo_failure_retains_health_tracking_and_error() {
+    fn a_failed_download_can_simply_be_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        let (attempts, staged) = (
+            std::rc::Rc::new(std::cell::Cell::new(0)),
+            std::rc::Rc::new(std::cell::Cell::new(false)),
+        );
+        let (tried, kept) = (attempts.clone(), staged.clone());
+        crate::panic::EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |name, args| match name {
+                "verified-target" => Ok(json!(fixture_target())),
+                "/usr/bin/bootc" if args[0] == "switch" => {
+                    tried.set(tried.get() + 1);
+                    Err("connection reset".into())
+                }
+                "/usr/bin/bootc" => {
+                    let staged = kept.get().then(|| json!({"image":null}));
+                    let old = format!("sha256:{}", "c".repeat(64));
+                    let booted =
+                        json!({"image":{"imageDigest":old,"timestamp":"2020-01-01T00:00:00Z"}});
+                    Ok(json!(
+                        json!({"status":{"booted":booted,"staged":staged}}).to_string()
+                    ))
+                }
+                _ => Ok(json!("")),
+            }));
+        });
+        for (kept, state) in [(false, "stage_undone"), (true, "undo_failed")] {
+            staged.set(kept);
+            attempts.set(0);
+            save(&json!({"state":"approved","target":fixture_target()})).unwrap();
+            let error = worker("stage").unwrap_err();
+            assert_eq!(attempts.get(), 5, "{error}");
+            let record = read().unwrap();
+            assert_eq!(record["state"], "failed");
+            // While a version still waits for a restart, its health check must too.
+            assert_eq!(record["pending_health"], kept);
+            assert_eq!(worker("undo").is_err(), kept);
+            assert_eq!(read().unwrap()["state"], state);
+        }
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
+    }
+    #[test]
+    fn a_machine_that_restarted_during_its_download_can_be_updated_again() {
         let dir = tempfile::tempdir().unwrap();
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
         crate::panic::EFFECT.with(|f| {
             *f.borrow_mut() = Some(Box::new(|name, _| {
-                assert_ne!(name, "/usr/bin/bootc");
+                assert_eq!(name, "none", "there is nothing left to undo");
+                Ok(json!(""))
+            }));
+        });
+        // The start after it found the old version running and ended the attempt. The hub, which
+        // was still waiting for the download, then undoes every machine.
+        let ended = json!({"state":"rolled_back","pending_health":false});
+        save(&ended).unwrap();
+        worker("undo").unwrap();
+        assert_eq!(read().unwrap(), ended);
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
+    }
+    #[test]
+    fn a_download_that_only_failed_to_tidy_up_is_downloaded() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        let tries = std::cell::Cell::new(0);
+        crate::panic::EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |name, args| match name {
+                "verified-target" => Ok(json!(fixture_target())),
+                "/usr/bin/bootc" if args[0] == "switch" => {
+                    tries.set(tries.get() + 1);
+                    Err("garbage collection".into())
+                }
+                "/usr/bin/bootc" => {
+                    let old = format!("sha256:{}", "c".repeat(64));
+                    let booted =
+                        json!({"image":{"imageDigest":old,"timestamp":"2020-01-01T00:00:00Z"}});
+                    // Only the last try gets that far.
+                    let staged = (tries.get() == 5)
+                        .then(|| json!({"image":{"imageDigest":fixture_target().image_digest}}));
+                    Ok(json!(
+                        json!({"status":{"booted":booted,"staged":staged}}).to_string()
+                    ))
+                }
+                _ => Ok(json!("")),
+            }));
+        });
+        save(&json!({"state":"approved","target":fixture_target()})).unwrap();
+        worker("stage").unwrap();
+        assert_eq!(read().unwrap()["state"], "staged");
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
+    }
+    #[test]
+    fn a_start_without_an_update_never_waits_for_a_verdict() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        crate::trial::test_boot(dir.path(), "old", "");
+        let busy = ws::operation_lock().unwrap();
+        health().unwrap();
+        save(&json!({"state":"healthy","pending_health":false})).unwrap();
+        health().unwrap();
+        // Nothing can be told from a damaged record, but no version is on trial either.
+        fs::write(state_path("update.json").unwrap(), "{").unwrap();
+        health().unwrap();
+        // The old version is the default while the new one runs: that is a trial.
+        crate::trial::test_boot(dir.path(), "new", "bootc_fedora-44-0.conf");
+        drop(busy);
+        assert!(health().is_err());
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    }
+    #[test]
+    fn a_release_that_went_back_can_be_approved_again() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        // This machine runs the old version and still has the new one.
+        crate::trial::test_boot(dir.path(), "old", "");
+        let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = calls.clone();
+        crate::panic::EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |name, args| match name {
+                "verified-target" => Ok(json!(fixture_target())),
+                "/usr/bin/bootc" if args[0] == "status" => {
+                    let old = format!("sha256:{}", "c".repeat(64));
+                    let booted =
+                        json!({"image":{"imageDigest":old,"timestamp":"2020-01-01T00:00:00Z"}});
+                    let kept = json!({"image":{"imageDigest":fixture_target().image_digest}});
+                    let status = json!({"status":{"booted":booted,"staged":null,"rollback":kept}});
+                    Ok(json!(status.to_string()))
+                }
+                "/usr/bin/bootc" | "/usr/bin/bootctl" => {
+                    seen.borrow_mut().push(args[0].as_str().unwrap().to_owned());
+                    Ok(json!(""))
+                }
+                "/usr/bin/systemctl" if args[0] == "reboot" => {
+                    seen.borrow_mut().push("reboot".into());
+                    Ok(json!(""))
+                }
+                _ => Ok(json!("")),
+            }));
+        });
+        save(&json!({"state":"approved","target":fixture_target()})).unwrap();
+        worker("stage").unwrap();
+        assert!(calls.borrow().is_empty(), "nothing to download");
+        apply().unwrap();
+        worker("apply").unwrap();
+        // It gets one start again, like any other new version.
+        assert_eq!(
+            *calls.borrow(),
+            ["rollback", "set-default", "set-oneshot", "reboot"]
+        );
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
+    }
+    #[test]
+    fn fleet_update_undo_failure_retains_health_tracking_and_error() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        crate::panic::EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(|name, args| {
                 assert_ne!(name, "/usr/bin/ostree");
+                if name == "/usr/bin/bootc" {
+                    assert_eq!(args[0], "status", "undo must not touch the boot order");
+                    return Ok(json!(r#"{"status":{"staged":{"image":null}}}"#));
+                }
                 Ok(json!(""))
             }));
         });
@@ -1721,6 +2051,57 @@ mod tests {
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
         crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
     }
+    /// The hub, and reaching it, count as much as the machine's own services.
+    #[test]
+    fn a_version_that_loses_the_hub_returns_to_the_one_before() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        let sha = |c: &str| format!("sha256:{}", c.repeat(64));
+        let booted = std::rc::Rc::new(std::cell::RefCell::new(sha("b")));
+        let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (seen, running, old) = (calls.clone(), booted.clone(), sha("a"));
+        crate::panic::EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |name, args| match name {
+                "hub-answers" => Err("silent".into()),
+                "/usr/bin/bootc" if args[0] == "status" => {
+                    let running = running.borrow().clone();
+                    let queued = running == old;
+                    let status = json!({"status":{"booted":{"image":{"imageDigest":running}},"rollbackQueued":queued}});
+                    Ok(json!(status.to_string()))
+                }
+                _ => {
+                    if name.starts_with("/usr/") && args[0] != "is-active" {
+                        seen.borrow_mut().push(format!("{name} {args}"));
+                    }
+                    Ok(json!(""))
+                }
+            }));
+        });
+        // The boot loader already goes back by itself after this one start.
+        crate::trial::test_boot(dir.path(), "new", "bootc_fedora-44-0.conf");
+        save(&json!({"state":"restarting","pending_health":true,"boot_id":"before","previous_digest":sha("a"),"target":{"image_digest":sha("b")}})).unwrap();
+        assert!(health().is_err());
+        assert_eq!(*calls.borrow(), [r#"/usr/bin/systemctl ["reboot"]"#]);
+        // Still here because the restart was lost: ask again.
+        assert!(health().is_err());
+        assert_eq!(calls.borrow().len(), 2);
+        calls.borrow_mut().clear();
+        *booted.borrow_mut() = sha("a");
+        let mut record = read().unwrap();
+        record["boot_id"] = json!("failed boot");
+        save(&record).unwrap();
+        health().unwrap();
+        assert_eq!(read().unwrap()["state"], "rolled_back");
+        assert_eq!(
+            *calls.borrow(),
+            [
+                r#"/usr/bin/bootc ["rollback"]"#,
+                r#"/usr/bin/bootctl ["set-default",""]"#
+            ]
+        );
+        crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    }
     #[test]
     fn fleet_update_unhealthy_boot_rolls_back_once_and_records_outcome() {
         let dir = tempfile::tempdir().unwrap();
@@ -1738,13 +2119,7 @@ mod tests {
             Ok(json!(""))
         })));
         save(&json!({"state":"restarting","pending_health":true,"boot_id":"previous-boot","previous_digest":format!("sha256:{}","a".repeat(64)),"target":{"image_digest":format!("sha256:{}","b".repeat(64))}})).unwrap();
-        assert!(health().unwrap_err().contains("blessing blocked"));
-        assert!(
-            !calls
-                .borrow()
-                .iter()
-                .any(|(name, _)| name == "/usr/lib/systemd/systemd-bless-boot")
-        );
+        assert!(health().is_err());
         assert_eq!(read().unwrap()["state"], "rollback_requested");
         assert!(
             calls
@@ -1776,6 +2151,9 @@ mod tests {
         crate::panic::EFFECT.with(|f| {
             *f.borrow_mut() = Some(Box::new(|name, args| {
                 assert_eq!(name, "/usr/bin/bootc");
+                if args[0] == "status" {
+                    return Ok(json!("{}"));
+                }
                 assert_eq!(
                     args,
                     json!([

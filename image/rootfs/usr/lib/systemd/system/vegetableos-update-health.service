@@ -1,12 +1,17 @@
 [Unit]
-Description=Validate approved OS boot and roll back unhealthy deployments
-After=incus.service veg-broker.service vegetableos-fleet-agent.service
-Before=boot-complete.target systemd-bless-boot.service
+Description=Keep a new OS version only if it works
+# Waits for no service: one that hangs while starting is what this must notice.
+# A start that never gets this far, or a check that never ends, counts as failed too.
+JobTimeoutSec=30min
+JobTimeoutAction=reboot
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/veg-node update-health
-TimeoutStartSec=7min
+TimeoutStartSec=20min
+Restart=on-failure
+RestartSec=30
+# The workspaces wait for the verdict, not for the first try.
+RestartMode=direct
 UMask=0077
 [Install]
 WantedBy=multi-user.target
-RequiredBy=boot-complete.target systemd-bless-boot.service

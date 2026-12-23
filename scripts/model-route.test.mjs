@@ -9,7 +9,7 @@ test("approved model route is restored at boot with store validation and orderin
     "ConditionPathExists=/var/lib/vegetableos/cliproxyapi/ready",
     "ExecCondition=/usr/libexec/vegetableos-cliproxyapi-check",
     "After=network-online.target vegetableos-incus-boot.service",
-    "Before=vegetableos-update-apply.service vegetableos-update-health.service vegetableos-hub.service",
+    "Before=vegetableos-update-apply.service vegetableos-hub.service",
     "ConditionPathExists=!/var/lib/vegetableos/panic.json",
     "Requires=vegetableos-incus-boot.service",
     'ExecCondition=/usr/bin/jq -e ".route == \\"subscription\\" and .upstream == \\"http://127.0.0.1:8317\\"" /etc/vegetableos/broker/config.json',

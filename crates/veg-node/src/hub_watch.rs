@@ -23,17 +23,28 @@ enum Hub {
     /// Also when it closes the connection: that is how a hub dies in the middle of a request.
     Silent,
 }
-fn ask() -> Hub {
-    let Ok((mut stream, node)) = crate::telemetry::connect(Duration::from_secs(10)) else {
-        return Hub::Silent;
-    };
+fn ask() -> Result<serde_json::Value, String> {
+    let silent = || crate::telemetry::INCOMPLETE.to_owned();
+    let (mut stream, node) =
+        crate::telemetry::connect(Duration::from_secs(10)).map_err(|_| silent())?;
     let request = format!(
         "POST /nodes/{node}/hub-messages HTTP/1.1\r\nHost: veg-hub.local\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
-    if stream.write_all(request.as_bytes()).is_err() {
-        return Hub::Silent;
+    stream.write_all(request.as_bytes()).map_err(|_| silent())?;
+    crate::telemetry::receive(&mut stream)
+}
+/// Whether the hub answers this machine and still accepts it.
+pub(crate) fn answers() -> bool {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("hub-answers", serde_json::Value::Null) {
+        return result.is_ok();
     }
-    understand(crate::telemetry::receive(&mut stream))
+    accepts(&ask())
+}
+fn accepts(answer: &Result<serde_json::Value, String>) -> bool {
+    answer
+        .as_ref()
+        .map_or_else(|error| error == crate::telemetry::UNKNOWN, |_| true)
 }
 fn understand(answer: Result<serde_json::Value, String>) -> Hub {
     match answer {
@@ -175,7 +186,7 @@ pub(crate) fn serve() {
     let mut saved: Option<(Instant, String)> = None;
     let mut watch = Watch::new(kept, Instant::now());
     loop {
-        let hub = ask();
+        let hub = understand(ask());
         let silent = matches!(hub, Hub::Silent);
         watch.heard(hub, Instant::now());
         watch.send(post);
@@ -287,6 +298,17 @@ mod tests {
             "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n",
         ] {
             assert!(matches!(hear(complete.as_bytes()), Hub::Answers(None)));
+        }
+        // Alive is not enough for a new version: the hub must take this machine's requests.
+        for (status, accepted) in [
+            ("404 ", true),
+            ("204 ", true),
+            ("403 ", false),
+            ("503 ", false),
+        ] {
+            let answer = format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n");
+            let answer = crate::telemetry::receive(&mut answer.as_bytes());
+            assert_eq!(accepts(&answer), accepted, "{status}");
         }
         let body = serde_json::to_string(&messages()).unwrap();
         let answer = format!(

@@ -3,7 +3,7 @@ Description=Start Incus only behind validated guest fences
 ConditionKernelCommandLine=!veg.install
 ConditionPathIsDirectory=/var/lib/incus/storage-pools/workspaces
 After=vegetableos-firstboot.service vegetableos-auto-pool.service
-Before=vegetableos-monitoring.service vegetableos-snapshots.service veg-broker.service vegetableos-update-apply.service vegetableos-update-health.service vegetableos-update-resume.service
+Before=vegetableos-monitoring.service vegetableos-snapshots.service veg-broker.service vegetableos-update-apply.service vegetableos-update-resume.service
 
 [Service]
 Type=oneshot

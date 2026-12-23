@@ -975,11 +975,12 @@ mod boot_tests {
             "vegetableos-snapshots.service",
             "veg-broker.service",
             "vegetableos-update-apply.service",
-            "vegetableos-update-health.service",
             "vegetableos-update-resume.service",
         ] {
             assert!(before.split_whitespace().any(|name| name == consumer));
         }
+        // Only asks whether services run. Waiting for one that hangs would delay the verdict.
+        assert!(!before.contains("vegetableos-update-health.service"));
     }
     #[test]
     fn boot_validates_every_fence_before_start_and_ensure() {

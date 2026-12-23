@@ -213,6 +213,14 @@ grep -qxF 'PropagatesStopTo=vegetableos-hub-retry.service' /usr/lib/systemd/syst
 # An unattended machine must reset itself after a hang or a kernel panic.
 grep -qx 'RuntimeWatchdogSec=60' /usr/lib/systemd/system.conf.d/50-vegetableos-watchdog.conf || fail=1
 grep -qx 'kernel.panic = 10' /usr/lib/sysctl.d/50-vegetableos-recover.conf || fail=1
+# A new version gets one start until its health check passes, and no service may delay that check.
+grep -q '"panic=10"' /usr/lib/bootc/kargs.d/50-vegetableos-recover.toml || fail=1
+grep -qx 'ExecStop=/usr/bin/bootc composefs-finalize-staged' /usr/lib/systemd/system/bootc-finalize-staged.service || fail=1
+grep -qx 'ExecStopPost=/usr/bin/veg-node update-trial' /usr/lib/systemd/system/bootc-finalize-staged.service.d/50-vegetableos-trial.conf || fail=1
+grep -qx 'JobTimeoutAction=reboot' /usr/lib/systemd/system/vegetableos-update-health.service || fail=1
+for unit in emergency systemd-boot-update; do
+  grep -qF '/sys/firmware/efi/efivars/LoaderEntryDefault-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f' "/usr/lib/systemd/system/$unit.service.d/50-vegetableos-trial.conf" || fail=1
+done
 
 grep -qxF 'd /var/lib/vegetableos-egress 0755 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || fail=1
 
@@ -293,7 +301,7 @@ boot_unit=/usr/lib/systemd/system/vegetableos-incus-boot.service
 for setting in 'ExecStart=/usr/bin/veg-node incus-boot' 'User=root' 'Type=oneshot' 'ConditionPathIsDirectory=/var/lib/incus/storage-pools/workspaces'; do
   grep -qxF "$setting" "$boot_unit" || fail=1
 done
-for consumer in vegetableos-monitoring.service vegetableos-snapshots.service veg-broker.service vegetableos-update-apply.service vegetableos-update-health.service vegetableos-update-resume.service; do
+for consumer in vegetableos-monitoring.service vegetableos-snapshots.service veg-broker.service vegetableos-update-apply.service vegetableos-update-resume.service; do
   grep '^Before=' "$boot_unit" | grep -qwF "$consumer" || fail=1
 done
 
@@ -305,7 +313,7 @@ done
 
 # Restore only a previously approved route after reboot.
 route=/usr/lib/systemd/system/vegetableos-model-route.service
-for setting in 'Description=Restore the owner-approved ChatGPT model route' 'ConditionPathExists=/etc/vegetableos/broker/config.json' 'ConditionPathExists=/var/lib/vegetableos/cliproxyapi/ready' 'ConditionPathExists=!/var/lib/vegetableos/panic.json' 'Requires=vegetableos-incus-boot.service' 'ExecCondition=/usr/bin/jq -e ".route == \"subscription\" and .upstream == \"http://127.0.0.1:8317\"" /etc/vegetableos/broker/config.json' 'Wants=network-online.target' 'After=network-online.target vegetableos-incus-boot.service' 'Before=vegetableos-update-apply.service vegetableos-update-health.service vegetableos-hub.service' 'Type=oneshot' 'User=root' 'ExecCondition=/usr/libexec/vegetableos-cliproxyapi-check' 'ExecStart=/usr/bin/systemctl start cliproxyapi.service' 'ExecStart=/usr/bin/systemctl start veg-broker.service' 'RemainAfterExit=yes' 'UMask=0077' 'WantedBy=multi-user.target'; do
+for setting in 'Description=Restore the owner-approved ChatGPT model route' 'ConditionPathExists=/etc/vegetableos/broker/config.json' 'ConditionPathExists=/var/lib/vegetableos/cliproxyapi/ready' 'ConditionPathExists=!/var/lib/vegetableos/panic.json' 'Requires=vegetableos-incus-boot.service' 'ExecCondition=/usr/bin/jq -e ".route == \"subscription\" and .upstream == \"http://127.0.0.1:8317\"" /etc/vegetableos/broker/config.json' 'Wants=network-online.target' 'After=network-online.target vegetableos-incus-boot.service' 'Before=vegetableos-update-apply.service vegetableos-hub.service' 'Type=oneshot' 'User=root' 'ExecCondition=/usr/libexec/vegetableos-cliproxyapi-check' 'ExecStart=/usr/bin/systemctl start cliproxyapi.service' 'ExecStart=/usr/bin/systemctl start veg-broker.service' 'RemainAfterExit=yes' 'UMask=0077' 'WantedBy=multi-user.target'; do
   grep -qxF "$setting" "$route" || { echo "model-route missing $setting"; fail=1; }
 done
 [ "$(state vegetableos-model-route.service)" = enabled ] || { echo "model-route missing enabled state"; fail=1; }

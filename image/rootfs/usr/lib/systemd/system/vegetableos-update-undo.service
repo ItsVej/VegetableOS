@@ -1,5 +1,8 @@
 [Unit]
 Description=Clear an unstaged VegetableOS update approval
+# Undoing an update that is still downloading ends the download first.
+Conflicts=vegetableos-update-stage.service
+After=vegetableos-update-stage.service
 
 [Service]
 Type=oneshot
