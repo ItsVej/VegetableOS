@@ -158,6 +158,8 @@ systemctl restart vegetableos-fleet-agent.service""", 120)
 
     def reboot(self, vm):
         before = vm.boot_id()
+        if vm is self.hub:
+            self.cookie = None  # It returns as the release hub; see allow_owner_api().
         vm.sh("systemd-run -q --on-active=1 systemctl reboot", 10)
         wait(f"{vm.name} to reboot", 300, lambda: vm.boot_id() != before)
         log(f"{vm.name}: {vm.wait_boot()}, running {vm.sh('. /etc/os-release; bootc status --json | jq -r .status.booted.image.version').strip()}")

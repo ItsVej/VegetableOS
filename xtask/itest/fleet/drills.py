@@ -121,7 +121,9 @@ def flaky_wifi(fleet):
         moment = time.monotonic()
         _, waited = wait("another report from every machine", 150, lambda: reporting_since(fleet, moment), 3)
         slowest = max(slowest, waited)
-    for vm in fleet.members:
+    for vm in fleet.members:  # The relay that agents reach their models with asks the same way.
+        if fleet.hub.ip not in vm.sh("timeout 5 veg-node model-hub-addresses"):
+            raise BenchError(f"{vm.name} would not find the hub's models")
         vm.sh("nft delete table inet drill")
     return {"slowest_report_seconds": round(slowest)}
 
@@ -181,6 +183,18 @@ def power_cuts(fleet):
         worst = max(worst, waited)
         log(f"round {number}/{rounds}: {', '.join(v.name for v in victims)} back in {waited:.0f}s")
         work.intact(restarted=work.vm in victims)
+    log("now in the middle of a snapshot of the workspace")
+    # The first half of the pair exists, the second half and the end of the record do not.
+    work.vm.sh(r"""echo 1 >/proc/sys/kernel/sysrq
+count() { incus query "/1.0/instances/ws-carrot/snapshots" | jq length; }
+before=$(count)
+export -f count; export before
+nohup bash -c 'until [ "$(count)" -gt "$before" ]; do :; done; echo b >/proc/sysrq-trigger' >/dev/null 2>&1 &
+systemctl start --no-block vegetableos-snapshots.service""", check=False)
+    before = work.boot
+    wait("the machine to lose power during the snapshot", 180, lambda: work.boot_id() != before, 3)
+    work.intact(restarted=True)
+    work.vm.sh("systemctl start vegetableos-snapshots.service", 180)
     return {"rounds": rounds, "slowest_recovery_seconds": round(worst)}
 
 
@@ -193,14 +207,15 @@ def hub_lost(fleet):
     fleet.forbid_owner_api()
     log("phone registered; waiting for members to collect their messages")
     time.sleep(90)
-    before = len(service.calls)
+    members = [vm.ip for vm in fleet.members]
+
+    def told():
+        return any(address in members for _, address in service.calls)
+    if told():
+        raise BenchError("a member raised the alarm while the hub still worked")
     fleet.hub.cut_power()
     started = time.monotonic()
-    if len(service.calls) != before:
-        raise BenchError("something was sent while the hub still worked")
-    members = [vm.ip for vm in fleet.members]
-    _, waited = wait("a member to call the push service", 600,
-                     lambda: any(address in members for _, address in service.calls[before:]))
+    _, waited = wait("a member to call the push service", 600, told)
     log(f"{service.calls[-1][1]} called the push service after {waited:.0f}s")
     return {"alerted_after_seconds": round(time.monotonic() - started)}
 
@@ -268,7 +283,10 @@ def arrives(fleet, files, meanwhile=lambda: None, work=None):
     started = time.monotonic()
     new = updated(fleet, files)
     meanwhile()
+    return arrived(fleet, new, started, work)
 
+
+def arrived(fleet, new, started, work=None):
     def finished():
         versions = fleet.versions()
         if fleet.running == "base" and versions[fleet.hub.name] != new and min(fleet.report_ages().values()) > 300:
@@ -295,16 +313,18 @@ def returns(fleet, vm, files, minutes, again=False, work=None):
     old = fleet.versions()[vm.name]
     new = updated(fleet, files)
     seconds = went_back(fleet, vm, old, new, minutes)
-    if again:  # The owner may think that it was bad luck. bootc still has that version.
+    if again:  # The owner may think that it was bad luck. The machine still has that version.
         fleet.trust_bench_releases()
         answering(fleet, time.monotonic())
         fleet.approve_update()
         went_back(fleet, vm, old, new, minutes)
-    if work:
+    if work and fleet.running != fleet.target:  # Older releases forget the workspaces they had yet to start.
         work.intact(restarted=True)
     fleet.reboot(vm)
     if fleet.versions()[vm.name] != old:
         raise BenchError(f"{vm.name} tried the failed version again after a restart")
+    if work:
+        work.intact(restarted=True)
     moment = time.monotonic()
     wait("every machine to report", 300, lambda: reporting_since(fleet, moment), 3)
     return {"returned_after_seconds": round(seconds)}
@@ -330,12 +350,40 @@ def first_to_update(fleet):
 
 @drill
 def update_broken_member(fleet):
-    """The new version boots, but its workspaces cannot reach a model. Work survives there and back."""
+    """The new version boots, but its workspaces cannot reach a model. Work survives there and back,
+    and the repaired release then reaches every machine."""
     first = first_to_update(fleet)
     answering(fleet)
     work = Workspace(fleet, first)
     measured = returns(fleet, first, {"usr/bin/veg-broker": "#!/bin/sh\nexit 1\n"}, 25, work=work)
-    work.intact(restarted=True)
+    # The others had already downloaded it. A restart must not activate it.
+    spared = [vm for vm in fleet.vms if vm is not first]
+    if [fleet_state(vm) for vm in spared] != ["stage_undone"] * len(spared):
+        raise BenchError(f"the failed version still waits for a restart: {fleet.update_states()}")
+    old = fleet.versions()
+    fleet.reboot(fleet.hub)
+    if fleet.versions() != old:
+        raise BenchError(f"a restart activated the failed version: {fleet.versions()}")
+    return {**measured, **arrives(fleet, {"usr/share/bench-next": "next"}, work=work)}
+
+
+@drill
+def update_retried(fleet):
+    """A good version goes back because the hub was away. Approved again it stays, with the settings of today."""
+    first = first_to_update(fleet)
+    old, started = fleet.versions()[first.name], time.monotonic()
+    new = updated(fleet, {"usr/share/bench-next": "next"})
+    wait(f"{first.name} to start the update", 30 * 60, lambda: fleet_state(first) == "restarting", 2)
+    fleet.hub.sh("systemctl stop vegetableos-adoption.socket vegetableos-hub.service", 120)
+    went_back(fleet, first, old, new, 25)
+    first.sh("echo today >/etc/bench-settings; sync")
+    fleet.hub.sh("systemctl start vegetableos-hub.service vegetableos-adoption.socket", 120)
+    fleet.trust_bench_releases()
+    answering(fleet, time.monotonic())
+    fleet.approve_update(new)
+    measured = arrived(fleet, new, started)
+    if first.sh("cat /etc/bench-settings", check=False)[1].strip() != "today":
+        raise BenchError(f"{first.name} lost a setting that changed after the first try")
     return measured
 
 
@@ -751,8 +799,11 @@ def leaks(samples):
             worst[key] = max(worst[key], grown)
             if grown > limit:
                 raise BenchError(f"{unit} on {name} leaks {key}: {median[0]} -> {median[1]}")
-    if not any(len(points) >= 6 and points[-1][0] - points[0][0] >= 4 for points in runs.values()):
-        raise BenchError("too short to see a leak: no service ran for four hours")
+    watched = {(name, unit) for (name, unit, _), points in runs.items()
+               if len(points) >= 6 and points[-1][0] - points[0][0] >= 4}
+    expected = {("hub", "vegetableos-hub"), *((name, "vegetableos-fleet-agent") for name in samples[0][1])}
+    if missing := expected - watched:
+        raise BenchError(f"never ran for four hours, so a leak would not show: {sorted(missing)}")
     disks = {}
     for name in samples[0][1]:
         first, last = samples[len(samples) // 4], samples[-1]

@@ -63,7 +63,7 @@ cargo xtask itest fleet drill --to=candidate update
 # The same over a member's slow connection that drops out:
 cargo xtask itest fleet drill --image=candidate update-bad-network
 # A new version whose hub or kernel cannot work must undo itself:
-cargo xtask itest fleet drill --image=candidate update-broken-hub update-broken-boot
+cargo xtask itest fleet drill --image=candidate update-broken-hub update-broken-boot update-broken-member update-retried
 # The hub's disk dies; rebuild it from a member's copy and the recovery code:
 cargo xtask itest fleet image candidate veg:dev --iso target/iso/vegetableos-live.iso
 cargo xtask itest fleet drill --image=candidate hub-rebuilt
