@@ -416,6 +416,9 @@ pub fn approval_message(kind: &str, message: &str) -> String {
             "the request belongs to another machine."
         }
         "node panic active; passkey thaw required" => "Frost is active. Thaw the machine first.",
+        "workspace operation already running: locked" => {
+            "the machine is busy with another workspace operation. Try again shortly."
+        }
         _ => {
             "the machine could not complete the operation. Check its state before creating another request."
         }
@@ -428,6 +431,7 @@ pub fn approval_message(kind: &str, message: &str) -> String {
         "the request belongs to another machine.",
         "the app origin does not match this machine’s owner configuration. Open the configured owner app.",
         "Frost is active. Thaw the machine first.",
+        "the machine is busy with another workspace operation. Try again shortly.",
         "the machine could not complete the operation. Check its state before creating another request.",
     ] {
         let safe = format!("{action}: {known}");
@@ -450,6 +454,7 @@ fn approval_errors_are_closed_and_idempotent() {
             "rotation operation mismatch",
             "destination node mismatch",
             "operation expired or expiry exceeds fifteen minutes",
+            "workspace operation already running: locked",
         ] {
             let safe = approval_message(kind, raw);
             assert!(!safe.contains("/etc/private"));

@@ -93,6 +93,12 @@ fn fetch(from: &str) -> Result<Vec<u8>, String> {
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|e| format!("cannot run ssh: {e}"))?;
+    if output.status.code() == Some(255) {
+        // Its reason is already on the screen. The machine may well have a copy.
+        return Err(format!(
+            "cannot sign in to {from}. With sudo, ssh does not use your own keys: write to a file with --out instead, or save the copy to a file first and give that file to --from."
+        ));
+    }
     if !output.status.success() || output.stdout.is_empty() {
         return Err(format!(
             "{from} has no recovery copy. Try another machine in the fleet."
@@ -138,6 +144,17 @@ fn stick(args: &[String]) -> Result<(), String> {
         copy.restore.hostname,
         iso::utc_date(copy.restore.created)
     );
+    println!(
+        "{}",
+        copy.fleet.network.wifi.as_ref().map_or_else(
+            || "It has no Wi-Fi settings: connect the new hub with a network cable.".into(),
+            |wifi| format!(
+                "The new hub will use the Wi-Fi network {:?}, or a network cable.",
+                wifi.ssid
+            ),
+        )
+    );
+    let hostname = copy.hub.ssh_hostname.clone();
     // Only the owner knows which disk of the new hub holds nothing they still want.
     if let Some(serial) = wipe {
         copy.fleet.install.target = Target::Serial(SerialTarget {
@@ -157,7 +174,7 @@ fn stick(args: &[String]) -> Result<(), String> {
     let text = Zeroizing::new(toml::to_string(&config).map_err(|_| "cannot encode the stick")?);
     media.write(&text)?;
     println!(
-        "Next: boot the new hub from this stick. The other machines, their workspaces and your passkey keep working; sign in to your models again.\nNever start the old hub again: there can be only one."
+        "Next: boot the new hub from this stick. The other machines, their workspaces and your passkey keep working; sign in to your models again.\nIts SSH key is new, so ssh will warn you once. Run this first: ssh-keygen -R {hostname}\nNever start the old hub again: there can be only one."
     );
     Ok(())
 }

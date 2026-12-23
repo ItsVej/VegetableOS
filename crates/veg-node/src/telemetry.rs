@@ -32,10 +32,13 @@ fn last_address(cache: &Path) -> Option<std::net::SocketAddr> {
     fs::read_to_string(cache).ok()?.parse().ok()
 }
 pub(crate) fn hub_address() -> Option<std::net::SocketAddr> {
-    last_address(Path::new(HUB)).or_else(|| hub_addresses().ok()?.into_iter().next())
+    known_hub_addresses().ok()?.into_iter().next()
 }
-/// Shared discovery for telemetry and the separate credential-isolated model relay.
-pub(crate) fn hub_addresses() -> Result<Vec<std::net::SocketAddr>, String> {
+/// Where the hub last answered, also for the separate credential-isolated model relay.
+pub(crate) fn known_hub_addresses() -> Result<Vec<std::net::SocketAddr>, String> {
+    last_address(Path::new(HUB)).map_or_else(hub_addresses, |address| Ok(vec![address]))
+}
+fn hub_addresses() -> Result<Vec<std::net::SocketAddr>, String> {
     let media: serde_json::Value = match fs::read("/var/lib/vegetableos/fleet.json") {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
