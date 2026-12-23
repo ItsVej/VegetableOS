@@ -70,8 +70,17 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
         std::thread::sleep(std::time::Duration::from_secs(1));
         routes = fs::read_to_string("/proc/net/route")?;
     }
+    let fence_missing = !Command::new("/usr/sbin/nft")
+        .args(["list", "table", "inet", "veg_adoption"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?
+        .success();
+    let listening = service_active("vegetableos-adoption.socket");
     let interfaces = default_interfaces(&routes);
     match interfaces.len() {
+        // The network of a working hub is away. A restart when it returns would help nobody.
+        0 if listening && !fence_missing => return Ok(()),
         0 => return Err("no physical LAN uplink with a default route yet".into()),
         1 => {}
         _ => return Err("ambiguous physical LAN uplink".into()),
@@ -115,12 +124,6 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
         .collect::<Vec<_>>();
     veg_common::validation::owner_keys(&keys)?;
     let config = json!({"fleet_id":media["fleet_id"],"owner":owner,"owner_ssh_keys":keys,"owner_username":veg_common::owner_user::configured(Path::new("/")),"listen":format!("{ip}:443"),"interface":interface});
-    let fence_missing = !Command::new("/usr/sbin/nft")
-        .args(["list", "table", "inet", "veg_adoption"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()?
-        .success();
     // nft batches apply atomically; all non-uplink ingress is dropped, including guest bridges.
     let rules = firewall_rules(interface);
     let mut child = Command::new("/usr/sbin/nft")
@@ -138,8 +141,9 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let mut temp = tempfile::NamedTempFile::new_in(state)?;
     temp.write_all(&serde_json::to_vec(&config)?)?;
     temp.as_file().sync_all()?;
-    let changed = fs::read(state.join("adoption.json")).ok().as_deref()
-        != Some(serde_json::to_vec(&config)?.as_slice());
+    let old = fs::read(state.join("adoption.json")).unwrap_or_default();
+    // Every restart signs the owner out and interrupts an update.
+    let restart = fence_missing || !listening || !same_setup(&old, &config);
     temp.persist(state.join("adoption.json"))?;
     fs::File::open(state)?.sync_all()?;
     // Publish only the public identity for the unprivileged LAN advertiser.
@@ -164,7 +168,7 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("hub discovery startup failed".into());
     }
-    if (changed || fence_missing || !service_active("vegetableos-adoption.socket"))
+    if restart
         && !Command::new("/usr/bin/systemctl")
             .arg("daemon-reload")
             .status()?
@@ -172,7 +176,7 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("adoption socket generation failed".into());
     }
-    if (changed || fence_missing || !service_active("vegetableos-adoption.socket"))
+    if restart
         && !Command::new("/usr/bin/systemctl")
             .args([
                 "--no-block",
@@ -189,6 +193,19 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The owner's record also counts how often the passkey was used, which changes nothing here.
+fn same_setup(old: &[u8], new: &Value) -> bool {
+    let owner = |config: &mut Value| {
+        serde_json::from_value::<veg_common::authz::Owner>(config["owner"].take()).ok()
+    };
+    let (Ok(mut old), mut new) = (serde_json::from_slice::<Value>(old), new.clone()) else {
+        return false;
+    };
+    match (owner(&mut old), owner(&mut new)) {
+        (Some(a), Some(b)) => a.same_passkey(&b) && old == new,
+        _ => false,
+    }
+}
 fn service_active(unit: &str) -> bool {
     Command::new("/usr/bin/systemctl")
         .args(["is-active", "--quiet", unit])
@@ -280,6 +297,33 @@ mod tests {
         fs::write(dir.path().join("adoption.json"), "{}").unwrap();
         assert!(cleanup_on_failure(dir.path(), || Err("no LAN uplink".into())).is_err());
         assert!(!dir.path().join("adoption.json").exists());
+    }
+    #[test]
+    fn using_the_passkey_does_not_restart_the_hub() {
+        let vector: Value =
+            serde_json::from_str(include_str!("../../veg-common/fixtures/adoption-v1.json"))
+                .unwrap();
+        let config = json!({"owner":vector["owner"],"listen":"192.0.2.1:443","interface":"eth0"});
+        let old = |change: fn(&mut Value)| {
+            let mut old = config.clone();
+            change(&mut old);
+            old.to_string()
+        };
+        assert!(same_setup(old(|_| ()).as_bytes(), &config));
+        // Synced passkeys always report zero, but a security key counts.
+        assert!(same_setup(
+            old(|v| v["owner"]["credential"]["counter"] = json!(41)).as_bytes(),
+            &config
+        ));
+        for change in [
+            |v: &mut Value| v["listen"] = json!("192.0.2.2:443"),
+            |v: &mut Value| v["owner"]["origin"] = json!("https://other.example"),
+            |v: &mut Value| v["owner"]["credential"]["cred_id"] = json!("AAAA"),
+            |v: &mut Value| v["owner"] = Value::Null,
+        ] {
+            assert!(!same_setup(old(change).as_bytes(), &config));
+        }
+        assert!(!same_setup(b"", &config));
     }
     #[test]
     fn nft_rules_are_exact() {
