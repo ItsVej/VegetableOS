@@ -33,7 +33,7 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
       [400, 409].includes(response.status) &&
       (path === "/owner/updates" ||
         path === "/owner/updates/packages" ||
-        /^\/owner\/nodes\/[^/]+\/(?:workspaces|t3-connect)$/.test(path) ||
+        /^\/owner\/nodes\/[^/]+\/(?:workspaces|t3-connect|return)$/.test(path) ||
         /^\/owner\/nodes\/[^/]+\/workspaces\/[^/]+\/(?:checkpoint|restore)$/.test(path));
     const message =
       method === "POST" &&

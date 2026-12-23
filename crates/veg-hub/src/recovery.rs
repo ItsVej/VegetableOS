@@ -53,6 +53,9 @@ impl Recovery {
         }
         now.copy.as_ref().map(|c| c.digest.clone())
     }
+    pub fn forget(&self, node: &str) {
+        self.now().holders.remove(node);
+    }
     /// For a member to keep.
     pub fn current(&self) -> Option<Value> {
         self.now()

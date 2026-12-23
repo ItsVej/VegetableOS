@@ -350,7 +350,8 @@ The owner credential listing returns `id`, `short_id`, `expires`, `cap`,
 Revoking an unknown ID returns 404. Canopy requires a confirmation per row and
 reports the route outcome. Forget accepts a fingerprint for an unactivated
 machine and removes its pending preparations, delivery and channel. Ready or
-Offline machines cannot be forgotten through adoption. Typed fallback can
+Offline machines cannot be forgotten through adoption:
+[removing one](remove-a-machine.md) needs the owner's passkey. Typed fallback can
 replace an unactivated record's address after fetching its matching public key.
 Names and normalized hostnames must be unique in the batch and existing fleet.
 
@@ -425,9 +426,61 @@ machine's identity; it cannot admit another machine or bring back one the owner
 removed. The adoption receipt never changes, so activation prefers a newer
 installed credential over it.
 
-A machine switched off for longer than its certificate lasts cannot renew. Renewal
-starts with the release that introduced it, so update every machine within 90 days
-of joining it.
+### Coming back
+
+A machine that was off for longer than its certificate lasts cannot renew. One that
+joined after the copy a hub was rebuilt from, or that the owner removed, is unknown
+to the hub. The node listener refuses all of them. Within a minute such a machine
+connects to the listener where machines join and shows its last certificate there.
+Canopy lists it as **Wants to come back**.
+[Let a machine back in](remove-a-machine.md#let-a-machine-back-in) has the owner's
+steps.
+
+That listener accepts no client certificate, for machines that join, or one that the
+fleet CA issued to a machine, whatever its age. TLS proves that the machine holds its
+key. The certificate only says who is asking; it permits nothing. The machine sends
+the adoption key its identity is derived from, its name and its hardware.
+
+`POST /owner/nodes/{node}/return` queues a `return-machine` operation, checked like a
+removal. It names the exact certificate the machine showed, so another certificate
+needs another approval. Only a machine's newest known certificate can ask. The hub
+remembers the last certificate of a machine the owner removed, so an older copy cannot
+ask in its place. The operation also carries the name the machine gets, and the model
+and disk serial that it reports.
+
+The hub makes one new certificate when the owner approves, and from then on accepts
+only that one and its renewals. The hub keeps it until the machine first uses it, also
+if the hub restarts meanwhile. Only the holder of the approved certificate can pick it
+up. The machine checks it like a renewal: same CA, same identity, newer. It keeps its
+identity, owner pin, used approvals and workspaces.
+
+The hub does not know which passkey a returning machine trusts. If the owner replaced
+a lost one meanwhile, `veg owner recover --finish` tells the machine.
+
+Both the hub and the machine must run a release that has this. An older machine needs
+that update before the hub stops accepting it, or [locally](remove-a-machine.md#it-does-not-ask).
+
+### Removing a member
+
+`POST /owner/nodes/{node}/remove` queues a `remove-machine` operation for that
+node, target `fleet`, for five minutes. The hub issues and checks it itself,
+against the owner pinned in its root store, because a machine that is dead or sold
+cannot. That adds no authority: the hub already decides which machines it accepts,
+and no other machine acts on this operation. It leaves the queue before the check
+and its ID is stored with the change, so an approval works at most once, also after
+a restart. A machine cannot put one in the queue. Fleet MCP has no route to it.
+It works while a passkey replacement is unfinished, and the replacement then
+finishes without the removed machine.
+
+The hub then deletes its record of the machine, except for its last certificate,
+which keeps older ones from ever counting again. Every request on the node listener
+checks that record again, so open connections stop at their next request and close
+within five seconds. Renewal needs the record too. Joining needs a new adoption key
+and another approval.
+
+The fleet CA has no revocation list. Until its certificate expires, at most 90
+days, a removed machine can still open the peer SSH relay on other machines, where
+each workspace still asks for its SSH key.
 
 Canopy's overview includes all adoption records plus the local hub, with display
 names and icons. `/owner/tasks` and `/owner/completions` project per-node reports;

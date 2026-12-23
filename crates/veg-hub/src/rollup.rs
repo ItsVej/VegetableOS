@@ -217,6 +217,24 @@ CREATE TABLE IF NOT EXISTS active_details(node TEXT,workspace TEXT,rule TEXT,id 
         tx.commit().map_err(|e| e.to_string())?;
         self.maintain(now)
     }
+    /// Drop a removed machine's measurements and alerts. Its ledger stays.
+    pub fn forget(&mut self, node: &str) -> Result<(), String> {
+        let tx = self.db.transaction().map_err(|e| e.to_string())?;
+        for table in [
+            "samples",
+            "alerts",
+            "missing",
+            "offline",
+            "active",
+            "active_details",
+            "power_recovery",
+            "nodes",
+        ] {
+            tx.execute(&format!("DELETE FROM {table} WHERE node=?"), [node])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
     pub fn maintain(&mut self, now: i64) -> Result<(), String> {
         let tx = self.db.transaction().map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM samples WHERE observed<=?", [now - RETENTION])

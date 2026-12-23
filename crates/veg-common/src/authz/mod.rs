@@ -1254,4 +1254,26 @@ impl Owner {
         };
         store.adopt(self, operation, assertion, &[], time)
     }
+    /// Check the owner's approval of a change to the hub's own list of machines. Like
+    /// `check_adoption` it grants no node authority. The hub stores the operation's ID together
+    /// with the change, so none works twice.
+    /// # Errors
+    /// Rejects any other operation and an invalid, expired, wrong-origin or wrong-key assertion.
+    pub fn check_machine_change(
+        &self,
+        operation: &Operation,
+        assertion: serde_json::Value,
+        time: u64,
+    ) -> Result<()> {
+        if !matches!(operation.kind.as_str(), "remove-machine" | "return-machine")
+            || operation.target != "fleet"
+        {
+            return Err("invalid machine operation".into());
+        }
+        if time >= operation.expires || operation.expires > time.saturating_add(MAX_TTL) {
+            return Err("approval expired".into());
+        }
+        authenticate(self.clone(), operation, &serde_json::from_value(assertion)?)?;
+        Ok(())
+    }
 }

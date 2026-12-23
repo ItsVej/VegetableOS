@@ -27,7 +27,7 @@ fn assertion(op: &Operation) -> Value {
     let key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[5; 32]).unwrap();
     json!({"id":"AQID","rawId":[1,2,3],"type":"public-key","response":{"clientDataJSON":client,"authenticatorData":data,"signature":key.sign(&message).as_ref()},"extensions":{}})
 }
-fn hub(path: &Path) -> Shared {
+pub(crate) fn hub(path: &Path) -> Shared {
     let (identity_key, _) = identity::generate().unwrap();
     Hub::open(path,Config { owner_username:Some("devuser".into()), fleet_id:"11111111-1111-4111-8111-111111111111".into(),identity_key:identity_key.to_string(),owner:owner(),owner_ssh_keys:vec!["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key".into()],interface:"test".into(),listen:"127.0.0.1:0".parse().unwrap() },veg_common::tls::FleetTls::generate("hub").unwrap().serving()).unwrap()
 }
@@ -1565,13 +1565,21 @@ async fn revocation_check_never_strands_the_inbox_lock() {
     serve.abort();
 }
 
-/// One request over the real node listener. `None` means the hub closed the connection unanswered.
-async fn as_member(
+/// A connection that stays open.
+async fn connect(
     address: std::net::SocketAddr,
     credential: &veg_common::tls::FleetTls,
-    route: &str,
-) -> Option<(u16, Value)> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+) -> hyper::client::conn::http1::SendRequest<String> {
+    let stream = member_stream(address, credential).await.unwrap();
+    let stream = hyper_util::rt::TokioIo::new(stream);
+    let (send, connection) = hyper::client::conn::http1::handshake(stream).await.unwrap();
+    tokio::spawn(connection);
+    send
+}
+async fn member_stream(
+    address: std::net::SocketAddr,
+    credential: &veg_common::tls::FleetTls,
+) -> Option<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
     let mut roots = tokio_rustls::rustls::RootCertStore::empty();
     roots.add(credential.ca.clone().into()).unwrap();
     let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(Arc::new(
@@ -1587,10 +1595,19 @@ async fn as_member(
     )
     .unwrap();
     let socket = tokio::net::TcpStream::connect(address).await.unwrap();
-    let mut stream = tokio_rustls::TlsConnector::from(Arc::new(config))
+    tokio_rustls::TlsConnector::from(Arc::new(config))
         .connect("veg-hub.local".try_into().unwrap(), socket)
         .await
-        .ok()?;
+        .ok()
+}
+/// One request over the real node listener. `None` means the hub closed the connection unanswered.
+async fn as_member(
+    address: std::net::SocketAddr,
+    credential: &veg_common::tls::FleetTls,
+    route: &str,
+) -> Option<(u16, Value)> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = member_stream(address, credential).await?;
     let request = format!(
         "POST /nodes/{}/{route} HTTP/1.1\r\nHost: veg-hub.local\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}",
         credential.node_id
@@ -1608,7 +1625,12 @@ async fn as_member(
 async fn serving_member(
     path: &Path,
     age: i64,
-) -> (Shared, std::net::SocketAddr, veg_common::tls::FleetTls) {
+) -> (
+    Shared,
+    std::net::SocketAddr,
+    veg_common::tls::FleetTls,
+    crate::api::Shared,
+) {
     let h = hub(path);
     let machine = machine(41);
     let mut credential: veg_common::tls::FleetTls =
@@ -1633,21 +1655,24 @@ async fn serving_member(
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls.server_config().unwrap()));
+    let store = crate::rollup::Store::open(Path::new(":memory:")).unwrap();
     let inbox = Arc::new(tokio::sync::Mutex::new(crate::nodeapi::Inbox {
         adoption: Some(h.clone()),
+        monitoring: Some(Arc::new(Mutex::new(store))),
         ..Default::default()
     }));
+    let served = inbox.clone();
     tokio::spawn(async move {
-        crate::serve_nodes(listener, acceptor, tls, inbox, Duration::from_secs(3600))
+        crate::serve_nodes(listener, acceptor, tls, served, Duration::from_secs(3600))
             .await
             .unwrap();
     });
-    (h, address, credential)
+    (h, address, credential, inbox)
 }
 
 #[tokio::test]
 async fn member_renews_its_own_certificate_and_keeps_the_old_one_until_it_expires() {
-    let (h, address, old) = serving_member(Path::new(":memory:"), 61).await;
+    let (h, address, old, _) = serving_member(Path::new(":memory:"), 61).await;
     let (status, issued) = as_member(address, &old, "renew").await.unwrap();
     assert_eq!(status, 200);
     let mut renewed: veg_common::tls::FleetTls =
@@ -1691,7 +1716,7 @@ async fn member_renews_its_own_certificate_and_keeps_the_old_one_until_it_expire
 
 #[tokio::test]
 async fn restored_hub_accepts_members_that_renewed_after_the_backup() {
-    let (h, address, backed_up) = serving_member(Path::new(":memory:"), 40).await;
+    let (h, address, backed_up, _) = serving_member(Path::new(":memory:"), 40).await;
     let reissue = |age| {
         let mut credential: veg_common::tls::FleetTls =
             serde_json::from_value(serde_json::to_value(&backed_up).unwrap()).unwrap();
@@ -1744,4 +1769,562 @@ async fn restored_hub_accepts_members_that_renewed_after_the_backup() {
         .collect::<std::result::Result<_, _>>()
         .unwrap();
     assert_eq!(known, ["127.0.0.1"], "`veg owner recover` finds the member");
+}
+
+/// A request to the owner API, after sign-in.
+async fn owner_api(inbox: &crate::api::Shared, path: &str, body: Value) -> (StatusCode, Value) {
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    let response = crate::api::router(inbox.clone())
+        .oneshot(
+            Request::post(path)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+/// What Canopy sends once the owner used their passkey.
+fn signed(pending: &Value) -> Value {
+    let op: Operation = serde_json::from_value(pending["operation"].clone()).unwrap();
+    assert_eq!(pending["digest"], identity::hex(&op.digest()));
+    json!({"operation":op,"assertion":assertion(&op)})
+}
+
+#[tokio::test]
+async fn owner_removes_an_enrolled_machine_and_it_cannot_come_back_by_itself() {
+    let (h, address, member, inbox) = serving_member(Path::new(":memory:"), 61).await;
+    let node = member.node_id.clone();
+    let remove = format!("/owner/nodes/{node}/remove");
+    let telemetry = || {
+        axum::http::Request::post(format!("/nodes/{node}/telemetry"))
+            .header("content-type", "application/json")
+            .body("{}".to_owned())
+            .unwrap()
+    };
+    // It has its certificate, so it may act as a member before it ever reported. Forgetting
+    // without a passkey, or discovering it again, is only for machines that never joined.
+    let fingerprint = h.lock().unwrap().member(&node).unwrap().0;
+    let rediscovered = Machine {
+        address: Some("192.168.1.2:4761".parse().unwrap()),
+        ..machine(41)
+    };
+    for state in ["Delivering", "Delivered", "Awaiting approval"] {
+        h.lock().unwrap().state(&fingerprint, state).unwrap();
+        let without_passkey = json!({"fingerprint":fingerprint});
+        let (status, _) = route(&h, "POST", "/owner/adoption/forget", without_passkey).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let mut h = h.lock().unwrap();
+        assert!(h.remember_discovery(&rediscovered).is_err());
+        assert!(h.member(&node).is_some());
+    }
+    let mut open = connect(address, &member).await;
+    assert_eq!(open.send_request(telemetry()).await.unwrap().status(), 204);
+    inbox.lock().await.relay.seen.insert(node.clone(), 1);
+    let seen = node.clone();
+    crate::rollup::run(&inbox, move |store| {
+        store.register(&seen, now().cast_signed() - 3600)?;
+        store.maintain(now().cast_signed())
+    })
+    .await
+    .unwrap();
+    let monitored = || crate::rollup::run(&inbox, |store| store.nodes());
+    assert_eq!(monitored().await.unwrap()[0]["node"], node);
+    let without_passkey = json!({"fingerprint":fingerprint});
+    let (status, _) = route(&h, "POST", "/owner/adoption/forget", without_passkey).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (status, _) = owner_api(&inbox, "/owner/nodes/hub/remove", Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, pending) = owner_api(&inbox, &remove, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    // Without the owner's passkey nothing changes, and the request is spent.
+    let mut forged = signed(&pending);
+    forged["assertion"]["response"]["signature"] = json!(vec![0; 64]);
+    let (status, _) = owner_api(&inbox, "/owner/approvals", forged).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = owner_api(&inbox, "/owner/approvals", signed(&pending)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(open.send_request(telemetry()).await.unwrap().status(), 204);
+
+    // The hub makes these requests itself. A machine cannot put one in the queue.
+    let (_, pending) = owner_api(&inbox, &remove, Value::Null).await;
+    inbox.lock().await.requests.clear();
+    let again = axum::http::Request::post(format!("/nodes/{node}/requests"))
+        .header("content-type", "application/json")
+        .body(pending.to_string())
+        .unwrap();
+    assert_eq!(open.send_request(again).await.unwrap().status(), 400);
+    let approval = signed(&pending);
+    let (status, _) = owner_api(&inbox, "/owner/approvals", approval.clone()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let queued = (node.clone(), pending);
+    inbox.lock().await.requests.push(queued.clone());
+    let (status, done) = owner_api(&inbox, "/owner/approvals", approval.clone()).await;
+    assert_eq!(
+        (status, done),
+        (StatusCode::OK, json!({"status":"applied"}))
+    );
+    // Even a connection that was open before stops at its next request.
+    assert_eq!(open.send_request(telemetry()).await.unwrap().status(), 403);
+    assert!(as_member(address, &member, "telemetry").await.is_none());
+    assert!(as_member(address, &member, "renew").await.is_none());
+    // Nor does a certificate it was given just before help.
+    let fresh = h.lock().unwrap().issuer().mint(&node).unwrap();
+    let mut renewed: veg_common::tls::FleetTls =
+        serde_json::from_value(serde_json::to_value(&member).unwrap()).unwrap();
+    renewed.client = serde_json::from_value(fresh["client"].clone()).unwrap();
+    renewed.client_key = serde_json::from_value(fresh["client_key"].clone()).unwrap();
+    assert!(as_member(address, &renewed, "telemetry").await.is_none());
+    let rows = crate::api::fleet_nodes(&inbox).await.unwrap().0;
+    assert!(rows.as_array().unwrap().iter().all(|r| r["node"] != node));
+    assert_eq!(monitored().await.unwrap(), json!([]));
+    let (status, _) = owner_api(&inbox, &remove, Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Should it belong here again, a kept copy of that approval does not remove it a second time.
+    h.lock()
+        .unwrap()
+        .db
+        .execute(
+            "INSERT INTO machines(fingerprint,record,client) VALUES(?1,?2,?3)",
+            params![
+                fingerprint,
+                serde_json::to_string(&machine(41)).unwrap(),
+                member.client
+            ],
+        )
+        .unwrap();
+    inbox.lock().await.requests.push(queued);
+    let (status, _) = owner_api(&inbox, "/owner/approvals", approval).await;
+    assert_ne!(status, StatusCode::OK);
+    assert!(h.lock().unwrap().member(&node).is_some());
+}
+
+/// The owner's request to remove this machine.
+fn removal(node: &str, id: u8) -> Operation {
+    Operation {
+        kind: "remove-machine".into(),
+        node: node.into(),
+        target: "fleet".into(),
+        parameters: BTreeMap::new(),
+        id: [id; 32],
+        expires: now() + 300,
+    }
+}
+
+#[tokio::test]
+async fn machine_that_fills_the_queue_can_still_be_removed() {
+    let (h, address, member, inbox) = serving_member(Path::new(":memory:"), 5).await;
+    let node = member.node_id.clone();
+    // A request that never expires would stay there for good.
+    let mut forever = removal(&node, 9);
+    forever.kind = "restore".into();
+    let mut open = connect(address, &member).await;
+    for (expires, expected) in [(u64::MAX, 400), (now() + 3600, 400), (now() + 900, 204)] {
+        forever.expires = expires;
+        let digest = identity::hex(&forever.digest());
+        let request = axum::http::Request::post(format!("/nodes/{node}/requests"))
+            .body(json!({"operation":forever,"digest":digest}).to_string())
+            .unwrap();
+        assert_eq!(open.send_request(request).await.unwrap().status(), expected);
+    }
+    // Canopy offers this for a member only.
+    insert_machine(&h, &machine(42));
+    let rows = crate::api::fleet_nodes(&inbox).await.unwrap().0;
+    let rows = rows.as_array().unwrap().iter();
+    for row in rows.filter(|row| row["role"] == "node") {
+        assert_eq!(row["member"], row["node"] == node, "{row}");
+    }
+    let filler = json!({"operation":{"kind":"restore","expires":now() + 600}});
+    inbox.lock().await.requests = vec![(node.clone(), filler); 128];
+    let remove = format!("/owner/nodes/{node}/remove");
+    let (_, first) = owner_api(&inbox, &remove, Value::Null).await;
+    let (status, second) = owner_api(&inbox, &remove, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    // Asking twice leaves one request.
+    assert_eq!(inbox.lock().await.requests.len(), 129);
+    let (status, _) = owner_api(&inbox, "/owner/approvals", signed(&first)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = owner_api(&inbox, "/owner/approvals", signed(&second)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(inbox.lock().await.requests.is_empty());
+}
+
+#[tokio::test]
+async fn hub_that_stopped_right_after_a_removal_raises_no_alert_for_it() {
+    let (h, _, member, inbox) = serving_member(Path::new(":memory:"), 5).await;
+    let node = member.node_id.clone();
+    let seen = node.clone();
+    let register =
+        move |store: &mut crate::rollup::Store| store.register(&seen, now().cast_signed() - 3600);
+    crate::rollup::run(&inbox, register).await.unwrap();
+    let (_, pending) = owner_api(&inbox, &format!("/owner/nodes/{node}/remove"), Value::Null).await;
+    let operation = serde_json::from_value(pending["operation"].clone()).unwrap();
+    // The removal is stored, and the hub starts again before it did anything else.
+    h.lock().unwrap().remove(&operation).unwrap();
+    crate::api::machines::forget_removed(&inbox).await;
+    let alerts = move |store: &mut crate::rollup::Store| {
+        store.maintain(now().cast_signed())?;
+        store.notifications(&node, 0)
+    };
+    assert!(crate::rollup::run(&inbox, alerts).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn report_that_arrives_during_a_removal_leaves_nothing_behind() {
+    use tower::ServiceExt;
+    let (_, _, member, inbox) = serving_member(Path::new(":memory:"), 5).await;
+    let node = member.node_id.clone();
+    let operation = Operation {
+        kind: "restore".into(),
+        node: node.clone(),
+        target: "project".into(),
+        parameters: BTreeMap::new(),
+        id: [1; 32],
+        expires: now() + 60,
+    };
+    let digest = identity::hex(&operation.digest());
+    let sample = serde_json::to_value(veg_common::monitoring::Sample::default()).unwrap();
+    for (path, body) in [
+        ("telemetry", json!({})),
+        ("metrics", sample),
+        ("requests", json!({"operation":operation,"digest":digest})),
+        // These hand out the owner's instructions and typing.
+        ("control", json!({})),
+        ("shell", json!({})),
+        ("desktop", json!({})),
+    ] {
+        for removed in [true, false] {
+            inbox.lock().await.forget(&node);
+            let earlier = node.clone();
+            let forget = move |store: &mut crate::rollup::Store| store.forget(&earlier);
+            crate::rollup::run(&inbox, forget).await.unwrap();
+            // Accepted when the request starts, and perhaps not any more when all of it is here.
+            let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let accepted =
+                move || first.swap(false, std::sync::atomic::Ordering::SeqCst) || !removed;
+            let principal = crate::authz::Principal::Node(node.clone());
+            let app =
+                crate::nodeapi::router(crate::authz::Listener::Node, principal, inbox.clone());
+            let request = axum::http::Request::post(format!("/nodes/{node}/{path}"))
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap();
+            let answer = crate::nodeapi::while_accepted(app, accepted)
+                .oneshot(request)
+                .await
+                .unwrap();
+            assert_eq!(answer.status().is_success(), !removed, "{path}");
+            if removed {
+                let inbox = inbox.lock().await;
+                assert!(inbox.telemetry.is_empty() && inbox.relay.seen.is_empty());
+                assert!(inbox.requests.is_empty());
+                let store = inbox.monitoring.as_ref().unwrap().lock().unwrap();
+                assert_eq!(store.nodes().unwrap(), json!([]));
+            }
+        }
+    }
+    // Should something remain all the same, no work is queued for it.
+    let stranger = format!("node-{}", "ab".repeat(29));
+    let time = crate::rollup::now();
+    inbox.lock().await.relay.seen.insert(stranger.clone(), time);
+    let refused = crate::aggregate::dispatch(inbox, stranger, vec!["update-status".into()]);
+    assert_eq!(refused.await.unwrap_err().0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn name_that_was_taken_since_the_request_refuses_the_adoption() {
+    let h = hub(Path::new(":memory:"));
+    let mut m = machine(7);
+    m.address = Some("127.0.0.1:4761".parse().unwrap());
+    insert_machine(&h, &m);
+    let op = prepare_machine(&h, &m).await;
+    let mut other = machine(8);
+    other.name = "carrot".into();
+    insert_machine(&h, &other);
+    let delivery = json!({"id":identity::hex(&op.id),"assertion":assertion(&op),"codes":{&m.fingerprint:"ab".repeat(32)}});
+    let (status, _) = route(&h, "POST", "/owner/adoption/deliver", delivery).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(h.lock().unwrap().enrolled().unwrap().is_empty());
+}
+
+/// The listener where machines join, as the hub runs it.
+async fn joining(h: &Shared) -> std::net::SocketAddr {
+    let config = h.lock().unwrap().tls.serving().joining_config().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    tokio::spawn(bootstrap(listener, acceptor, h.clone()));
+    address
+}
+async fn ask_to_return(
+    address: std::net::SocketAddr,
+    credential: &veg_common::tls::FleetTls,
+    key: [u8; 32],
+) -> std::result::Result<Value, &'static str> {
+    ask_as(address, credential, key, "garlic").await
+}
+/// What a member does when the hub does not accept it: the machine's own code.
+async fn ask_as(
+    address: std::net::SocketAddr,
+    credential: &veg_common::tls::FleetTls,
+    key: [u8; 32],
+    hostname: &'static str,
+) -> std::result::Result<Value, &'static str> {
+    use tokio_rustls::rustls::{self, pki_types::PrivatePkcs8KeyDer};
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(credential.ca.clone().into()).unwrap();
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let key_der = PrivatePkcs8KeyDer::from(credential.client_key.clone());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_client_auth_cert(vec![credential.client.clone().into()], key_der.into())
+        .unwrap();
+    tokio::task::spawn_blocking(move || {
+        let name = "veg-hub.local".try_into().unwrap();
+        let connection = rustls::ClientConnection::new(Arc::new(config), name).unwrap();
+        let socket = std::net::TcpStream::connect(address).unwrap();
+        let mut stream = rustls::StreamOwned::new(connection, socket);
+        let facts = json!({"model":"ThinkCentre"});
+        veg_node::adopt::fleet::ask_to_return(&mut stream, &key, hostname, &facts)
+    })
+    .await
+    .unwrap()
+}
+fn aged(member: &veg_common::tls::FleetTls, days: i64) -> veg_common::tls::FleetTls {
+    let mut credential: veg_common::tls::FleetTls =
+        serde_json::from_value(serde_json::to_value(member).unwrap()).unwrap();
+    let issued = time::OffsetDateTime::now_utc() - time::Duration::days(days);
+    credential.issue_node_leaves(issued).unwrap();
+    credential
+}
+async fn state(inbox: &crate::api::Shared, node: &str) -> Option<Value> {
+    let rows = crate::api::fleet_nodes(inbox).await.unwrap().0;
+    let row = rows.as_array().unwrap().iter().find(|r| r["node"] == node);
+    row.map(|r| r["state"].clone())
+}
+
+/// The same hub after its process started again: only what is on its disk is left.
+fn restarted(h: &Shared, path: &Path) -> Shared {
+    let again = hub(path);
+    let tls = serde_json::to_value(&h.lock().unwrap().tls).unwrap();
+    again.lock().unwrap().tls = serde_json::from_value(tls).unwrap();
+    again
+}
+
+#[tokio::test]
+async fn machine_with_an_expired_certificate_comes_back_when_the_owner_approves() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("adoption.sqlite");
+    let (h, address, expired, inbox) = serving_member(&path, 100).await;
+    let door = joining(&h).await;
+    let node = expired.node_id.clone();
+    let back = format!("/owner/nodes/{node}/return");
+    assert!(as_member(address, &expired, "telemetry").await.is_none());
+    let (status, _) = owner_api(&inbox, &back, Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "it has not asked");
+
+    let waiting = Ok(json!({"status":"waiting"}));
+    assert_eq!(ask_to_return(door, &expired, [41; 32]).await, waiting);
+    assert_eq!(state(&inbox, &node).await.unwrap(), "Wants to come back");
+    // It still belongs here and trusts the owner's passkey, so replacing that includes it.
+    let identity = dir.path().join("identity.json");
+    std::fs::write(&identity, r#"{"node_id":"hub"}"#).unwrap();
+    let inventory = json!({"action":"inventory"});
+    let asked = owner_api(&inbox, "/owner/passkey", inventory);
+    let paths = (identity, dir.path().join("none.sock"));
+    let (_, machines) = crate::api::LOCAL_PATHS.scope(paths, asked).await;
+    let machines = machines.as_array().unwrap();
+    assert!(machines.iter().any(|m| m["node"] == node.as_str()));
+    // A copy of a certificate from before, or another machine's key, gets nowhere.
+    let older = aged(&expired, 160);
+    assert!(ask_to_return(door, &older, [41; 32]).await.is_err());
+    assert!(ask_to_return(door, &expired, [42; 32]).await.is_err());
+
+    let (status, pending) = owner_api(&inbox, &back, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut forged = signed(&pending);
+    forged["assertion"]["response"]["signature"] = json!(vec![0; 64]);
+    let (status, _) = owner_api(&inbox, "/owner/approvals", forged).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(ask_to_return(door, &expired, [41; 32]).await, waiting);
+
+    let (_, pending) = owner_api(&inbox, &back, Value::Null).await;
+    // So that the owner can tell whether it is theirs.
+    assert_eq!(pending["operation"]["parameters"]["model"], "ThinkCentre");
+    assert_eq!(pending["operation"]["parameters"]["disk_serial"], "unknown");
+    let (status, _) = owner_api(&inbox, "/owner/approvals", signed(&pending)).await;
+    assert_eq!(status, StatusCode::OK);
+    // The hub may restart before the machine asks again. The approval stands.
+    let door = joining(&restarted(&h, &path)).await;
+    assert!(ask_to_return(door, &older, [41; 32]).await.is_err());
+    let (first, second) = tokio::join!(
+        ask_to_return(door, &expired, [41; 32]),
+        ask_to_return(door, &expired, [41; 32])
+    );
+    let mut answer = first.unwrap();
+    assert_eq!(answer["status"], "approved");
+    assert_eq!(second.unwrap(), answer, "one approval, one certificate");
+    // Until it uses that, not even its own expired certificate works.
+    assert!(as_member(address, &expired, "telemetry").await.is_none());
+    // The answer may be lost on the way; asking again gives the same certificate.
+    let door = joining(&restarted(&h, &path)).await;
+    assert_eq!(
+        ask_to_return(door, &expired, [41; 32]).await.unwrap(),
+        answer
+    );
+    let renewed =
+        veg_node::activation::accept_renewal(&expired, answer["credential"].take()).unwrap();
+    assert_eq!(
+        as_member(address, &renewed, "telemetry").await.unwrap().0,
+        204
+    );
+    assert_eq!(state(&inbox, &node).await.unwrap(), "Ready");
+    // Once it is back, the expired certificate is worth nothing and the hub keeps no copy.
+    assert!(ask_to_return(door, &expired, [41; 32]).await.is_err());
+    let kept = "SELECT COUNT(*) FROM let_back";
+    let kept: i64 = h
+        .lock()
+        .unwrap()
+        .db
+        .query_row(kept, [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(kept, 0);
+}
+
+#[tokio::test]
+async fn machine_the_hub_does_not_know_comes_back_only_when_the_owner_approves() {
+    let (h, address, member, inbox) = serving_member(Path::new(":memory:"), 5).await;
+    let door = joining(&h).await;
+    let node = member.node_id.clone();
+    // Accepted machines have no business here.
+    assert!(ask_to_return(door, &member, [41; 32]).await.is_err());
+    h.lock().unwrap().remove(&removal(&node, 9)).unwrap();
+    assert_eq!(state(&inbox, &node).await, None);
+    // A copy of an older certificate gets nowhere, even if it asks first.
+    let older = aged(&member, 30);
+    assert!(ask_to_return(door, &older, [41; 32]).await.is_err());
+    for _ in 0..2 {
+        let answer = ask_to_return(door, &member, [41; 32]).await.unwrap();
+        assert_eq!(answer, json!({"status":"waiting"}));
+        assert!(as_member(address, &member, "telemetry").await.is_none());
+    }
+
+    let back = format!("/owner/nodes/{node}/return");
+    let mut other = machine(7);
+    other.name = "Garlic".into();
+    insert_machine(&h, &other);
+    // A machine that only waits to join holds no name. Nor does what is left of an unfinished
+    // adoption of this machine itself.
+    let mut left = machine(41);
+    left.name = "Garlic".into();
+    insert_machine(&h, &left);
+    let (status, _) = owner_api(&inbox, &back, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let enrol = |client: Option<Vec<u8>>| {
+        let h = h.lock().unwrap();
+        let set = "UPDATE machines SET client=?2 WHERE fingerprint=?1";
+        h.db.execute(set, params![other.fingerprint, client])
+            .unwrap();
+    };
+    enrol(Some(vec![1]));
+    let (status, _) = owner_api(&inbox, &back, Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "the name is taken");
+    enrol(None);
+
+    // The owner approves one certificate. Another one in its place needs another approval.
+    let (_, pending) = owner_api(&inbox, &back, Value::Null).await;
+    let newer = aged(&member, 2);
+    ask_to_return(door, &newer, [41; 32]).await.unwrap();
+    let (status, _) = owner_api(&inbox, "/owner/approvals", signed(&pending)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(as_member(address, &newer, "telemetry").await.is_none());
+    // Nor may it take another name than the one the owner saw.
+    let (_, pending) = owner_api(&inbox, &back, Value::Null).await;
+    assert_eq!(pending["operation"]["parameters"]["name"], "garlic");
+    ask_as(door, &newer, [41; 32], "leek").await.unwrap();
+    let (status, _) = owner_api(&inbox, "/owner/approvals", signed(&pending)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    ask_to_return(door, &newer, [41; 32]).await.unwrap();
+
+    let (_, pending) = owner_api(&inbox, &back, Value::Null).await;
+    let (status, _) = owner_api(&inbox, "/owner/approvals", signed(&pending)).await;
+    assert_eq!(status, StatusCode::OK);
+    let used = signed(&pending);
+    // Only the certificate made for this approval counts: not the one it showed, an older one, or
+    // one it was given before the owner removed it and never showed.
+    let unseen = aged(&member, 1);
+    for other in [&newer, &member, &unseen] {
+        assert!(as_member(address, other, "telemetry").await.is_none());
+    }
+    let waiting = json!({"status":"waiting"});
+    assert_eq!(
+        ask_to_return(door, &unseen, [41; 32]).await.unwrap(),
+        waiting
+    );
+    let machines = h.lock().unwrap().list().unwrap();
+    let back_again: Vec<_> = machines
+        .iter()
+        .filter(|m| m.fingerprint == machine(41).fingerprint)
+        .map(|m| (m.name.as_str(), m.model.as_str()))
+        .collect();
+    assert_eq!(back_again, [("garlic", "ThinkCentre")]);
+    // Workspaces on other machines find it where it asked from.
+    let found = machines
+        .iter()
+        .find(|m| m.fingerprint == machine(41).fingerprint);
+    assert_eq!(
+        found.unwrap().address,
+        Some("127.0.0.1:4761".parse().unwrap())
+    );
+
+    // Removed before it picked up its certificate, it can still ask with the one it has. The
+    // approval from before is used up.
+    h.lock().unwrap().asking.clear();
+    h.lock().unwrap().remove(&removal(&node, 10)).unwrap();
+    assert_eq!(
+        ask_to_return(door, &newer, [41; 32]).await.unwrap(),
+        waiting
+    );
+    let queued = (node.clone(), json!({"operation":used["operation"]}));
+    inbox.lock().await.requests.push(queued);
+    let (status, _) = owner_api(&inbox, "/owner/approvals", used).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(h.lock().unwrap().member(&node).is_none());
+}
+
+#[tokio::test]
+async fn machine_that_never_picked_up_its_new_certificate_can_ask_again() {
+    let (h, _, expired, inbox) = serving_member(Path::new(":memory:"), 200).await;
+    let door = joining(&h).await;
+    let node = expired.node_id.clone();
+    let back = format!("/owner/nodes/{node}/return");
+    let waiting = Ok(json!({"status":"waiting"}));
+    assert_eq!(ask_to_return(door, &expired, [41; 32]).await, waiting);
+    let (_, pending) = owner_api(&inbox, &back, Value::Null).await;
+    let (status, _) = owner_api(&inbox, "/owner/approvals", signed(&pending)).await;
+    assert_eq!(status, StatusCode::OK);
+    // It stayed off until the new one had expired too.
+    let unused = aged(&expired, 95).client.clone();
+    let set = "UPDATE machines SET client=?1";
+    h.lock().unwrap().db.execute(set, [unused]).unwrap();
+    assert_eq!(ask_to_return(door, &expired, [41; 32]).await, waiting);
+    let (_, pending) = owner_api(&inbox, &back, Value::Null).await;
+    let (status, _) = owner_api(&inbox, "/owner/approvals", signed(&pending)).await;
+    assert_eq!(status, StatusCode::OK);
+    let answer = ask_to_return(door, &expired, [41; 32]).await.unwrap();
+    assert_eq!(answer["status"], "approved");
 }

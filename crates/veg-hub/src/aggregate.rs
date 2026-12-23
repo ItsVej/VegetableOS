@@ -47,11 +47,11 @@ pub async fn dispatch(
             .and_then(|h| h.lock().ok().and_then(|h| h.enrolled().ok()))
             .is_some_and(|nodes| nodes.contains(&node));
         let seen = match i.relay.seen.get(&node) {
-            Some(seen) => *seen,
+            Some(seen) if known || i.adoption.is_none() => *seen,
             None if known => {
                 return Err((StatusCode::SERVICE_UNAVAILABLE, "node is offline".into()));
             }
-            None => return Err((StatusCode::NOT_FOUND, "unknown node".into())),
+            _ => return Err((StatusCode::NOT_FOUND, "unknown node".into())),
         };
         if crate::rollup::now().saturating_sub(seen) >= 120 {
             return Err((StatusCode::SERVICE_UNAVAILABLE, "node is offline".into()));

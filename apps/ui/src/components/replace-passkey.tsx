@@ -64,13 +64,8 @@ export function ReplacePasskey() {
   }
   async function prepare(record: Recovery) {
     const inventory = (await action({ action: "inventory" })) as Machine[];
-    record = {
-      ...record,
-      machines: [
-        ...record.machines,
-        ...inventory.filter((m) => !record.machines.some((old) => old.node === m.node)),
-      ],
-    };
+    // The hub checks the same list before it finishes. A machine removed meanwhile is not on it.
+    record = { ...record, machines: inventory };
     setRecovery(record);
     localStorage.setItem(storage, JSON.stringify(record));
     const remaining: string[] = [];

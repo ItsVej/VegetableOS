@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import type { Operation, Pending } from "@/lib/api";
+import { ApiError, type Operation, type Pending } from "@/lib/api";
 import {
   hex,
   operationDigest,
@@ -10,6 +10,7 @@ import {
   verifiedChallenge,
   visibleText,
 } from "@/lib/approval";
+import { machineChange } from "@/lib/machine-change";
 import { saveCredentialId, signOperation } from "@/lib/passkey";
 import {
   clearUnknownOutcomeAdvisory,
@@ -239,6 +240,12 @@ export function ApprovalScreen({
       clearUnknownOutcomeAdvisory(opIdHex, pending.digest, op.node);
       setDone(true);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && machineChange(op, "")) {
+        // The hub itself decides these, so its refusal is certain: nothing changed.
+        clearUnknownOutcomeAdvisory(opIdHex, pending.digest, op.node);
+        setError(e.message);
+        return;
+      }
       const errStr = String(e);
       setOutcomeUnknown(true);
       setSubmitError(errStr);
@@ -406,7 +413,8 @@ export function ApprovalScreen({
                                   ? `Allows outgoing traffic to ${visibleText(op.parameters.host ?? "")}:${visibleText(op.parameters.port ?? "")} until ${new Date(Number(op.parameters.expiry) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}.`
                                   : op.kind === "publish"
                                     ? `${/^0+$/.test(op.parameters.new_head ?? "") ? "Deletes" : /^0+$/.test(op.parameters.expected_head ?? "") ? `Creates ${visibleText(op.parameters.branch ?? "")} at ${visibleText(op.parameters.new_head ?? "")} on ${visibleText(op.parameters.repo ?? "")}, only if it does not exist yet` : `Pushes ${visibleText(op.parameters.new_head ?? "")} to`}${/^0+$/.test(op.parameters.expected_head ?? "") && !/^0+$/.test(op.parameters.new_head ?? "") ? "" : ` ${visibleText(op.parameters.branch ?? "")} on ${visibleText(op.parameters.repo ?? "")}`}`
-                                    : `${visibleText(op.kind, true)}: ${visibleText(op.target, true)}`}
+                                    : (machineChange(op, machineName(op.node)) ??
+                                      `${visibleText(op.kind, true)}: ${visibleText(op.target, true)}`)}
             </p>
           )}
           {create && create.t3_connect !== false && (
@@ -754,6 +762,7 @@ function ChangeParameters({
     publish: ["repo", "branch", "expected_head", "new_head"],
     egress: ["host", "port", "expiry"],
     "workspace-delete": ["size", "created_at", "identity", "disk_identity", "windows"],
+    "return-machine": ["name", "certificate", "model", "disk_serial"],
   };
   Object.entries(parameters).forEach(([key, raw]) => {
     if (kind === "thaw" && key === "epoch") return;

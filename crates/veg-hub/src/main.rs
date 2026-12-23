@@ -136,6 +136,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         update_rollout: tokio::task::spawn_blocking(api::updates::load).await?,
         ..Default::default()
     }));
+    api::machines::forget_removed(&inbox).await;
     // Built before anything else can hold the inbox: what it finds missing here stays missing.
     let config_path = Path::new("/var/lib/vegetableos-hub-public/owner-access.json");
     let owner_app = configured_owner_router(
@@ -154,6 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if api::sync_network_controls(&maintenance).await.is_err() {
                 eprintln!("network control protection sync unavailable");
             }
+            api::machines::forget_removed(&maintenance).await;
             if let Err(error) =
                 rollup::run(&maintenance, |store| store.maintain(rollup::now())).await
             {
@@ -248,15 +250,7 @@ fn start_adoption_with_fence(
         }
         let address = config.listen;
         let fleet = privilege::serving()?;
-        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
-        let mut bootstrap_tls = tokio_rustls::rustls::ServerConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&tokio_rustls::rustls::version::TLS13])?
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![fleet.server.clone().into()],
-                tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(fleet.server_key.clone())
-                    .into(),
-            )?;
+        let mut bootstrap_tls = fleet.joining_config()?;
         bootstrap_tls.max_early_data_size = 0;
         let hub = adopt::Hub::open(&state.join("adoption.sqlite"), config, fleet)?;
         if let Some(verifier) = installed.get("verifier").filter(|v| !v.is_null()) {
@@ -361,9 +355,15 @@ async fn serve_nodes(
                     return;
                 }
                 drop(permit); // Only TLS handshakes share capacity; generations cannot starve control.
-                let peer = peer.as_ref().to_vec();
+                let peer: Arc<[u8]> = peer.as_ref().into();
+                let presented = nodeapi::Presented(peer.clone());
+                let accepted = move || {
+                    nodeapi::serving_principal(&tls, &peer) != Principal::Anonymous
+                        || adopted(&peer).is_some()
+                };
                 let app = nodeapi::router(Listener::Node, principal, inbox.clone())
-                    .layer(axum::Extension(nodeapi::Presented(peer.as_slice().into())));
+                    .layer(axum::Extension(presented));
+                let app = nodeapi::while_accepted(app, accepted.clone());
                 let builder = hyper::server::conn::http1::Builder::new();
                 let connection = builder.serve_connection(
                     hyper_util::rt::TokioIo::new(stream),
@@ -375,9 +375,7 @@ async fn serve_nodes(
                     tokio::select! {
                         _ = &mut connection => break,
                         _ = revocation.tick() => {
-                            if nodeapi::serving_principal(&tls, &peer) == Principal::Anonymous
-                                && adopted(&peer).is_none()
-                            {
+                            if !accepted() {
                                 break;
                             }
                         }

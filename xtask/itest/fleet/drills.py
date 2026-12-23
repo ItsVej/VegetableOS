@@ -8,8 +8,11 @@ import shutil
 import socket
 import subprocess
 import time
+import types
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
+import owner
 from owner import Owner
 from vm import BenchError, PushService, install, log, wait
 
@@ -372,6 +375,11 @@ def node_id(vm):
     return vm.sh("jq -r .node_id /var/lib/vegetableos/tls/local.json").strip()
 
 
+def shown_as(fleet, node):
+    """What Canopy says about a machine; None when it is not listed."""
+    return next((row["state"] for row in fleet.request("GET", "/owner/nodes") if row["node"] == node), None)
+
+
 def refused(what, action):
     try:
         action()
@@ -472,6 +480,92 @@ def finished(veg, settings):
     done = subprocess.run([*veg, "--finish"], timeout=300, **settings)
     log(done.stdout)
     return done.returncode == 0 and "Done." in done.stdout
+
+
+@drill
+def machine_removed(fleet):
+    """One member is removed while it is on, one while it is off. Only the passkey brings one back."""
+    work = Workspace(fleet)
+    service = PushService()
+    fleet.allow_owner_api()
+    answering(fleet, time.monotonic())
+    fleet.request("POST", "/owner/push", fleet.owner.phone())
+    on, off = fleet.members
+    nodes = {vm.name: node_id(vm) for vm in fleet.members}
+    time.sleep(90)  # Members collect the messages that they send when the hub is silent.
+    running = on.boot_id()
+    off.shutdown()
+    for vm in (off, on):
+        fleet.approve(fleet.request("POST", f"/owner/nodes/{nodes[vm.name]}/remove"))
+    known = sql(fleet.hub, "/var/lib/vegetableos-hub/adoption.sqlite",
+                "select (select count(*) from machines),(select count(*) from adopted),(select count(*) from addresses)")
+    if known != [[0, 0, 0]]:
+        raise BenchError(f"the hub still knows {known}")
+    if shown_as(fleet, nodes[off.name]):
+        raise BenchError("Canopy still lists the machine that is off")
+    off.start()
+    off.wait_boot()
+    for vm in fleet.members:
+        wait(f"{vm.name} to ask", 180, lambda: shown_as(fleet, nodes[vm.name]) == "Wants to come back", 5)
+    stays_out(fleet, nodes.values(), ("Wants to come back", None))
+    if [address for _, address in service.calls if address in (on.ip, off.ip)]:
+        raise BenchError("a removed machine told the owner's phone that the hub is down")
+    if on.boot_id() != running:
+        raise BenchError("removing a machine restarted it")
+    work.intact()  # The owner's work is still theirs.
+    fleet.approve(fleet.request("POST", f"/owner/nodes/{nodes[on.name]}/return"))
+    _, waited = wait("the approved machine", 180, lambda: shown_as(fleet, nodes[on.name]) == "Ready", 3)
+    if shown_as(fleet, nodes[off.name]) != "Wants to come back":
+        raise BenchError("approving one machine let the other in")
+    work.intact()
+    return {"back_after_seconds": round(waited)}
+
+
+def stays_out(fleet, nodes, allowed):
+    """Long enough for a restart of the agent, a renewal and the alarm about a silent hub."""
+    fleet.members[0].sh("systemctl restart vegetableos-fleet-agent.service")
+    until = time.monotonic() + 600
+    while time.monotonic() < until:
+        for node in nodes:
+            if (state := shown_as(fleet, node)) not in allowed:
+                raise BenchError(f"{node} came back by itself: {state}")
+        time.sleep(15)
+
+
+@drill
+def machine_returns(fleet):
+    """Every certificate expired while the machines were off. The passkey brings them back, not a reinstall."""
+    work = Workspace(fleet)
+    fleet.allow_owner_api()
+    answering(fleet, time.monotonic())
+    nodes = {vm.name: node_id(vm) for vm in fleet.members}
+    used = {vm.name: consumed(vm) for vm in fleet.members}
+    issued = {vm.name: vm.sh("sha256sum </var/lib/vegetableos/tls/local.json") for vm in fleet.members}
+    fleet.stop()
+    later = 95 * 86400
+    clock = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() + later))
+    fleet.start(["-rtc", f"base={clock}"])
+    # For Cloudflare Access, whose tokens the hub checks against its own clock.
+    with mock.patch.object(owner, "time", types.SimpleNamespace(time=lambda: time.time() + later)):
+        fleet.allow_owner_api()
+        for vm in fleet.members:
+            wait(f"{vm.name} to ask", 300, lambda: shown_as(fleet, nodes[vm.name]) == "Wants to come back", 5)
+            if vm.sh("sha256sum </var/lib/vegetableos/tls/local.json") != issued[vm.name]:
+                raise BenchError(f"{vm.name} got a certificate without approval")
+        slowest = 0
+        for vm in fleet.members:
+            fleet.approve(fleet.request("POST", f"/owner/nodes/{nodes[vm.name]}/return"))
+            _, waited = wait(f"{vm.name} to return", 180, lambda: shown_as(fleet, nodes[vm.name]) == "Ready", 3)
+            slowest = max(slowest, waited)
+            wait("its SSH relay", 60, lambda: vm.sh("systemctl is-active vegetableos-peer-ssh.service", 10, False)[0] == 0)
+            if node_id(vm) != nodes[vm.name] or used[vm.name] - consumed(vm):
+                raise BenchError(f"{vm.name} is not the machine it was")
+            freeze_and_thaw(fleet, nodes[vm.name])
+        work.intact(restarted=True)
+        fleet.reboot(fleet.members[0])
+        wait("it to report after a restart", 300, lambda: shown_as(fleet, nodes[fleet.members[0].name]) == "Ready", 3)
+        work.intact(restarted=True)
+    return {"back_after_seconds": round(slowest)}
 
 
 # What must not grow while nobody looks: memory, files and threads of the long-running services, and disks.
