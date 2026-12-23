@@ -149,6 +149,7 @@ fn endpoints_payloads_urgency_and_digest() {
         AlertKind::BatteryLow,
         AlertKind::Offline,
         AlertKind::Stuck,
+        AlertKind::Off,
         AlertKind::Spend,
     ] {
         let e = Event::Alert(kind, 1);

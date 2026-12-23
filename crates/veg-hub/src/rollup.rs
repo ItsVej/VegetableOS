@@ -58,6 +58,7 @@ pub async fn run<T: Send + 'static>(
                     // Historical decoding only: decision 64 retired spending ceilings and alerts.
                     "spend_near_ceiling" => AlertKind::Spend,
                     "stuck_vm" => AlertKind::Stuck,
+                    "workspace_off" => AlertKind::Off,
                     "node_offline" | "node" => AlertKind::Offline,
                     _ => continue,
                 };

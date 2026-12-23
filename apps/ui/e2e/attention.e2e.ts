@@ -172,6 +172,18 @@ test("a signed-out owner who lost the passkey is shown the way back, not first-t
   await shot(page, "sign-in--lost-passkey");
 });
 
+test("a workspace that did not stay on is named, and can be started again", async ({ page, garden }) => {
+  await garden.use("normal");
+  await garden.change({ machine: { [HUB]: { off: "atlas-api", alerts: ["workspace_off"] } } });
+  await page.goto(`/workspaces/${HUB}/atlas-api/setup`);
+  await settled(page);
+  await expect(page.getByRole("alert").filter({ hasText: "atlas-api did not stay on" })).toBeVisible();
+  await shot(page, "attention--workspace-off");
+  await page.goto("/machines");
+  await settled(page);
+  await expect(page.getByRole("button", { name: "atlas-api did not stay on" })).toBeVisible();
+});
+
 test("a workspace that hangs is named, and can be turned off when it does not stop", async ({
   page,
   garden,

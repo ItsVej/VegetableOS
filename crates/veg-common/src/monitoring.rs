@@ -24,6 +24,8 @@ pub const KEYS: &[&str] = &[
     // Historical decoding only: decision 64 retired spending ceilings and alerts.
     "spend_percent",
     "metrics_missing",
+    // The machine tried to start this workspace again, and gave up.
+    "stays_off",
 ];
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

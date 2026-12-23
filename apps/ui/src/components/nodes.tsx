@@ -266,6 +266,7 @@ function alertReason(alert: ActiveAlert) {
   if (rule === "on_battery") return "On battery";
   if (rule === "snapshots_stale") return "Checkpoints are out of date";
   if (rule === "stuck_vm") return `${alertWorkspace(alert) || "A workspace"} looks stuck`;
+  if (rule === "workspace_off") return `${alertWorkspace(alert) || "A workspace"} did not stay on`;
   return "Needs attention";
 }
 function MachineMeters({ node, quiet, onAlert }: { node: string; quiet: ReactNode; onAlert: () => void }) {
@@ -729,6 +730,7 @@ function MachineHealthDetails({ node }: { node: string }) {
             <li key={`${a.id}-${a.rule}-${a.workspace}`}>
               {alertReason(a)}
               {a.rule === "stuck_vm" && ". Open it to stop it or turn it off."}
+              {a.rule === "workspace_off" && ". Open it to start it again."}
               {alertReason(a) === "Disk almost full" &&
                 ". Delete a workspace you no longer need, or clear files inside one."}
             </li>

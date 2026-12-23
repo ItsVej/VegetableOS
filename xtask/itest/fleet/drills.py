@@ -8,6 +8,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import threading
 import time
 import types
 from concurrent.futures import ThreadPoolExecutor
@@ -695,10 +696,11 @@ def consumed(vm):
     return {row[0] for row in sql(vm, "/var/lib/vegetableos/authorization/owner.sqlite3", "select hex(id) from consumed")}
 
 
-def freeze_and_thaw(fleet, node):
+def freeze_and_thaw(fleet, node, meanwhile=lambda: None):
     """The machine itself checks the passkey before it resumes."""
     # After a hub restart, a machine is offline until it connects again.
     wait("the machine to take the order", 90, lambda: [fleet.request("POST", f"/owner/nodes/{node}/panic")], 3)
+    meanwhile()
     fleet.approve(fleet.request("POST", f"/owner/nodes/{node}/thaw"))
 
 
@@ -779,6 +781,75 @@ def workspace_crash(fleet):
     if work.sh("cat /proc/sys/kernel/panic").strip() != "10":
         raise BenchError("a second crash would stop the workspace for good")
     return {"works_again_after_seconds": round(time.monotonic() - crashed)}
+
+
+@drill
+def workspace_killed(fleet):
+    """The machine kills the process of a virtual machine, as Linux does when memory runs out. The
+    workspace starts again by itself, but not when it was being turned off or the machine is frosted,
+    and not forever. Then the owner hears of it."""
+    work = Workspace(fleet)
+    work.needs_closing()
+    path = f"/owner/nodes/{node_id(work.vm)}"
+    fleet.allow_owner_api()
+    kill = "pkill -9 -f '^/[^ ]*qemu-system-x86_64.*ws-carrot'"
+
+    def settled():
+        """It answers before its return has ended, and a death in that time counts as the same one."""
+        wait("the return to end", 300, lambda: work.vm.sh(
+            "systemctl show -P ActiveState vegetableos-workspace-return@ws-carrot.service").strip() in ("inactive", "failed"), 2)
+
+    def dies_and_returns():
+        killed, before = time.monotonic(), work.boot_id()
+        work.vm.sh(kill)
+        wait("the workspace to restart", 300, lambda: work.boot_id() != before, 5)
+        took = round(time.monotonic() - killed)
+        work.intact(restarted=True)
+        settled()
+        return took
+
+    def stays_off(why):
+        time.sleep(45)
+        if state := work.vm.sh("incus list status=running -f csv -c n").strip():
+            raise BenchError(f"{state} runs again after {why}")
+
+    def off_alert():
+        return [a["workspace"] for a in fleet.request("GET", f"{path}/metrics")["active_alerts"] if a["rule"] == "workspace_off"]
+
+    def start():
+        fleet.request("POST", f"{path}/workspaces/carrot/start", None, 880)
+        work.intact(restarted=True)
+    measured = {"works_again_after_seconds": dies_and_returns()}
+
+    # It dies while it shuts down for its owner, which takes it five seconds.
+    stopping = threading.Thread(target=lambda: fleet.request("POST", f"{path}/workspaces/carrot/stop", None, 300))
+    stopping.start()
+    time.sleep(3)
+    work.vm.sh(kill)
+    stopping.join()
+    stays_off("it was turned off")
+    start()
+
+    freeze_and_thaw(fleet, node_id(work.vm), lambda: (work.vm.sh(kill), stays_off("a frost")))
+    wait("the workspace to return after the thaw", 300, work.boot_id, 5)
+    work.intact(restarted=True)
+    settled()
+    if off_alert():
+        raise BenchError("an alert for a workspace that the owner or Frost turned off")
+
+    dies_and_returns()
+    dies_and_returns()  # Its third return within the hour, since the owner last started it.
+    work.vm.sh(kill)
+    stays_off("it kept dying")
+    _, waited = wait("Canopy to say that it stays off", 180, lambda: off_alert() == ["ws-carrot"], 3)
+    measured["told_after_seconds"] = round(waited) + 45
+    start()
+    wait("Canopy to take that back", 180, lambda: not off_alert(), 3)
+    fleet.request("POST", f"{path}/workspaces/carrot/stop", None, 300)
+    time.sleep(150)  # Two reports.
+    if off_alert():
+        raise BenchError("an alert for a workspace that its owner turned off later")
+    return measured
 
 
 @drill

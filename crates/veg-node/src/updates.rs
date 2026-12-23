@@ -1006,9 +1006,7 @@ pub(crate) fn resume() -> Result<(), String> {
 /// Start the workspaces that ran when the machine lost power or was restarted. Incus keeps
 /// that; one that the owner, frost or an update stopped is recorded as stopped.
 fn resume_running() -> Result<(), String> {
-    if !crate::pool::exists()
-        || read().is_ok_and(|r| r["state"] == "restarting" || r["state"] == "rollback_requested")
-    {
+    if !crate::pool::exists() || about_to_restart() {
         return Ok(());
     }
     let instances = crate::incus::api("GET", "/instances?recursion=1", None, false)?;
@@ -1017,8 +1015,12 @@ fn resume_running() -> Result<(), String> {
         .filter_map(Value::as_array)
         .flatten()
         .filter(|instance| {
+            // Or its virtual machine died, and the machine restarted before it could start again.
             instance["status_code"] == 102
-                && instance["config"]["volatile.last_state.power"] == "RUNNING"
+                && (instance["config"]["volatile.last_state.power"] == "RUNNING"
+                    || instance["name"]
+                        .as_str()
+                        .is_some_and(crate::workspace_return::pending))
         })
         .collect();
     // Once more after the others: a computer that slept meanwhile, or was very busy, can use up
@@ -1026,18 +1028,46 @@ fn resume_running() -> Result<(), String> {
     for _ in 0..2 {
         waiting.retain(|instance| {
             let name = instance["name"].as_str().unwrap_or_default();
-            let status = if crate::windows_workspace::is_pilot(instance) {
-                start_patiently(&|| crate::windows_workspace::lifecycle("start", name))
-            } else if let Some(name) = name.strip_prefix("ws-") {
-                start_patiently(&|| ws::owner_lifecycle("start", name))
-            } else {
+            let Some(status) = start_again(instance, &|| true) else {
                 return false;
             };
             eprintln!("veg-node: {name} was running before the restart: start {status}");
-            ["busy", "refused", "failed"].iter().any(|s| status == *s)
+            let settled = ["ok", "already_running", "not_found"];
+            if settled.iter().any(|s| status == *s) {
+                crate::workspace_return::forget(name);
+                return false;
+            }
+            true
         });
     }
+    if crate::panic::allow_operations().is_ok() {
+        for name in waiting.iter().filter_map(|i| i["name"].as_str()) {
+            crate::workspace_return::give_up(name);
+        }
+    }
     Ok(())
+}
+pub(crate) fn about_to_restart() -> bool {
+    read().is_ok_and(|r| r["state"] == "restarting" || r["state"] == "rollback_requested")
+}
+/// The owner start path, with its lock and refusals. None for a virtual machine that is not ours.
+pub(crate) fn start_again(instance: &Value, wanted: &dyn Fn() -> bool) -> Option<Value> {
+    let name = instance["name"].as_str()?;
+    let windows = crate::windows_workspace::is_pilot(instance);
+    let project = if windows {
+        name
+    } else {
+        name.strip_prefix("ws-")?
+    };
+    Some(start_patiently(&|| {
+        if !wanted() {
+            Ok(json!({"status":"withdrawn"}))
+        } else if windows {
+            crate::windows_workspace::lifecycle("start", project)
+        } else {
+            ws::lifecycle_if("start", project, wanted)
+        }
+    }))
 }
 /// Just after boot the lifecycle lock is often taken, and the model broker may not answer yet.
 /// Those pass within half a minute. A workspace that starts and fails must not keep the others off.

@@ -774,6 +774,7 @@ export interface paths {
                   | "memory_pressure"
                   | "spend_near_ceiling"
                   | "stuck_vm"
+                  | "workspace_off"
                   | "node_offline";
                 workspace: string;
               }[];
@@ -793,12 +794,14 @@ export interface paths {
                   | "memory_pressure"
                   | "spend_near_ceiling"
                   | "stuck_vm"
+                  | "workspace_off"
                   | "node_offline"
                   | "node_recovered"
                   | "pool_recovered"
                   | "memory_pressure_recovered"
                   | "spend_near_ceiling_recovered"
-                  | "stuck_vm_recovered";
+                  | "stuck_vm_recovered"
+                  | "workspace_off_recovered";
                 workspace: string;
               }[];
               node: string;
@@ -3325,6 +3328,7 @@ export interface paths {
                   | "memory_pressure"
                   | "spend_near_ceiling"
                   | "stuck_vm"
+                  | "workspace_off"
                   | "node_offline";
                 workspace: string;
               }[];
@@ -3344,12 +3348,14 @@ export interface paths {
                   | "memory_pressure"
                   | "spend_near_ceiling"
                   | "stuck_vm"
+                  | "workspace_off"
                   | "node_offline"
                   | "node_recovered"
                   | "pool_recovered"
                   | "memory_pressure_recovered"
                   | "spend_near_ceiling_recovered"
-                  | "stuck_vm_recovered";
+                  | "stuck_vm_recovered"
+                  | "workspace_off_recovered";
                 workspace: string;
               }[];
               node: string;

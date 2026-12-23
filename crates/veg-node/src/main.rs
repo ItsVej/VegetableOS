@@ -47,6 +47,7 @@ mod workspace_access;
 mod workspace_clis;
 mod workspace_delete;
 mod workspace_network;
+mod workspace_return;
 mod workspace_ssh;
 
 #[allow(clippy::too_many_lines)] // Keep the closed CLI dispatch together.
@@ -88,6 +89,10 @@ fn main() -> std::process::ExitCode {
         updates::health()
     } else if args == ["update-resume"] {
         updates::resume()
+    } else if let [command, name] = args.as_slice()
+        && command == "workspace-return"
+    {
+        workspace_return::run(name)
     } else if let [verb, action] = args.as_slice()
         && verb == "update-worker"
     {

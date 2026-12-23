@@ -161,6 +161,7 @@ pub(crate) fn apply(
     windows_setup::forget(name, &detached.vm)?;
     crate::windows_context::forget(name, &detached.vm)?;
     crate::workspace_network::forget_for(name, true)?;
+    crate::workspace_return::forget(name);
     reconcile_network()?;
     api("DELETE", &path, None, false)?;
     Ok(json!({"status":"applied"}))

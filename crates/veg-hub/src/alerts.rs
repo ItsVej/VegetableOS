@@ -28,6 +28,11 @@ pub fn rules(sample: &Sample) -> Vec<(String, &'static str)> {
     {
         alerts.push((String::new(), "battery_low"));
     }
+    for (name, metrics) in &sample.workspaces {
+        if metrics.contains_key("stays_off") {
+            alerts.push((name.clone(), "workspace_off"));
+        }
+    }
     alerts
 }
 /// Monitoring persists transition IDs; Web Push and the owner UI share these IDs.
@@ -56,6 +61,11 @@ mod tests {
             s.host.insert(key.into(), threshold);
             assert_eq!(rules(&s)[0].1, rule);
         }
+        let mut s = Sample::default();
+        s.workspaces.insert("ws-runs".into(), [].into());
+        s.workspaces
+            .insert("ws-off".into(), [("stays_off".into(), 1.0)].into());
+        assert_eq!(rules(&s), [("ws-off".to_owned(), "workspace_off")]);
     }
 }
 

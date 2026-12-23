@@ -77,6 +77,8 @@ cargo xtask itest fleet drill --image=candidate passkey-used quick-answers
 cargo xtask itest fleet drill --image=candidate slow-disk
 # The kernel inside a workspace crashes; the workspace must restart by itself:
 cargo xtask itest fleet drill --image=candidate workspace-crash
+# Its virtual machine process dies on the host; it must start again, and one you turn off must not:
+cargo xtask itest fleet drill --image=candidate workspace-killed
 # It hangs instead; the owner must hear of it, and be able to turn it off (an hour and a half):
 cargo xtask itest fleet drill --image=candidate hung-workspace
 # A restart lets programs in a workspace finish, and never resumes a frosted one:

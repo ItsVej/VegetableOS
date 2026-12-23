@@ -309,7 +309,7 @@ fn instances() -> Result<Vec<(String, u64)>, String> {
         .iter()
         .map(|v| {
             let name = v["name"].as_str().ok_or("missing name")?;
-            ws::validate_name(name)?;
+            ws::validate_instance_name(name)?;
             Ok((
                 name.into(),
                 v["status_code"].as_u64().ok_or("missing status")?,

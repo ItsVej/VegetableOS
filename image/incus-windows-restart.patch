@@ -25,17 +25,33 @@
  }
  
  // getAgentClient returns the current agent client handle.
-@@ -553,7 +555,8 @@
+@@ -553,12 +555,24 @@
  				d.logger.Debug("Instance stopped", logger.Ctx{"target": target, "reason": data["reason"]})
  			}
  
 -			err = d.onStop(target)
++			// Nobody asked for this stop: the VM's process died. A stop that was asked for holds an operation.
++			died := entry == qmp.EventVMShutdownReasonDisconnect && operationlock.Get(instProject.Name, instanceName) == nil
++
 +			originPID, _ := data[qmp.GuestResetOriginPID].(int)
 +			err = d.onStop(target, originPID)
  			if err != nil {
  				d.logger.Error("Failed to cleanly stop instance", logger.Ctx{"err": err})
  				return
-@@ -706,15 +709,177 @@
+ 			}
+ 
++			if died {
++				// VegetableOS decides whether the workspace may start again, and how often.
++				err = exec.Command("/usr/bin/systemctl", "start", "--no-block", "vegetableos-workspace-return@"+instanceName+".service").Run()
++				if err != nil {
++					d.logger.Error("Failed to ask VegetableOS to start the instance again", logger.Ctx{"err": err})
++				}
++			}
++
+ 		case qmp.EventRTCChange:
+ 			val, ok := data["offset"].(float64)
+ 			if !ok {
+@@ -706,15 +720,177 @@
  	return true
  }
  
@@ -218,7 +234,7 @@
  	}
  
  	// Unlock on return
-@@ -726,7 +891,7 @@
+@@ -726,7 +902,7 @@
  	}
  
  	// If QEMU is still running, stop it (handles reboot).
@@ -227,7 +243,7 @@
  	if err == nil {
  		_ = monitor.Quit()
  	}
-@@ -801,9 +966,16 @@
+@@ -801,9 +977,16 @@
  		d.state.Events.SendLifecycle(d.project.Name, lifecycle.InstanceAgentStopped.Event(d, nil))
  	}
  
@@ -245,7 +261,7 @@
  		if err != nil {
  			op.Done(err)
  			return err
-@@ -1343,7 +1515,7 @@
+@@ -1343,7 +1526,7 @@
  
  // Start starts the instance.
  func (d *qemu) Start(stateful bool) error {
@@ -254,7 +270,7 @@
  }
  
  // runStartupScriptlet runs startup scriptlets at config, early, pre-start and post-start stages.
-@@ -1402,10 +1574,17 @@
+@@ -1402,10 +1585,17 @@
  }
  
  // start starts the instance and can use an existing InstanceOperation lock.
@@ -273,7 +289,7 @@
  	// Check that we are startable before creating an operation lock.
  	// Must happen before creating operation Start lock to avoid the status check returning Stopped due to the
  	// existence of a Start operation lock.
-@@ -1429,6 +1608,23 @@
+@@ -1429,6 +1619,23 @@
  
  	defer op.Done(err)
  
@@ -297,7 +313,7 @@
  	// Assign NUMA node(s) if needed.
  	if d.expandedConfig["limits.cpu.nodes"] == "balanced" {
  		err := d.balanceNUMANodes()
-@@ -2222,6 +2418,13 @@
+@@ -2222,6 +2429,13 @@
  		"panic":    "exit-failure",
  	}
  
@@ -311,7 +327,7 @@
  	err = monitor.SetAction(actions)
  	if err != nil {
  		op.Done(err)
-@@ -2256,7 +2459,11 @@
+@@ -2256,7 +2470,11 @@
  	}
  
  	// Start the VM.
@@ -324,7 +340,7 @@
  	if err != nil {
  		err = fmt.Errorf("Failed starting VM: %w", err)
  		op.Done(err)
-@@ -2286,6 +2493,8 @@
+@@ -2286,6 +2504,8 @@
  	}
  
  	reverter.Success()
@@ -333,7 +349,7 @@
  
  	// Post-start startup hook
  	err = d.startupHook(monitor, "post-start")
-@@ -5820,7 +6029,7 @@
+@@ -5820,7 +6040,7 @@
  		}
  
  		// Wait for QEMU process to exit and perform device cleanup.
@@ -342,7 +358,7 @@
  		if err != nil {
  			op.Done(err)
  			return err
-@@ -8964,7 +9173,7 @@
+@@ -8964,7 +9184,7 @@
  			// starting from the migrated state file or migration state connection.
  			d.stateful = true
  
@@ -351,7 +367,7 @@
  			if err != nil {
  				return err
  			}
-@@ -10328,7 +10537,7 @@
+@@ -10328,7 +10548,7 @@
  
  		// Try and connect to QMP socket until cancelled.
  		for {
