@@ -621,6 +621,19 @@ def slow_disk(fleet):
 
 
 @drill
+def workspace_crash(fleet):
+    """The kernel inside a workspace crashes. The workspace restarts by itself and works on."""
+    work = Workspace(fleet)
+    crashed = time.monotonic()
+    work.sh("systemd-run --on-active=2 sh -c 'echo 1 >/proc/sys/kernel/sysrq; echo c >/proc/sysrq-trigger'")
+    wait("the workspace to restart", 300, lambda: work.boot_id() != work.boot, 5)
+    work.intact(restarted=True)
+    if work.sh("cat /proc/sys/kernel/panic").strip() != "10":
+        raise BenchError("a second crash would stop the workspace for good")
+    return {"works_again_after_seconds": round(time.monotonic() - crashed)}
+
+
+@drill
 def lost_passkey(fleet):
     """The owner lost the passkey while one member is off. Their SSH key makes a new one."""
     work = Workspace(fleet)

@@ -720,6 +720,10 @@ fn hostname_script(project: &str) -> Result<String, String> {
 /// files. This makes them wait. The guest reads it when it boots, so it works from the next start.
 const DISK_FIRST: &str = "d=/etc/systemd/system/veg-workspace-volume.service.d; mkdir -p $d; printf '%s\\n' '[Unit]' DefaultDependencies=no After=systemd-remount-fs.service 'Before=local-fs.target shutdown.target' Conflicts=shutdown.target > $d/50-disk-first.conf";
 
+/// For the guest: a workspace restarts after its kernel crashes.
+const RESTART_AFTER_CRASH: &str =
+    include_str!("../../../templates/ubuntu-26.04/restart-after-crash.sh");
+
 fn configure_network(project: &str) -> Result<(), String> {
     #[cfg(test)]
     if let Some(result) = crate::panic::effect("configure_network", json!(project)) {
@@ -732,7 +736,7 @@ fn configure_network(project: &str) -> Result<(), String> {
     let policy = crate::workspace_network::read(project)?;
     let status = serde_json::to_string(&policy).map_err(|e| e.to_string())?;
     let script = format!(
-        "set -eu; {}; {DISK_FIRST}; {}; mkdir -p /etc/vegetableos; printf '%s\\n' '{status}' > /etc/vegetableos/network-policy.json; chmod 644 /etc/vegetableos/network-policy.json",
+        "set -eu; {}; {DISK_FIRST}; {}; {RESTART_AFTER_CRASH}\nmkdir -p /etc/vegetableos; printf '%s\\n' '{status}' > /etc/vegetableos/network-policy.json; chmod 644 /etc/vegetableos/network-policy.json",
         hostname_script(project)?,
         network_script(&address, policy.internet)
     );
