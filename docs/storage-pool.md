@@ -13,7 +13,8 @@ named `vegetableos-pool` that holds the workspaces:
 with their workspace templates. A Windows workspace also keeps its Windows image on
 the OS partition, so use a larger drive for those. If you
 [choose the OS size yourself](personalised-install-reference.md#root-and-workspace-pool-sizing),
-the pool may be as small as 20 GiB, enough for one modest workspace.
+the pool may be as small as 20 GiB. About 5 GiB of that is left for work in one
+workspace, after its own Ubuntu and the reserve.
 Existing whole-disk installations are not repartitioned by an OS update.
 
 Fresh installs automatically start Incus, ensure the pool and admit workspaces
