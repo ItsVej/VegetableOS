@@ -262,6 +262,8 @@ chmod 755 /run/veg-hub-drill; chcon --reference=/usr/bin/veg-hub /run/veg-hub-dr
 printf %s {shlex.quote(json.dumps(self.owner.jwks()))} >/run/bench-jwks
 printf %s {shlex.quote(serve)} >/run/bench-jwks.py
 systemctl is-active -q bench-jwks || systemd-run -q --unit=bench-jwks /usr/bin/python3 /run/bench-jwks.py
+# A hub that finds no keys asks again only after a minute.
+curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:19090/
 install -d -m 755 /run/vegetableos; install -m 600 /dev/null /run/vegetableos/owner-test-jwks
 mount --bind /run/veg-hub-drill /usr/bin/veg-hub
 systemctl restart vegetableos-hub.service""", 120)
