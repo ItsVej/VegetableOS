@@ -153,7 +153,8 @@ def publish(fleet, pc, image):
     (RELEASE / "manifest.json.sig").write_text(signature)
     shutil.rmtree(GIVEN, ignore_errors=True)
     GIVEN.mkdir()
-    for name in ("manifest.json", "manifest.json.sig"):
+    # The bench's own `veg` needs this system's libraries, so it gives the PC the program from the release.
+    for name in ("manifest.json", "manifest.json.sig", "veg-x86_64-unknown-linux-musl"):
         shutil.copy(RELEASE / name, GIVEN)
     shutil.copy(RELEASE / "veg-x86_64-unknown-linux-musl", GIVEN / "veg")
     (GIVEN / "vegetableos-live.iso").symlink_to(iso)
