@@ -872,12 +872,14 @@ def hub_rebuilt(fleet):
         wait("every member to keep a new recovery copy", 600, lambda: all(
             int(vm.sh("stat -c %Y /var/lib/vegetableos/recovery-copy", 10)) >= asked for vm in fleet.members), 5)
     code = re.search(r"recovery code: (\S+)", owner("recover", "code"))[1]
-    given, members = time.time(), {node_id(vm) for vm in fleet.members}
+    # By the hub's own clock, because another one can be a second ahead.
+    given = int(fleet.hub.sh("stat -c %Y /etc/vegetableos/recovery-key"))
+    members = {node_id(vm) for vm in fleet.members}
 
     def locked_again():
         """The hub sees a new code within a minute. Until then members still fetch a copy for the old one."""
         kept = fleet.request("GET", "/owner/recovery")
-        return (kept["saved_at"] or 0) > given and members <= set(kept["held_by"])
+        return (kept["saved_at"] or 0) >= given and members <= set(kept["held_by"])
     fleet.allow_owner_api()
     wait("every member to keep a copy that the new code opens", 600, locked_again, 5)
     fleet.forbid_owner_api()
@@ -1091,6 +1093,8 @@ def workspace_killed(fleet):
     time.sleep(150)  # Two reports.
     if off_alert():
         raise BenchError("an alert for a workspace that its owner turned off later")
+    # Giving up counts as a failed service. That was the point, so it is no surprise at the end.
+    work.vm.sh("systemctl is-failed -q vegetableos-workspace-return@ws-carrot && systemctl reset-failed vegetableos-workspace-return@ws-carrot")
     return measured
 
 
