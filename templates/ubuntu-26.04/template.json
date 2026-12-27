@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "version": "3.6.2",
+  "version": "3.7.0",
   "architecture": "x86_64",
   "source_date_epoch": 1793232000,
   "tools": [
@@ -1016,5 +1016,11 @@
     "image_id": "sha256:e2ac70e7319a02c5a477f5825259bd118b94e8b02c279c67afa63adab6d8685b",
     "license": "MIT",
     "source_url": "https://github.com/docker-library/hello-world/tree/0b0efba82b82ace81ab2fb42d25116f9488e6cb4"
+  },
+  "t3os": {
+    "version": "0.0.8",
+    "tag": "v0.0.8",
+    "license": "MIT",
+    "source_url": "https://github.com/pingdotgg/t3os/tree/v0.0.8"
   }
 }

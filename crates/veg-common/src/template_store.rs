@@ -3,7 +3,7 @@
 use serde::Deserialize;
 
 /// Incus alias this node creates workspaces from.
-pub const ALIAS: &str = "ubuntu-26.04-3.6.2";
+pub const ALIAS: &str = "ubuntu-26.04-3.7.0";
 /// Copy shipped read-only in the OS image. Nodes import it and the hub serves it when present.
 pub const IMAGE_STORE: &str = "/usr/share/vegetableos/workspace-template";
 /// Hub copy served to enrolled nodes. The hub process can read this directory.
@@ -80,7 +80,7 @@ mod tests {
 
     fn index() -> String {
         serde_json::json!({
-            "template_version": "3.6.2",
+            "template_version": "3.7.0",
             "artifacts": [
                 {"file": format!("{ALIAS}.qcow2"), "size_bytes": 4, "sha256": "a".repeat(64)},
                 {"file": format!("{ALIAS}.metadata.tar.xz"), "size_bytes": 4, "sha256": "b".repeat(64)}

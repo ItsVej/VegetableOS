@@ -1,7 +1,8 @@
 # Ubuntu 26.04 workspace template
 
-Version **3.6.2**, x86-64, complete core CLI, language/runtime, containers/infra/security,
-and browser/document/media/local CPU inference toolkit tiers (T2–T5).
+Version **3.7.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+browser/document/media/local CPU inference toolkit tiers (T2–T5), and the upstream-tracked
+`t3os` guest layer (per-session virtual X11 displays, `desktop` MCP and agent ergonomics).
 Codex and OpenCode are installed by default and use only the host broker and tenant MCP.
 
 ```sh
@@ -471,12 +472,12 @@ offline; inference quality/performance is not claimed without a model.
 
 ## Artifacts and reproducibility
 
-Outputs are `target/template/ubuntu-26.04-3.6.2.qcow2` and the corresponding
+Outputs are `target/template/ubuntu-26.04-3.7.0.qcow2` and the corresponding
 `.metadata.tar.xz`. Import both, with metadata first:
 
 ```sh
-incus image import target/template/ubuntu-26.04-3.6.2.metadata.tar.xz \
-  target/template/ubuntu-26.04-3.6.2.qcow2 --alias ubuntu-26.04-3.6.2
+incus image import target/template/ubuntu-26.04-3.7.0.metadata.tar.xz \
+  target/template/ubuntu-26.04-3.7.0.qcow2 --alias ubuntu-26.04-3.7.0
 ```
 
 Incus metadata records the version, architecture and fixed creation epoch.
@@ -855,6 +856,32 @@ end the probe without a model call. It is separate from the normal gate because
 CI does not have the 144 downloaded template tarballs. Recorded output is in the
 review record and commit body.
 
+
+### t3os guest layer (3.7.0)
+
+Template **3.7.0** integrates an upstream-tracked guest layer from
+[pingdotgg/t3os](https://github.com/pingdotgg/t3os) (`v0.0.8`, MIT), pinned by
+release tarball and SHA-256 in `downloads.json` alongside its 68 snapshot-locked
+X11/Openbox/TigerVNC/ImageMagick `.deb` packages.
+
+Only the explicitly allowlisted guest-UX files (`t3os-space`, `t3os-spaced`,
+`desktop_mcp.py`, `agent-shell.sh`, Openbox/tint2 theme and OFL fonts,
+disk-backed `/tmp`, and higher `inotify`/`max_map_count`/`nofile` limits) are
+installed. Bare-metal installer, firewall, Tailscale, hardware watchdog, Ubuntu
+26.10 edge kernel, Google Chrome, and direct-update files are excluded.
+VegetableOS adaptations keep the pinned **Brave** browser (with the exact
+`vegetableos-brave` AppArmor `userns` profile), **hub-brokered** model
+credentials, and secret-free image builds (generating a loopback VNC password
+per workspace on first start via `/usr/local/lib/t3os/ensure-vncpasswd`).
+
+To check or track newer upstream `pingdotgg/t3os` releases:
+
+```sh
+cargo xtask template sync-t3os            # dry-run diff & adapter check against latest tag
+cargo xtask template sync-t3os --apply    # update pins and regenerate notices
+```
+
+The egress policy is unchanged from 3.6.2.
 
 ### T3 Code 0.1.11 and current CLIs (3.6.2)
 

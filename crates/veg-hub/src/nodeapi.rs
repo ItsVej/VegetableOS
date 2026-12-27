@@ -933,7 +933,7 @@ mod monitoring_tests {
         fs::write(dir.path().join(&disk_name), b"disk").unwrap();
         fs::write(dir.path().join(&meta_name), b"meta").unwrap();
         let index = serde_json::json!({
-            "template_version": "3.6.2",
+            "template_version": "3.7.0",
             "artifacts": [
                 {"file": disk_name, "size_bytes": 4, "sha256": "a".repeat(64)},
                 {"file": meta_name, "size_bytes": 4, "sha256": "b".repeat(64)}

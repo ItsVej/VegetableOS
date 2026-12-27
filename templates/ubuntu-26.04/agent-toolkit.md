@@ -1,6 +1,10 @@
 # Agent toolkit
 
-The Ubuntu 26.04 workspace template uses this toolkit. The host image carries
+The Ubuntu 26.04 workspace template uses this toolkit together with the
+upstream-tracked [t3os](https://github.com/pingdotgg/t3os) guest layer
+(per-session Xvnc screens, `desktop` MCP server, Openbox/tint2 theme, disk-backed
+`/tmp`, and higher file-watcher/descriptor limits, adapted to use Brave and
+hub-brokered credentials). The host image carries
 the operator kit. Each entry is one of three kinds.
 
 - **install:** preinstalled at a pinned version, recorded in `tools.json`, smoke-tested with `--version`.

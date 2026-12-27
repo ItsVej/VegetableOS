@@ -21,6 +21,7 @@ test("the host image ships every workspace egress policy", () => {
     "3.6.0",
     "3.6.1",
     "3.6.2",
+    "3.7.0",
   ].map((v) => `ubuntu-26.04-${v}.json`);
   for (const policy of shipped) assert.ok(policies.includes(policy), `${policy} must not be deleted`);
   for (const policy of policies)

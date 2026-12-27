@@ -546,3 +546,131 @@ print(f"TEMPLATE-TOOLS PASS: {len(manifest['tools'])} offline version checks", f
 for tool in ('curl', 'tar', 'sha256sum'):
     assert shutil.which(tool), tool
 assert not pathlib.Path('/home/ubuntu/.t3/runtime').exists()
+
+# t3os guest layer: secret-free, Brave-wired, broker-safe, and live Xvnc + desktop MCP screenshot.
+assert subprocess.run(['systemctl', 'is-enabled', 'tmp.mount'], capture_output=True, text=True).stdout.strip() == 'masked'
+assert int(pathlib.Path('/proc/sys/fs/inotify/max_user_watches').read_text().strip()) >= 524288
+assert int(pathlib.Path('/proc/sys/vm/max_map_count').read_text().strip()) >= 1048576
+assert pathlib.Path('/usr/share/doc/vegetableos/t3os/LICENSE').read_text().startswith('MIT License')
+assert not pathlib.Path('/home/ubuntu/.config/t3os/vncpasswd').exists()
+assert not pathlib.Path('/etc/skel/.config/t3os/vncpasswd').exists()
+for forbidden_unit in ('t3os-firewall.service', 't3os-tailscale.service', 't3os-firstboot.service', 'hw-watchdog-load.service'):
+    assert not pathlib.Path('/etc/systemd/system', forbidden_unit).exists(), forbidden_unit
+desktop_mcp_src = pathlib.Path('/usr/local/lib/t3os/desktop_mcp.py').read_text()
+assert 'CHROME = ["/usr/local/lib/t3os/t3os-browser",' in desktop_mcp_src
+assert '"google-chrome"' not in desktop_mcp_src
+assert '"tailscale"' not in desktop_mcp_src
+t3os_space_src = pathlib.Path('/usr/local/bin/t3os-space').read_text()
+assert '"tailscale"' not in t3os_space_src
+browser_wrapper = pathlib.Path('/usr/local/lib/t3os/t3os-browser').read_text()
+assert 'exec /opt/brave.com/brave/brave "$@"' in browser_wrapper
+assert 'google-chrome-stable' not in browser_wrapper
+assert not pathlib.Path('/usr/local/bin/google-chrome').exists()
+claude_managed = json.loads(pathlib.Path('/etc/claude-code/managed-settings.json').read_text())
+assert claude_managed['env']['BASH_ENV'] == '/usr/local/lib/t3os/agent-shell.sh'
+assert 't3os update' not in pathlib.Path('/etc/claude-code/managed-settings.json').read_text()
+import tomllib
+codex_managed = tomllib.loads(pathlib.Path('/etc/codex/managed_config.toml').read_text())
+assert codex_managed['features']['shell_snapshot'] is False
+assert codex_managed['shell_environment_policy']['set']['BASH_ENV'] == '/usr/local/lib/t3os/agent-shell.sh'
+assert codex_managed['mcp_servers']['desktop']['args'] == ['/usr/local/lib/t3os/desktop_mcp.py']
+assert 'model_provider' not in codex_managed and 'model_providers' not in codex_managed
+assert pathlib.Path('/etc/xdg/t3os/openbox-rc.xml').is_file()
+for unit in ('t3os-display.service', 't3os-wm.service', 't3os-panel.service', 't3os-spaced.service'):
+    assert subprocess.run(['systemctl', '--global', 'is-enabled', unit], capture_output=True, text=True).stdout.strip() == 'enabled', unit
+
+# Prove end-to-end that the installed systemd user units start as ubuntu, create a private
+# per-session space via screen_info (with T3OS_DISPLAY unset), and capture a real PNG screenshot.
+import pwd
+import select
+uid = pwd.getpwnam('ubuntu').pw_uid
+user_unit = f'user@{uid}.service'
+user_env = {
+    'HOME': '/home/ubuntu',
+    'USER': 'ubuntu',
+    'LOGNAME': 'ubuntu',
+    'PATH': '/usr/local/bin:/usr/bin:/bin',
+    'XDG_RUNTIME_DIR': f'/run/user/{uid}',
+    'DBUS_SESSION_BUS_ADDRESS': f'unix:path=/run/user/{uid}/bus',
+    'CLAUDE_CODE_SESSION_ID': 'smoke-session-1',
+}
+vncpw = pathlib.Path('/home/ubuntu/.config/t3os/vncpasswd')
+subprocess.run(['systemctl', 'start', user_unit], check=True)
+try:
+    ctl_sock = pathlib.Path('/tmp/t3os-spaces/ctl.sock')
+    for _ in range(100):
+        if ctl_sock.is_socket() and pathlib.Path('/tmp/.X11-unix/X99').is_socket():
+            break
+        time.sleep(0.1)
+    assert ctl_sock.is_socket(), 't3os-spaced control socket did not appear'
+    assert pathlib.Path('/tmp/.X11-unix/X99').is_socket(), 't3os-display :99 socket did not appear'
+    assert vncpw.is_file() and vncpw.stat().st_size >= 8 and stat.S_IMODE(vncpw.stat().st_mode) == 0o600
+    for unit in ('t3os-display.service', 't3os-wm.service', 't3os-panel.service', 't3os-spaced.service'):
+        state = subprocess.check_output(
+            ['runuser', '-u', 'ubuntu', '--', 'env', f'XDG_RUNTIME_DIR=/run/user/{uid}',
+             f'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus',
+             'systemctl', '--user', 'is-active', unit], text=True,
+        ).strip()
+        assert state == 'active', (unit, state)
+    rpc = ('\n'.join([
+        json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2024-11-05', 'capabilities': {}, 'clientInfo': {'name': 'smoke', 'version': '1'}}}),
+        json.dumps({'jsonrpc': '2.0', 'method': 'notifications/initialized'}),
+        json.dumps({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}),
+        json.dumps({'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'screen_info', 'arguments': {}}}),
+        json.dumps({'jsonrpc': '2.0', 'id': 4, 'method': 'tools/call', 'params': {'name': 'screenshot', 'arguments': {}}}),
+    ]) + '\n').encode('utf-8')
+    # Read unbuffered bytes so select() never misses buffered newline-delimited MCP replies.
+    mcp = subprocess.Popen(
+        ['runuser', '-u', 'ubuntu', '--', 'env', '-i', *(f'{k}={v}' for k, v in user_env.items()),
+         '/usr/bin/python3', '/usr/local/lib/t3os/desktop_mcp.py'],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+    )
+    try:
+        mcp.stdin.write(rpc)
+        mcp.stdin.flush()
+        replies = {}
+        buf = bytearray()
+        fd = mcp.stdout.fileno()
+        deadline = time.monotonic() + 30
+        while len(replies) < 4 and time.monotonic() < deadline:
+            ready_r, _, _ = select.select([fd], [], [], max(0.1, deadline - time.monotonic()))
+            if not ready_r:
+                break
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            buf.extend(chunk)
+            while (nl := buf.find(b'\n')) != -1:
+                line = bytes(buf[:nl]).decode('utf-8')
+                del buf[:nl + 1]
+                if line.strip():
+                    msg = json.loads(line)
+                    if 'id' in msg:
+                        replies[msg['id']] = msg
+    finally:
+        mcp.stdin.close()
+        mcp.wait(timeout=10)
+    assert mcp.returncode == 0, (mcp.returncode, mcp.stderr.read().decode('utf-8', 'replace'))
+    assert {1, 2, 3, 4} <= replies.keys(), (replies.keys(), mcp.stderr.read().decode('utf-8', 'replace'))
+    tool_names = {t['name'] for t in replies[2]['result']['tools']}
+    assert {'screen_info', 'screenshot', 'click', 'type_text', 'key', 'open_url'} <= tool_names, tool_names
+    info = replies[3]['result']
+    assert not info.get('isError'), info
+    info_text = ' '.join(item.get('text', '') for item in info['content'] if item.get('type') == 'text')
+    assert re.search(r'DISPLAY=:1[0-9]{2}\b', info_text), info_text
+    shot = replies[4]['result']
+    assert not shot.get('isError'), shot
+    img = next(item for item in shot['content'] if item.get('type') == 'image')
+    assert img['mimeType'] == 'image/png' and len(img['data']) > 500
+    print(f'TEMPLATE-T3OS-DESKTOP PASS: installed user units + private space ({info_text.split(".")[0]}) + desktop MCP screenshot ({len(img["data"])} b64 bytes), Brave profile wrapper, broker-safe Codex config', flush=True)
+finally:
+    subprocess.run(
+        ['runuser', '-u', 'ubuntu', '--', 'env', f'XDG_RUNTIME_DIR=/run/user/{uid}',
+         f'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus',
+         'systemctl', '--user', 'stop', 't3os-space-*.slice', 't3os-spaced.service',
+         't3os-panel.service', 't3os-wm.service', 't3os-display.service'],
+        capture_output=True, check=False,
+    )
+    subprocess.run(['systemctl', 'stop', user_unit], capture_output=True, check=False)
+    vncpw.unlink(missing_ok=True)
+    shutil.rmtree('/tmp/t3os-spaces', ignore_errors=True)

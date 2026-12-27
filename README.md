@@ -22,7 +22,10 @@ hub.
 - **Use the whole machine.** A workspace can take the available resources on
   an empty node. Set CPU, memory and disk limits to share a node.
 - **Pick up where you left off.** Stop a workspace and start it later with its
-  files and tools intact. Connect through T3 Code or use owner SSH for recovery.
+  files and tools intact. Linux workspaces include an upstream-tracked
+  [t3os](https://github.com/pingdotgg/t3os) guest layer (per-session virtual X11
+  displays, `desktop` MCP and Brave browser) with hub-brokered model
+  credentials. Connect through T3 Code or use owner SSH for recovery.
 - **Set up the fleet once.** Connect supported model accounts on the hub and set
   global instructions. Add workspace-specific instructions and use ordinary
   upstream coding CLI updates.
