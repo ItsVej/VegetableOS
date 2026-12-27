@@ -128,7 +128,7 @@ pub(crate) fn broker_request(value: &Value) -> Result<String, String> {
         Path::new(config["state_dir"].as_str().ok_or("broker state_dir")?).join("control.sock");
     let mut socket = UnixStream::connect(path).map_err(|e| e.to_string())?;
     let timeout = std::time::Duration::from_secs(match value["command"].as_str() {
-        Some("paused_tasks" | "pause_epoch") => 5,
+        Some("paused_tasks" | "pause_epoch" | "renew_binding") => 5,
         _ => 120,
     });
     // Ledger lock waits up to 5 s; rotation also fsyncs per task. A timeout

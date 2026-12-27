@@ -32,8 +32,11 @@ On each workspace start the node does two things for every CLI:
 
 The installers run with their install directories already on `PATH`, with
 `SHELL=/bin/sh`, `CODEX_NON_INTERACTIVE=1`, `MUSE_NO_MODIFY_PATH=1` and OpenCode's
-`--no-modify-path`. They therefore leave shell startup files alone, and the
-wrapper stays the command that `claude`, `codex` and the others resolve to.
+`--no-modify-path`. Some installers still prepend `~/.local/bin` in `~/.profile`.
+After each install or presence check, the node restores `/usr/local/bin` to
+the front of `PATH` in the login profile and any existing Fish user config.
+T3 uses `/usr/local/bin/codex` explicitly
+unless the owner disabled Codex or chose another binary.
 Running a vendor binary directly bypasses the broker. It then asks for the
 vendor's own sign-in, which VegetableOS doesn't supply.
 

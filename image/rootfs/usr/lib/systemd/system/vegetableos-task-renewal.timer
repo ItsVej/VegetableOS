@@ -1,0 +1,10 @@
+[Unit]
+Description=Check workspace task leases every 15 minutes
+
+[Timer]
+OnBootSec=2min
+OnCalendar=*:07/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

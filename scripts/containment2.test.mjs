@@ -56,7 +56,7 @@ launcher.validate(sys.argv[1:])`,
     ...args,
   ]);
 
-test("T3 0.1.11 app-server and title generation argv pass the fixed-provider wrapper", () => {
+test("T3 app-server and 0.1.18 title generation argv pass the fixed-provider wrapper", () => {
   for (const args of [
     ["app-server", "-c", "thread_unload_delay_secs=0"],
     [
@@ -72,6 +72,8 @@ test("T3 0.1.11 app-server and title generation argv pass the fixed-provider wra
       "--config",
       "mcp_servers.workspace-peer.enabled=false",
       "--ephemeral",
+      "--thread-source",
+      "thread_title",
       "--skip-git-repo-check",
       "-s",
       "read-only",
@@ -83,6 +85,8 @@ test("T3 0.1.11 app-server and title generation argv pass the fixed-provider wra
       "features.codex_hooks=false",
       "--config",
       "features.hooks=false",
+      "--config",
+      "daybreak=false",
       "--output-schema",
       "/tmp/title-schema.json",
       "--output-last-message",
@@ -98,6 +102,8 @@ test("T3 0.1.11 app-server and title generation argv pass the fixed-provider wra
     "mcp_servers.a.b.enabled=false",
     "thread_unload_delay_secs=9",
     "features.hooks=true",
+    "daybreak=true",
+    'daybreak=false\nmodel_provider="openai"',
   ]) {
     assert.notEqual(validateCodex(["exec", "--config", value, "-"]).status, 0, value);
   }

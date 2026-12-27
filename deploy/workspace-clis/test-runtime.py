@@ -58,6 +58,32 @@ with tempfile.TemporaryDirectory() as temporary:
     home=root/'home';(home/'.grok/bin').mkdir(parents=True)
     (home/'.grok/bin/grok').write_text('#!/bin/sh\n');(home/'.grok/bin/grok').chmod(0o755)
     subprocess.run([shutil.which('bash'),str(HERE/'install.sh'),'grok'],env={'HOME':str(home),'PATH':'/nonexistent'},check=True,stdin=subprocess.DEVNULL)
+    # Antigravity can append its PATH after the managed line. A repeat start
+    # must restore the broker path even when Codex is already installed.
+    native=home/'.local/bin/codex'
+    native.parent.mkdir(parents=True)
+    native.write_text('#!/bin/sh\nexit 1\n')
+    native.chmod(0o755)
+    login=home/'.profile'
+    original=login.read_text()+'export PATH="$HOME/.local/bin:$PATH"\n'
+    login.write_text(original)
+    fish=home/'.config/fish/config.fish'
+    fish.parent.mkdir(parents=True)
+    vendor='set -gx PATH "$HOME/.local/bin" $PATH\n'
+    fish.write_text(vendor)
+    env={'HOME':str(home),'PATH':'/usr/bin:/bin'}
+    for attempt in range(2):
+        subprocess.run(['/bin/bash',str(HERE/'install.sh'),'codex'],env=env,check=True)
+        path=subprocess.check_output(['/bin/bash','-c','. "$HOME/.profile"; printf "%s" "$PATH"'],env=env,text=True)
+        assert path.split(':')[0]=='/usr/local/bin'
+        assert login.read_text().startswith(original)
+        assert fish.read_text().startswith(vendor)
+        assert fish.read_text().endswith('fish_add_path --path --prepend --move /usr/local/bin # VegetableOS broker launchers\n')
+        if shutil.which('fish'):
+            path=subprocess.check_output([shutil.which('fish'),'-c','echo $PATH[1]'],env=env,text=True)
+            assert path.strip()=='/usr/local/bin'
+        if attempt==0: repaired=login.read_bytes(),fish.read_bytes()
+        else: assert (login.read_bytes(),fish.read_bytes())==repaired
     assert subprocess.run([shutil.which('bash'),str(HERE/'install.sh'),'unknown'],env={'HOME':str(home),'PATH':'/usr/bin:/bin'}).returncode==2
     with patch.object(launch.os,'access',return_value=True),patch.dict(os.environ,{'HOME':str(home)}):
         assert launch.binary()==str(home/'.grok/bin/grok')

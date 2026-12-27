@@ -55,7 +55,8 @@ with tempfile.TemporaryDirectory() as root:
     settings.write_text(json.dumps(owner))
     merge(home, providers)
     assert stat.S_IMODE(settings.stat().st_mode) == 0o640, 'special mode bits must not be copied'
-    for driver, binary in [('opencode','/usr/local/bin/opencode'),('antigravity','/usr/local/bin/agy'),('muse','/usr/local/bin/muse')]:
+    assert ('codex', '/usr/local/bin/codex') in module['PROVIDERS']
+    for driver, binary in [('codex','/usr/local/bin/codex'),('opencode','/usr/local/bin/opencode'),('antigravity','/usr/local/bin/agy'),('muse','/usr/local/bin/muse')]:
         manual = ((driver, str(executable)),)
         settings.write_text('{}')
         merge(home, manual)

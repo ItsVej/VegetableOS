@@ -1,6 +1,7 @@
 //! Task handles travel only on the host control socket and Incus stdin file channel.
 use serde_json::json;
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path, time::Duration};
+use veg_broker::TASK_TTL;
 
 const GUEST_FILE: &str = "/run/veg-task-token";
 pub(crate) const START_PAUSED: &str = "workspace task is paused";
@@ -49,6 +50,77 @@ fn start_bindings(dir: &Path, running: bool) -> Result<(bool, BTreeMap<String, S
     Ok((restored, tokens))
 }
 
+// Caller holds workspace.lock. Never issue, push to a guest, or consume a restore
+// map here. A guest with an old handle cannot ask to extend it.
+fn renew(project: &str, running: bool) -> Result<(), String> {
+    if !running {
+        return Ok(());
+    }
+    crate::snapshot::allow_start(project)?;
+    let dir = crate::snapshot::directory(project)?;
+    #[cfg(not(test))]
+    veg_broker::private_file(&dir.join("delivered-binding.json"), (0, 0))?;
+    let (restored, tokens) = start_bindings(&dir, true)?;
+    if restored {
+        return Err("pending task delivery".into());
+    }
+    let (task, token) = tokens
+        .first_key_value()
+        .ok_or("missing delivered task binding")?;
+    let hash = veg_common::identity::digest_hex(token.as_bytes());
+    let renewed = crate::panic::broker_request(
+        &json!({"command":"renew_binding","workspace":project,"task":task,"hash":hash}),
+    )?;
+    match renewed.as_str() {
+        "true" => println!("renewed workspace task lease for {project}"),
+        "false" => (),
+        _ => return Err("invalid broker renewal response".into()),
+    }
+    Ok(())
+}
+
+pub(crate) fn renew_running() -> Result<(), String> {
+    // Discover candidates without blocking the owner. Re-check each VM under
+    // its own lifecycle lock interval before reading the delivered binding.
+    let instances = crate::incus::within(Duration::from_secs(5), || {
+        crate::incus::api("GET", "/instances?recursion=1", None, false)
+    })?
+    .ok_or("missing instances")?;
+    let mut failed = false;
+    for instance in instances.as_array().ok_or("invalid instance list")? {
+        let Some(project) = instance["expanded_config"]["user.vegetableos.project"].as_str() else {
+            continue;
+        };
+        if instance["status_code"] != 103 || instance["name"] != format!("ws-{project}") {
+            continue;
+        }
+        if crate::workspace::validate_name(project).is_err() {
+            failed = true;
+            continue;
+        }
+        let Some(_lock) = crate::workspace::periodic_lock("renew-tokens")? else {
+            break;
+        };
+        crate::panic::allow_operations()?;
+        let result = crate::incus::within(Duration::from_secs(5), || {
+            crate::workspace::checked_refresh_instance(project)
+        })
+        .map_err(|_| "workspace validation failed")
+        .and_then(|checked| {
+            renew(project, checked["status_code"] == 103)
+                .map_err(|_| "check delivery, recovery barriers and broker binding")
+        });
+        if let Err(reason) = result {
+            eprintln!("veg-node: task lease renewal failed for {project}: {reason}");
+            failed = true;
+        }
+    }
+    if failed {
+        return Err("one or more task leases could not be renewed".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn check_start(project: &str, running: bool) -> Result<(), String> {
     let dir = crate::snapshot::directory(project)?;
     let (_, tokens) = start_bindings(&dir, running)?;
@@ -72,7 +144,7 @@ pub(crate) fn start(project: &str, running: bool) -> Result<bool, String> {
             &json!({"command":"invalidate_workspace","workspace":project}),
         )?;
         crate::panic::broker_request(
-            &json!({"command":"issue","workspace":project,"task":project,"ttl":86400}),
+            &json!({"command":"issue","workspace":project,"task":project,"ttl":TASK_TTL}),
         )?
     } else {
         let (bound_task, token) = tokens
@@ -89,7 +161,7 @@ pub(crate) fn start(project: &str, running: bool) -> Result<bool, String> {
                 token
             }
             "false" => crate::panic::broker_request(
-                &json!({"command":"issue","workspace":project,"task":task,"ttl":86400}),
+                &json!({"command":"issue","workspace":project,"task":task,"ttl":TASK_TTL}),
             )?,
             _ => return Err("invalid broker binding status".into()),
         }
@@ -104,7 +176,7 @@ pub(crate) fn start(project: &str, running: bool) -> Result<bool, String> {
     // Incus starts the VM before its agent is ready. No task launcher runs here;
     // report success only after the root-controlled file channel acknowledges.
     let mut delivered = false;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
     for _ in 0..60 {
         if std::time::Instant::now() >= deadline {
             break;
@@ -114,7 +186,7 @@ pub(crate) fn start(project: &str, running: bool) -> Result<bool, String> {
             break;
         }
         #[cfg(not(test))]
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        std::thread::sleep(Duration::from_secs(1));
     }
     if !delivered {
         return Err("task token delivery failed; task must remain stopped".into());
@@ -176,6 +248,47 @@ pub(crate) fn stop(project: &str, running: bool) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::{cell::RefCell, rc::Rc};
+
+    #[test]
+    fn renewal_only_uses_the_running_workspaces_delivered_scope_and_hash() {
+        let root = tempfile::tempdir().unwrap();
+        crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+        let dir = crate::snapshot::directory("demo").unwrap();
+        let count = Rc::new(RefCell::new(0));
+        let calls = count.clone();
+        crate::panic::EFFECT.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |effect, args| {
+                assert_eq!(effect, "broker-request");
+                assert_eq!(
+                    args,
+                    json!({"command":"renew_binding","workspace":"demo","task":"original",
+                    "hash":veg_common::identity::digest_hex(b"test-token")})
+                );
+                *calls.borrow_mut() += 1;
+                Ok(json!("true"))
+            }));
+        });
+        assert!(renew("demo", true).is_err());
+        let path = dir.join("delivered-binding.json");
+        let record = br#"{"original":"test-token"}"#;
+        fs::write(&path, record).unwrap();
+        renew("demo", false).unwrap();
+        for marker in [
+            "restore.json",
+            "broker-tokens.json",
+            "template-refresh.json",
+        ] {
+            fs::write(dir.join(marker), b"{}").unwrap();
+            assert!(renew("demo", true).is_err());
+            fs::remove_file(dir.join(marker)).unwrap();
+        }
+        assert_eq!(*count.borrow(), 0);
+        renew("demo", true).unwrap();
+        assert_eq!(*count.borrow(), 1);
+        assert_eq!(fs::read(path).unwrap(), record);
+        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+        crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    }
 
     #[test]
     fn start_preflight_preserves_pause_for_the_restored_task() {
