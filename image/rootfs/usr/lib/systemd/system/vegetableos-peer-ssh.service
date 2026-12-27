@@ -8,7 +8,9 @@ Type=exec
 User=root
 ExecStart=/usr/bin/veg-node peer-ssh-relay
 Restart=on-failure
-RestartSec=2
+# An expired certificate can keep the relay retrying until the owner approves
+# the machine's return. Leave room for that restart within five starts per 10s.
+RestartSec=5
 # Reload renewed fleet certificates without waiting for an OS update or failure.
 # ponytail: a daily restart can interrupt SSH; reload in process if uptime needs it.
 RuntimeMaxSec=1d
