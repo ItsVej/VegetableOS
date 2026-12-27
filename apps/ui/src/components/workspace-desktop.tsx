@@ -253,7 +253,7 @@ export function WorkspaceDesktopTab({
             ? "Start the workspace to connect."
             : connected
               ? frameTooLarge
-                ? "Screen image is too large. Lower the resolution in the workspace."
+                ? "Waiting for a smaller screen image. Canopy will retry automatically."
                 : status === "open"
                   ? message || "Connected"
                   : "Connecting…"

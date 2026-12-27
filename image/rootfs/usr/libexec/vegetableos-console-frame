@@ -1,0 +1,45 @@
+#!/usr/bin/python3 -I
+"""Fit an Incus screenshot to the existing Canopy PNG budget, entirely in memory."""
+
+import io
+import math
+import resource
+import sys
+
+from PIL import Image
+
+
+def fit(source, budget):
+    # Incus supplies a single PNG. Check the dimensions before decoding any pixels.
+    with Image.open(source, formats=["PNG"]) as image:
+        if not (1 <= image.width <= 4096 and 1 <= image.height <= 4096):
+            raise ValueError("invalid display size")
+        if image.is_animated:
+            raise ValueError("unexpected animation")
+        image.thumbnail((1920, 1920), Image.Resampling.BOX)
+        rgb = image.convert("RGB")
+    # Keep text sharp on a busy desktop by reducing the palette before
+    # sacrificing more resolution. A noisy image may need both.
+    for attempt in range(3):
+        indexed = rgb.quantize(colors=256, method=Image.Quantize.FASTOCTREE)
+        indexed.info.clear()
+        encoded = io.BytesIO()
+        indexed.save(encoded, format="PNG", compress_level=2)
+        if encoded.tell() <= budget:
+            return encoded.getvalue()
+        # The final attempt budgets for one byte per pixel even without compression.
+        estimate = max(encoded.tell(), rgb.width * rgb.height if attempt else 0)
+        scale = min(0.9, math.sqrt(budget * 0.94 / estimate))
+        rgb = rgb.resize((max(1, int(rgb.width * scale)), max(1, int(rgb.height * scale))),
+                         Image.Resampling.BOX)
+    raise ValueError("frame exceeds budget")
+
+
+if __name__ == "__main__":
+    resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    try:
+        # stdin is a pipe. Pillow buffers it for seeking.
+        sys.stdout.buffer.write(fit(sys.stdin.buffer, int(sys.argv[1])))
+    except Exception:
+        sys.exit(1)  # No frame data or decoder diagnostics in the journal.

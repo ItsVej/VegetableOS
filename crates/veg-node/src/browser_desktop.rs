@@ -12,12 +12,51 @@ struct Session {
     last_capture: Option<Instant>,
     frame_digest: String,
     size: (u16, u16),
+    native: (u16, u16),
 }
 
 enum Frame {
     Unchanged,
     Png(String),
     TooLarge,
+}
+
+// Never expose a large screenshot to the relay, a command line or a file.
+fn fit_frame(png: &[u8]) -> Result<Vec<u8>, Closed> {
+    let mut child = Command::new("/usr/bin/timeout")
+        .env_clear()
+        .args([
+            "--kill-after=1s",
+            "4s",
+            "/usr/bin/python3",
+            "-I",
+            "/usr/libexec/vegetableos-console-frame",
+        ])
+        .arg(desktop::MAX_PNG.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Closed::Unavailable)?;
+    let written = child
+        .stdin
+        .take()
+        .is_some_and(|mut pipe| pipe.write_all(png).is_ok());
+    let output = child.wait_with_output().map_err(|_| Closed::Unavailable)?;
+    if !written || !output.status.success() || desktop::png_size(&output.stdout).is_none() {
+        return Err(Closed::Unavailable);
+    }
+    Ok(output.stdout)
+}
+
+fn native_coordinate(pixel: u16, displayed: u16, native: u16) -> u16 {
+    // Map both edges exactly, including the last row of the taskbar.
+    if displayed <= 1 {
+        return native / 2;
+    }
+    let span = u32::from(displayed - 1);
+    u16::try_from((u32::from(pixel) * u32::from(native - 1) + span / 2) / span)
+        .unwrap_or(native - 1)
 }
 
 fn input(instance: &str, windows: bool, events: &[Input]) -> Result<(), Closed> {
@@ -68,10 +107,11 @@ fn running_uuid(command: &desktop::Command, instance: &str) -> Result<String, Cl
 }
 
 fn step(
-    command: &desktop::Command,
+    command: &mut desktop::Command,
     session: &mut Option<Session>,
     probe: impl Fn(&desktop::Command, &str) -> Result<String, Closed>,
     capture: impl FnOnce(&str) -> Result<Option<Vec<u8>>, String>,
+    fit: impl FnOnce(&[u8]) -> Result<Vec<u8>, Closed>,
 ) -> Result<Frame, Closed> {
     let capture_due = session
         .as_ref()
@@ -102,6 +142,7 @@ fn step(
         last_capture: None,
         frame_digest: String::new(),
         size: (0, 0),
+        native: (0, 0),
     });
     if active.uuid != uuid {
         return Err(Closed::Stopped);
@@ -115,6 +156,13 @@ fn step(
                 |event| matches!(event, Input::Click { x, y, .. } if *x >= width || *y >= height),
             )
         {
+            // Windows sends relative motion, which is already in guest units.
+            for event in &mut command.input {
+                if let Input::Click { x, y, .. } = event {
+                    *x = native_coordinate(*x, width, active.native.0);
+                    *y = native_coordinate(*y, height, active.native.1);
+                }
+            }
             input(&instance, command.windows, &command.input)?;
         }
     }
@@ -136,11 +184,26 @@ fn step(
         active.size = (0, 0);
         return Ok(Frame::TooLarge);
     };
-    active.size = desktop::png_size(&png).ok_or(Closed::Unavailable)?;
     let digest = veg_common::identity::digest_hex(&png);
     if active.frame_digest == digest {
         return Ok(Frame::Unchanged);
     }
+    // Validate the native IHDR before decoding. Small and unchanged captures
+    // never need to spawn the image helper.
+    let native =
+        desktop::png_size(png.get(..24).ok_or(Closed::Unavailable)?).ok_or(Closed::Unavailable)?;
+    let png = if png.len() > desktop::MAX_PNG {
+        let fitted = fit(&png)?;
+        if probe(command, &instance)? != active.uuid {
+            return Err(Closed::Stopped);
+        }
+        crate::panic::allow_narrowing().map_err(|_| Closed::Frozen)?;
+        fitted
+    } else {
+        png
+    };
+    active.size = desktop::png_size(&png).ok_or(Closed::Unavailable)?;
+    active.native = native;
     active.frame_digest = digest;
     Ok(Frame::Png(openssl::base64::encode_block(&png)))
 }
@@ -158,7 +221,7 @@ pub(crate) fn serve() {
                     && command.input.len() <= desktop::MAX_INPUT
                     && command.input.iter().all(Input::valid)
             });
-        report = if let Some(command) = reply {
+        report = if let Some(mut command) = reply {
             if session
                 .as_ref()
                 .is_some_and(|active| active.id != command.session)
@@ -166,10 +229,11 @@ pub(crate) fn serve() {
                 session = None;
             }
             let (frame, frame_too_large, closed) = match step(
-                &command,
+                &mut command,
                 &mut session,
                 running_uuid,
                 crate::incus::console_image,
+                fit_frame,
             ) {
                 Ok(Frame::Unchanged) => (None, false, None),
                 Ok(Frame::Png(png)) => (Some(png), false, None),
@@ -201,7 +265,7 @@ pub(crate) fn serve() {
 fn captures_without_blocking_lifecycle_and_discards_frames_after_replacement() {
     let root = tempfile::tempdir().unwrap();
     crate::panic::TEST_ROOT.with(|p| *p.borrow_mut() = Some(root.path().into()));
-    let command = desktop::Command {
+    let mut command = desktop::Command {
         session: "session".into(),
         name: "demo".into(),
         windows: false,
@@ -211,7 +275,7 @@ fn captures_without_blocking_lifecycle_and_discards_frames_after_replacement() {
     let mut session = None;
     let mut acquired = false;
     let result = step(
-        &command,
+        &mut command,
         &mut session,
         |_, _| Ok(if replaced.get() { "next" } else { "original" }.into()),
         |_| {
@@ -221,8 +285,82 @@ fn captures_without_blocking_lifecycle_and_discards_frames_after_replacement() {
                 b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01".to_vec(),
             ))
         },
+        |_| panic!("replaced VM"),
     );
     crate::panic::TEST_ROOT.with(|p| *p.borrow_mut() = None);
     assert!(acquired);
     assert!(matches!(result, Err(Closed::Stopped)));
+}
+
+#[test]
+fn windows_relay_fits_only_changed_large_frames_and_rechecks_identity() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|p| *p.borrow_mut() = Some(root.path().into()));
+    let mut command = desktop::Command {
+        session: "test".into(),
+        name: "desktop".into(),
+        windows: true,
+        input: vec![],
+    };
+    let mut session = None;
+    let small = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x07\x80\0\0\x04\x38";
+    let mut large = small.to_vec();
+    large[16..].copy_from_slice(b"\0\0\x0f\x00\0\0\x08\x70");
+    large.resize(desktop::MAX_PNG + 1, 0);
+    let uuid = std::cell::Cell::new("one");
+    let probe = |_: &desktop::Command, _: &str| Ok(uuid.get().to_owned());
+    let result = step(
+        &mut command,
+        &mut session,
+        probe,
+        |_| Ok(Some(large.clone())),
+        |_| Ok(small.to_vec()),
+    );
+    assert!(matches!(result, Ok(Frame::Png(s)) if s == openssl::base64::encode_block(small)));
+    let active = session.as_mut().unwrap();
+    assert_eq!(active.native, (3840, 2160));
+    assert_eq!(active.size, (1920, 1080));
+    active.last_capture = None;
+    let result = step(
+        &mut command,
+        &mut session,
+        probe,
+        |_| Ok(Some(large.clone())),
+        |_| panic!("unchanged"),
+    );
+    assert!(matches!(result, Ok(Frame::Unchanged)));
+    session.as_mut().unwrap().last_capture = None;
+    let result = step(
+        &mut command,
+        &mut session,
+        probe,
+        |_| Ok(Some(small.to_vec())),
+        |_| panic!("already fits"),
+    );
+    assert!(matches!(result, Ok(Frame::Png(_))));
+    session.as_mut().unwrap().last_capture = None;
+    let result = step(
+        &mut command,
+        &mut session,
+        probe,
+        |_| Ok(Some(large)),
+        |_| {
+            uuid.set("two");
+            Ok(small.to_vec())
+        },
+    );
+    crate::panic::TEST_ROOT.with(|p| *p.borrow_mut() = None);
+    assert!(matches!(result, Err(Closed::Stopped)));
+}
+
+#[test]
+fn scaled_clicks_cover_the_native_desktop() {
+    assert_eq!(native_coordinate(0, 1920, 3840), 0);
+    assert_eq!(native_coordinate(1919, 1920, 3840), 3839);
+    assert_eq!(native_coordinate(1079, 1080, 2160), 2159);
+    assert_eq!(native_coordinate(500, 1001, 2001), 1000);
+    assert_eq!(native_coordinate(0, 1, 1), 0);
+    for x in 0..4096 {
+        assert_eq!(native_coordinate(x, 4096, 4096), x);
+    }
 }
