@@ -70,7 +70,8 @@ pub(crate) fn console_image(instance: &str) -> Result<Option<Vec<u8>>, String> {
             "3",
             "--max-filesize",
         ])
-        .arg(veg_common::desktop::MAX_PNG.to_string())
+        // Bound the local capture separately from the much smaller relay frame.
+        .arg((68 * 1024 * 1024).to_string())
         .args(["--unix-socket", SOCKET])
         .arg(format!(
             "http://localhost/1.0/instances/{instance}/console?project=default&type=vga"
@@ -79,7 +80,7 @@ pub(crate) fn console_image(instance: &str) -> Result<Option<Vec<u8>>, String> {
         .map_err(|_| "display unavailable")?;
     match result.status.code() {
         Some(0) => Ok(Some(result.stdout)),
-        Some(63) => Ok(None), // curl's file-size limit protects the frame transport.
+        Some(63) => Ok(None), // Above the local limit even for a 4096 × 4096 RGBA screenshot.
         _ => Err("display unavailable".into()),
     }
 }

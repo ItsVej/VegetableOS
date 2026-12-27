@@ -119,7 +119,7 @@ RUN dnf install -y --setopt=install_weak_deps=False rpm-build patch \
     && cp /rpmbuild/RPMS/x86_64/incus-client-6.23-3.fc45.veg1.x86_64.rpm /rpms/incus-client.rpm \
     && cp /rpmbuild/RPMS/x86_64/incus-agent-6.23-3.fc45.veg1.x86_64.rpm /rpms/incus-agent.rpm
 
-FROM quay.io/fedora/fedora-bootc:45@sha256:24f984db4308f763a7232b4eb2beb908c62b5da01bd07cfc064468e845f090b3 AS host
+FROM quay.io/fedora/fedora-bootc:45@sha256:5c123c97d287a0101fe4cba86b866ad2f16d2250ab7f49b6fb1a9ffe57dc17bd AS host
 LABEL org.opencontainers.image.version="0.1.0-beta"
 RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     --mount=type=bind,from=starship,target=/mnt/starship \
@@ -136,7 +136,7 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
       qemu-audio-spice qemu-char-spice qemu-device-display-virtio-gpu \
       qemu-device-display-virtio-vga qemu-device-usb-redirect \
       # Canopy's console input helper is a local SPICE client on the Incus VM socket.
-      spice-glib python3-gobject-base \
+      spice-glib python3-gobject-base python3-pillow \
       tmux btop ripgrep fd-find bat eza fish fastfetch fzf zoxide atuin sudo shadow-utils \
       git-core openssl lvm2 e2fsprogs nftables podman openssh-server jq pciutils dracut-live systemd-boot-unsigned audit \
       NetworkManager-wifi wpa_supplicant wireless-regdb \
@@ -255,6 +255,7 @@ RUN set -eu; \
     sh /tmp/checks/firstboot.sh; \
     sh /tmp/checks/owner.sh; \
     sh /tmp/checks/template.sh; \
+    python3 -I /tmp/checks/console-frame.py; \
     bash /tmp/checks/console-input.sh; \
     find /tmp -mindepth 1 -delete; \
     bootc container lint --fatal-warnings
