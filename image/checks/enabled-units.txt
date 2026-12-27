@@ -65,9 +65,9 @@ vegetableos-peer-ssh.service
 vegetableos-retire-assistant.service
 vegetableos-retire-features.service
 vegetableos-snapshots.timer
-vegetableos-task-renewal.timer
 vegetableos-t3-dns.service
 vegetableos-t3-edge.service
+vegetableos-task-renewal.timer
 vegetableos-update-health.service
 vegetableos-update-resume.service
 vegetableos-workspace-template.service
