@@ -16,15 +16,25 @@ if [[ -r /etc/environment ]]; then
         esac
     done </etc/environment
 fi
-# Install directories already on PATH: installers then leave shell rc files
-# alone, so the root wrappers in /usr/local/bin stay the commands people run.
+# Give vendor installers their native directories first to avoid conflicts.
 export PATH="$HOME/.local/bin:$HOME/.grok/bin:$HOME/.opencode/bin:$HOME/.volta/bin:/usr/local/bin:/usr/bin:/bin"
-# Ubuntu's login profile prepends ~/.local/bin after /etc/profile.d is read.
-# Keep broker launchers first while leaving native installations user-writable.
-profile_line='export PATH="/usr/local/bin:$PATH" # VegetableOS broker launchers'
-if ! grep -qxF "$profile_line" "$HOME/.profile" 2>/dev/null; then
-    printf '\n%s\n' "$profile_line" >> "$HOME/.profile"
-fi
+# A vendor installer can prepend ~/.local/bin even when the CLI is on PATH.
+# Run after installation and on the already-installed path to repair older homes.
+append_profile_line() {
+    local profile=$1 line=$2
+    if [[ ! -e $profile || ( -f $profile && $(/usr/bin/tail -n 1 "$profile") != "$line" ) ]]; then
+        printf '\n%s\n' "$line" >> "$profile"
+    fi
+}
+prefer_broker_launchers() {
+    append_profile_line "$HOME/.profile" 'export PATH="/usr/local/bin:$PATH" # VegetableOS broker launchers'
+    # Fish reads its user config after the system conf.d path setup, including
+    # for SSH commands. A clean home already has the correct system defaults.
+    local fish_config="$HOME/.config/fish/config.fish"
+    if [[ -f $fish_config ]]; then
+        append_profile_line "$fish_config" 'fish_add_path --path --prepend --move /usr/local/bin # VegetableOS broker launchers'
+    fi
+}
 # run_installer URL INTERPRETER [INSTALLER ARGS...]
 run_installer() {
     local script shell=$2
@@ -44,6 +54,7 @@ opencode) bin=$HOME/.opencode/bin/opencode ;;
 pi) bin=$HOME/.volta/bin/pi ;;
 *) exit 2 ;;
 esac
+trap prefer_broker_launchers EXIT
 [[ $name == pi && -x $HOME/.local/bin/pi ]] && exit 0
 [[ -x $bin ]] && exit 0
 case $name in

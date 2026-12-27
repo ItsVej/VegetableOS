@@ -133,7 +133,9 @@ credential is in the guest either way. Cursor stays unconfigured. See
    remains key-free with SSH masked. Owner key rotation takes effect for a guest
    on its next workspace start, including a repeat start while running; rerun
    init with the complete owner key set first. Repeat start refreshes network
-   registration/configuration and T3 provisioning. It checks the delivered broker
+   registration/configuration and T3 provisioning. During normal operation the
+   node [automatically renews the lease](../operations/broker.md#automatic-renewal)
+   without restarting T3 or changing its token. Repeat start checks the delivered broker
    binding: live tokens stay unchanged; dead tokens after expiry or panic/thaw
    are replaced through normal issuance and delivery under the same task ID
    (paused tasks still refuse issuance). Output says "token unchanged" or

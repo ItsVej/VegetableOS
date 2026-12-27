@@ -112,8 +112,10 @@ metered OpenAI fallback. Subscription outages leave models paused (decision 47).
    Failed issue or delivery refuses task start and stops the VM; cleanup failures
    are reported explicitly. Fresh-start failure revokes bindings. Before restored
    delivery succeeds, failure retains the host map and live bindings for retry
-   with the original task ID and remaining TTL. The task handle expires after 24 hours;
-   stop/start through the node to obtain a new one without resetting task quotas.
+   with the original task ID and remaining TTL. The node [automatically renews
+   the 24-hour lease](../operations/broker.md#automatic-renewal) for running
+   workspaces. Running clients keep the same handle. If renewal was unavailable
+   through expiry, repeat start through the node and restart affected clients.
    Stop/delete revokes all workspace bindings and removes the guest copy (the
    `/run` tmpfs disappears when a stopped VM shuts down).
    Restore rotates bindings behind its durable barrier and saves a private host

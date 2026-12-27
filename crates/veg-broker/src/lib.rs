@@ -21,6 +21,7 @@ pub mod tenant;
 mod transport;
 
 pub type Result<T> = std::result::Result<T, String>;
+pub const TASK_TTL: u64 = 24 * 3600;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -271,7 +272,10 @@ pub fn private_file(path: &Path, owner: (u32, u32)) -> Result<()> {
     }
     Ok(())
 }
-fn durable(path: &Path, bytes: &[u8]) -> Result<()> {
+// The rename commits the visible state. The caller must sync the returned
+// directory before acknowledging it, even when only the expiry changed.
+fn replace_file(path: &Path, bytes: &[u8]) -> Result<File> {
+    let parent = File::open(path.parent().ok_or("parent")?).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("new");
     match fs::remove_file(&tmp) {
         Ok(()) => {}
@@ -288,9 +292,7 @@ fn durable(path: &Path, bytes: &[u8]) -> Result<()> {
         .and_then(|()| f.sync_all())
         .map_err(|e| e.to_string())?;
     fs::rename(&tmp, path).map_err(|e| e.to_string())?;
-    File::open(path.parent().ok_or("parent")?)
-        .and_then(|f| f.sync_all())
-        .map_err(|e| e.to_string())
+    Ok(parent)
 }
 impl Broker {
     pub fn open(config: Config) -> Result<Self> {
@@ -486,8 +488,11 @@ impl Broker {
         }
     }
     fn save_tokens(&mut self) -> Result<()> {
+        self.replace_tokens()?.sync_all().map_err(|e| e.to_string())
+    }
+    fn replace_tokens(&mut self) -> Result<File> {
         self.tokens.retain(|_, b| b.expires > now());
-        durable(
+        replace_file(
             &self.config.state_dir.join("tokens.json"),
             &serde_json::to_vec(&self.tokens).map_err(|e| e.to_string())?,
         )
@@ -504,7 +509,9 @@ impl Broker {
     pub fn set_panic(&mut self, active: bool) -> Result<()> {
         let path = self.config.state_dir.join("panic-revoked");
         if active {
-            durable(&path, b"panic")?;
+            replace_file(&path, b"panic")?
+                .sync_all()
+                .map_err(|e| e.to_string())?;
             self.tokens.clear();
             self.save_tokens()
         } else {
@@ -521,7 +528,7 @@ impl Broker {
         if self.paused.contains(task) {
             return Err("paused".into());
         }
-        if ttl == 0 || ttl > 86400 {
+        if ttl == 0 || ttl > TASK_TTL {
             return Err("invalid binding".into());
         }
         self.issue_replacement(workspace, task, now() + ttl)
@@ -530,7 +537,7 @@ impl Broker {
         if self.panic_status()? {
             return Err("node panic active".into());
         }
-        if !id(workspace) || !id(task) || expires <= now() || expires > now() + 86400 {
+        if !id(workspace) || !id(task) || expires <= now() || expires > now() + TASK_TTL {
             return Err("invalid binding".into());
         }
         self.tokens.retain(|_, b| b.expires > now());
@@ -673,6 +680,9 @@ impl Broker {
     }
     /// Read-only host control check; a hash never authenticates a guest request.
     pub fn binding_hash(&self, digest: &str, workspace: &str, task: &str) -> Result<()> {
+        self.binding_hash_at(digest, workspace, task, now())
+    }
+    fn binding_hash_at(&self, digest: &str, workspace: &str, task: &str, at: u64) -> Result<()> {
         if self.panic_status()? {
             return Err("node panic active".into());
         }
@@ -683,7 +693,7 @@ impl Broker {
             return Err("invalid scope".into());
         }
         let b = self.tokens.get(digest).ok_or("revoked")?;
-        if b.workspace != workspace || b.task != task || b.expires <= now() {
+        if b.workspace != workspace || b.task != task || b.expires <= at {
             return Err("revoked".into());
         }
         // Restore marker is a fail-closed barrier even before node invokes API.
@@ -697,6 +707,31 @@ impl Broker {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(_) => Err("restore barrier unavailable".into()),
         }
+    }
+    /// Only the root control socket may renew a delivered workspace binding.
+    /// Ordinary guest traffic never extends a lease or creates a replacement.
+    pub fn renew_binding(&mut self, digest: &str, workspace: &str, task: &str) -> Result<bool> {
+        self.renew_at(digest, workspace, task, now())
+    }
+    fn renew_at(&mut self, digest: &str, workspace: &str, task: &str, at: u64) -> Result<bool> {
+        self.binding_hash_at(digest, workspace, task, at)?;
+        let binding = self.tokens.get_mut(digest).ok_or("revoked")?;
+        let previous = binding.expires;
+        // Write at most hourly. Leave almost a day for retries after a busy tick.
+        if previous > at + TASK_TTL - 3600 {
+            return Ok(false);
+        }
+        binding.expires = at + TASK_TTL;
+        match self.replace_tokens() {
+            Ok(parent) => parent.sync_all().map_err(|e| e.to_string())?,
+            Err(error) => {
+                if let Some(binding) = self.tokens.get_mut(digest) {
+                    binding.expires = previous;
+                }
+                return Err(error);
+            }
+        }
+        Ok(true)
     }
     fn decision(
         &mut self,
@@ -828,6 +863,67 @@ impl Broker {
 #[allow(clippy::unwrap_used)]
 mod review_tests {
     use super::*;
+    #[test]
+    fn renewal_keeps_the_same_handle_across_days_and_broker_restart() {
+        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let m = dir.path().metadata().unwrap();
+        let owner = (m.uid(), m.gid());
+        let config = Config::test(dir.path());
+        let mut b = Broker::open_owned(config.clone(), owner).unwrap();
+        let token = b.issue("ws", "original", TASK_TTL).unwrap();
+        let other = b.issue("ws", "original", TASK_TTL).unwrap();
+        let digest = hash(&token);
+        let start = b.tokens[&digest].expires - TASK_TTL;
+        for hour in 1..=72 {
+            let at = start + 3600 * hour;
+            assert!(b.renew_at(&digest, "ws", "original", at).unwrap());
+            assert!(!b.renew_at(&digest, "ws", "original", at + 900).unwrap());
+            assert_eq!(b.tokens[&digest].expires, at + TASK_TTL);
+        }
+        drop(b);
+        let b = Broker::open_owned(config, owner).unwrap();
+        let later = start + 73 * 3600;
+        b.binding_hash_at(&digest, "ws", "original", later).unwrap();
+        assert!(
+            b.binding_hash_at(&hash(&other), "ws", "original", later)
+                .is_err()
+        );
+        assert_eq!(b.tokens.len(), 2);
+    }
+
+    #[test]
+    fn renewal_refuses_dead_or_blocked_bindings_and_rolls_back_write_failure() {
+        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let m = dir.path().metadata().unwrap();
+        let mut b = Broker::open_owned(Config::test(dir.path()), (m.uid(), m.gid())).unwrap();
+        let token = b.issue("ws", "task", 600).unwrap();
+        let digest = hash(&token);
+        let expiry = b.tokens[&digest].expires;
+        assert!(b.renew_at(&digest, "ws", "task", expiry).is_err());
+        assert!(b.renew_binding(&digest, "other", "task").is_err());
+        assert!(b.renew_binding(&digest, "ws", "other").is_err());
+        let marker = dir.path().join("ws/broker-refresh-required");
+        fs::create_dir(dir.path().join("ws")).unwrap();
+        fs::write(&marker, []).unwrap();
+        assert!(b.renew_binding(&digest, "ws", "task").is_err());
+        fs::remove_file(marker).unwrap();
+        b.paused.insert("task".into());
+        assert!(b.renew_binding(&digest, "ws", "task").is_err());
+        b.paused.clear();
+        let blocked = b.config.state_dir.join("tokens.new");
+        fs::create_dir(&blocked).unwrap();
+        assert!(b.renew_binding(&digest, "ws", "task").is_err());
+        assert_eq!(b.tokens[&digest].expires, expiry);
+        fs::remove_dir(blocked).unwrap();
+        b.revoke(&token).unwrap();
+        assert!(b.renew_binding(&digest, "ws", "task").is_err());
+        assert!(b.tokens.is_empty());
+        let live = b.issue("ws", "task", 600).unwrap();
+        b.set_panic(true).unwrap();
+        assert!(b.renew_binding(&hash(&live), "ws", "task").is_err());
+        assert!(b.tokens.is_empty());
+    }
+
     #[test]
     #[allow(clippy::used_underscore_binding)] // Inspect the lifetime-only process lock.
     fn broker_reopens_while_inherited_lock_description_remains_open() {

@@ -12,6 +12,7 @@ enable systemd-boot-update.service
 enable vegetableos-facts.service
 enable vegetableos-facts.timer
 enable vegetableos-snapshots.timer
+enable vegetableos-task-renewal.timer
 enable vegetableos-console.service
 enable vegetableos-console.timer
 

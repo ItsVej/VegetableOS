@@ -9,11 +9,12 @@
   },
   {
     "name": "codex",
-    "version": "0.171.0",
+    "version": "0.180.0",
     "license": "Apache-2.0",
-    "url": "https://github.com/openai/codex/releases/download/rust-v0.171.0/codex-x86_64-pc-windows-msvc.exe.zip",
-    "sha256": "3db356dcd1efdd946741fa7c543d772522777332a996322d325918d04ca01820",
-    "entry": "codex-x86_64-pc-windows-msvc.exe"
+    "url": "https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-x86_64-pc-windows-msvc.exe.zip",
+    "sha256": "d2255d6a79415c27b146af88255f6ea66844340f9d225bc1dda47be851fcf271",
+    "entry": "codex-x86_64-pc-windows-msvc.exe",
+    "companions": ["codex-code-mode-host.exe"]
   },
   {
     "name": "opencode",

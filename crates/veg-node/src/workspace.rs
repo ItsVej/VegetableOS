@@ -1450,6 +1450,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if !cfg!(test) && crate::init::effective_uid()? != "0" {
         return Err("workspace requires effective uid 0 on the node".into());
     }
+    if args == ["renew-tokens"] {
+        return crate::task_token::renew_running();
+    }
     if let [action, project, flag] = args
         && action == "create"
         && flag == "--whole-machine"
@@ -1492,7 +1495,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         && !matches!(args, [action,_] if matches!(action.as_str(), "create"|"start"|"stop"|"delete"|"verify"|"status"|"upgrade"))
         && !matches!(args, [action,_,flag,_] if action == "create" && flag == "--size")
     {
-        return Err("usage: veg-node workspace create <project> [--size <n>GiB]; upgrade|start|stop|delete|verify|status|snapshot|snapshots <project>; list; snapshot <project> [--stop]; restore <project> <snapshot> --prepare|--approval <file>|--break-glass; snapshot-tick".into());
+        return Err("usage: veg-node workspace create <project> [--size <n>GiB]; upgrade|start|stop|delete|verify|status|snapshot|snapshots <project>; list; snapshot <project> [--stop]; restore <project> <snapshot> --prepare|--approval <file>|--break-glass; snapshot-tick; renew-tokens".into());
     }
     if args.len() > 1 {
         validate_name(&args[1])?;

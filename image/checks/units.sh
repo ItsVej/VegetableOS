@@ -160,6 +160,14 @@ grep -qxF 'OnCalendar=*:0/30' /usr/lib/systemd/system/vegetableos-snapshots.time
 [ "$(state vegetableos-snapshots.service)" = static ] || fail=1
 echo 'SNAPSHOT-IMAGE-CHECK: root-only timer/oneshot, 30 minute schedule'
 
+[ "$(unprivileged_node workspace renew-tokens)" = 'veg-node: workspace requires effective uid 0 on the node' ] || fail=1
+for setting in 'Type=oneshot' 'User=root' 'ExecStart=/usr/bin/veg-node workspace renew-tokens'; do
+  grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-task-renewal.service || fail=1
+done
+grep -qxF 'OnCalendar=*:07/15' /usr/lib/systemd/system/vegetableos-task-renewal.timer || fail=1
+[ "$(state vegetableos-task-renewal.timer)" = enabled ] || fail=1
+[ "$(state vegetableos-task-renewal.service)" = static ] || fail=1
+
 # Snapshot markers must exist before the first workspace and broker mount namespace.
 grep -qxF 'd /run/vegetableos 0755 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || fail=1
 grep -qxF 'd /var/lib/vegetableos/snapshots 0700 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || fail=1

@@ -162,6 +162,10 @@ per connection and replies with `{"result":...}` or a generic error:
   and records the verified operation digest before clearing it.
 - `{"command":"invalidate_workspace","workspace":"project"}` durably revokes
   every binding for that workspace, without issuing any replacement.
+- `{"command":"renew_binding","workspace":"project","task":"task","hash":"…"}`
+  extends the exact live binding to 24 hours from now if 23 hours or less
+  remain. The root socket returns `"true"` for a saved renewal and `"false"`
+  when the binding is already fresh. A blocked or missing binding fails.
 
 - `{"command":"reissue_workspace","workspace":"project"}` revokes all old
   bindings durably before issuing replacements with the same tasks and remaining
@@ -191,6 +195,7 @@ running workspace re-runs network and T3 provisioning, keeps a live token
 same task ID ("already running; token replaced"); a provisioning or token-check
 failure revokes and stops the VM. Restart clients after a replacement or any other
 rotation; an explicit environment token takes precedence.
+
 Deleting an absent VM and volume skips broker revocation and works while the
 broker is down. Deleting an existing workspace requires successful revocation;
 if the broker is down, deletion refuses and leaves the workspace intact.
@@ -219,6 +224,24 @@ barrier; a one-second watchdog also checks while the upstream is silent and clos
 the request's upstream sockets. Aborted streams settle at worst case.
 The `revoke` command also accepts `hash`, or `workspace` plus `task`,
 so the node need not retain the raw token. Expired bindings are pruned on writes.
+
+### Automatic renewal
+
+`vegetableos-task-renewal.timer` runs `veg-node workspace renew-tokens`
+after boot and every 15 minutes. Under the workspace lock the node verifies
+the running VM, checks containment and snapshot recovery, then sends the hash
+from the root-owned `delivered-binding.json` with its exact task and workspace
+to the broker. The broker checks pause, panic, restore, scope and expiration
+before saving a new expiry. Guest requests cannot extend a lease. A busy
+workspace lock defers work until the next check.
+
+The bearer stays the same, including in running clients. Any copy remains
+usable while the lease is renewed. Revoke a suspected leak immediately.
+Renewal never issues a replacement, clears a pause, or resets usage.
+Inspect `systemctl list-timers vegetableos-task-renewal.timer` and
+`journalctl -u vegetableos-task-renewal.service` on the node. If the broker
+or timer stayed unavailable past expiry, resolve the outage and use the
+owner start path above. Restart clients that cached the old token.
 
 ## Accounting and failures
 

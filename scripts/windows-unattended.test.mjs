@@ -187,6 +187,10 @@ test("Windows provisioning installs the native development toolkit and mise", ()
     assert.match(entries[0].sha256, /^[a-f0-9]{64}$/, command);
     assert.match(entries[0].url, /^https:\/\//, command);
   }
+  const codex = tools.find(({ name }) => name === "codex");
+  assert.equal(codex.version, "0.180.0");
+  assert.ok(codex.url.includes(`/rust-v${codex.version}/`));
+  assert.deepEqual(codex.companions, ["codex-code-mode-host.exe"]);
   assert.deepEqual(tools.find(({ name }) => name === "mise").companions, ["mise-shim.exe"]);
   assert.deepEqual(tools.find(({ name }) => name === "uv").companions, ["uvx.exe"]);
   assert.deepEqual(tools.find(({ name }) => name === "node").companions, ["npm.cmd", "npx.cmd"]);

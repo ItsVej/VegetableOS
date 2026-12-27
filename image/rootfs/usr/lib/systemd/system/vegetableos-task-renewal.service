@@ -1,0 +1,20 @@
+[Unit]
+Description=Renew delivered task tokens for running workspaces
+After=vegetableos-incus-boot.service veg-broker.service
+ConditionKernelCommandLine=!veg.install
+ConditionPathExists=/run/incus/unix.socket
+ConditionPathExists=/etc/vegetableos/broker/config.json
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/veg-node workspace renew-tokens
+TimeoutStartSec=17s
+TimeoutStopSec=2s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ReadWritePaths=/run/vegetableos

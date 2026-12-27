@@ -31,7 +31,7 @@ for part in CODE VARS; do
 done
 grep -q 'VegetableOS' /etc/issue || fail 'console banner missing'
 [ "$(readlink /etc/issue.d/50-vegetableos.issue)" = /run/vegetableos/console.issue ] || fail 'console overview link missing'
-for unit in vegetableos-console.service vegetableos-console.timer vegetableos-snapshots.timer; do
+for unit in vegetableos-console.service vegetableos-console.timer vegetableos-snapshots.timer vegetableos-task-renewal.timer; do
     grep -qx "enable $unit" /usr/lib/systemd/system-preset/40-vegetableos.preset || fail "$unit not kept by preset"
 done
 # Intel VMD ("RAID On" on newer platforms) must reach the installed initramfs.

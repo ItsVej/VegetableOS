@@ -69,6 +69,13 @@ fn control_loop(admin: &UnixListener, control: &proxy::Shared, count: usize) {
                         .is_ok_and(|scope| scope == (workspace.into(), task.into()))
                         .to_string())
                 }
+                Some("renew_binding") => Ok(b
+                    .renew_binding(
+                        v["hash"].as_str().ok_or("hash")?,
+                        v["workspace"].as_str().ok_or("workspace")?,
+                        v["task"].as_str().ok_or("task")?,
+                    )?
+                    .to_string()),
                 Some("binding_hash_live") => Ok(b
                     .binding_hash(
                         v["hash"].as_str().ok_or("hash")?,
@@ -312,7 +319,7 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         std::thread::scope(|s| {
-            s.spawn(|| control_loop(&listener, &b, 15));
+            s.spawn(|| control_loop(&listener, &b, 18));
             let command = |v: serde_json::Value| {
                 let mut socket = UnixStream::connect(&path).unwrap();
                 writeln!(socket, "{v}").unwrap();
@@ -328,6 +335,9 @@ mod tests {
                 .to_owned();
             assert!(b.lock().unwrap().authenticate(&t).is_ok());
             let digest = veg_common::identity::digest_hex(t.as_bytes());
+            let renew = serde_json::json!({"command":"renew_binding","workspace":"ws","task":"task","hash":digest});
+            assert_eq!(command(renew.clone())["result"], "true");
+            assert_eq!(command(renew.clone())["result"], "false");
             for (workspace, expected) in [("ws", "true"), ("other", "false")] {
                 assert_eq!(
                     command(
@@ -377,6 +387,7 @@ mod tests {
                 "false"
             );
             command(serde_json::json!({"command":"revoke","workspace":"ws","task":"task"}));
+            assert_eq!(command(renew)["error"], "control failed");
             assert!(b.lock().unwrap().authenticate(&t).is_err());
             assert!(command(serde_json::json!({"command":"invalid"}))["error"].is_string());
             command(serde_json::json!({"command":"revoke","hash":"missing"}));
