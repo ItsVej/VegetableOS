@@ -30,6 +30,16 @@ struct Definition {
     source_date_epoch: u64,
     tools: Vec<Tool>,
     hello_world: HelloWorld,
+    t3os: T3os,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct T3os {
+    version: String,
+    tag: String,
+    license: String,
+    source_url: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -64,6 +74,16 @@ fn inventory(definition: &str) -> Result<Inventory, String> {
         || !d.hello_world.source_url.starts_with("https://")
     {
         return Err("invalid hello-world asset".into());
+    }
+    if d.t3os.version.is_empty()
+        || d.t3os.tag != format!("v{}", d.t3os.version)
+        || d.t3os.license != "MIT"
+        || !d
+            .t3os
+            .source_url
+            .starts_with("https://github.com/pingdotgg/t3os/tree/")
+    {
+        return Err("invalid t3os guest layer pin".into());
     }
     if d.schema_version != 1
         || d.template != "ubuntu-26.04"
@@ -128,8 +148,14 @@ fn notices(definition: &str) -> Result<String, String> {
     }
     writeln!(
         text,
-        "| hello-world | `{}` | {} | [source]({}) |\n",
+        "| hello-world | `{}` | {} | [source]({}) |",
         d.hello_world.manifest_digest, d.hello_world.license, d.hello_world.source_url
+    )
+    .map_err(|e| e.to_string())?;
+    writeln!(
+        text,
+        "| t3os guest layer | {} | {} | [source]({}) |\n",
+        d.t3os.version, d.t3os.license, d.t3os.source_url
     )
     .map_err(|e| e.to_string())?;
     text.push_str("## Browser, document and media licences\n\n\
@@ -163,16 +189,87 @@ fn notices(definition: &str) -> Result<String, String> {
                    This exception does not change the repository dependency licence policy. OpenTofu\n\
                    remains the default for new projects; Terraform use remains subject to its vendor terms.\n");
     text.push_str("\n## Pi coding agent 1.6.0\n\nMIT; upstream: <https://github.com/earendil-works/pi/tree/v1.6.0>.\nAll 123 npm package locations, versions, licence declarations, SHA-512 integrity\nand SHA-256 pins are recorded in `downloads.json` and installed as\n`/usr/share/doc/vegetableos/pi/packages.json`. Complete upstream packages, including\nall licence, copyright and notice files, are retained under `/opt/pi/node_modules/`.\nThe repository JS licence allowlist applies to every entry without exceptions.\nNo npm lifecycle scripts execute; no proprietary CLI or account credential is\nbundled. See the template README for the broker-only launcher and live checks.\n");
+    writeln!(
+        text,
+        "\n## t3os guest layer {}\n\n{}; upstream: <{}>.\n\
+         Only the allowlisted guest-UX files (per-session Xvnc screens, `desktop` MCP,\n\
+         Openbox/tint2 theme, OFL-1.1 bundled fonts, and safe sysctl/ulimit tuning) are\n\
+         extracted from the SHA-256-pinned upstream release archive, adapted to launch\n\
+         VegetableOS's pinned Brave browser, disable Tailscale forwarding, and preserve\n\
+         hub-brokered model credentials. The unmodified upstream [MIT licence](assets/t3os.LICENSE)\n\
+         is verified byte-for-byte against the pinned archive and installed under\n\
+         `/usr/share/doc/vegetableos/t3os/LICENSE`; bundled font licences remain under\n\
+         `/usr/local/share/fonts/t3os/`.",
+        d.t3os.version, d.t3os.license, d.t3os.source_url
+    )
+    .map_err(|e| e.to_string())?;
     Ok(text)
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
     if matches!(args, [a] if matches!(a.as_str(), "--help" | "-h" | "help")) {
-        println!("usage: cargo xtask template [--manifest-only]");
+        println!("usage: cargo xtask template [--manifest-only | sync-t3os [--apply] [<tag>]]");
+        return Ok(());
+    }
+    if matches!(args.first().map(String::as_str), Some("sync-t3os")) {
+        let root = crate::image::workspace_root();
+        let dir = root.join("templates/ubuntu-26.04");
+        let sync_args = &args[1..];
+        let before_tpl = fs::read(dir.join("template.json")).map_err(|e| e.to_string())?;
+        let before_dl = fs::read(dir.join("downloads.json")).map_err(|e| e.to_string())?;
+        execute(
+            Command::new("python3")
+                .current_dir(&root)
+                .arg(dir.join("sync_t3os.py"))
+                .args(sync_args),
+        )?;
+        let changed = fs::read(dir.join("template.json")).map_err(|e| e.to_string())? != before_tpl
+            || fs::read(dir.join("downloads.json")).map_err(|e| e.to_string())? != before_dl;
+        let stale_manifests = sync_args.iter().any(|a| a == "--apply") && {
+            let definition =
+                fs::read_to_string(dir.join("template.json")).map_err(|e| e.to_string())?;
+            let expected_notices = notices(&definition)?;
+            let expected_inventory = inventory(&definition)?;
+            let actual_notices =
+                fs::read_to_string(dir.join("THIRD_PARTY_NOTICES.md")).unwrap_or_default();
+            let actual_inventory = fs::read_to_string(dir.join("tools.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str::<Inventory>(&s).ok());
+            let unformatted = !Command::new("pnpm")
+                .current_dir(&root)
+                .args([
+                    "exec",
+                    "biome",
+                    "format",
+                    "templates/ubuntu-26.04/template.json",
+                    "templates/ubuntu-26.04/downloads.json",
+                    "templates/ubuntu-26.04/tools.json",
+                ])
+                .output()
+                .map_err(|e| e.to_string())?
+                .status
+                .success();
+            actual_notices != expected_notices
+                || actual_inventory.as_ref() != Some(&expected_inventory)
+                || unformatted
+        };
+        if changed || stale_manifests {
+            execute(Command::new("pnpm").current_dir(&root).args([
+                "exec",
+                "biome",
+                "format",
+                "--write",
+                "templates/ubuntu-26.04/template.json",
+                "templates/ubuntu-26.04/downloads.json",
+            ]))?;
+            return run(&["--manifest-only".into()]);
+        }
         return Ok(());
     }
     if !args.is_empty() && args != ["--manifest-only"] {
-        return Err("usage: cargo xtask template [--manifest-only]".into());
+        return Err(
+            "usage: cargo xtask template [--manifest-only | sync-t3os [--apply] [<tag>]]".into(),
+        );
     }
     let root = if args == ["--manifest-only"] {
         crate::image::workspace_root()
@@ -220,6 +317,16 @@ mod tests {
     fn codex_provider_is_broker_only() {
         let status = Command::new("python3")
             .arg(crate::image::workspace_root().join("recipes/codex/test_codex.py"))
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn t3os_guest_layer_is_verified_and_adapted() {
+        let status = Command::new("python3")
+            .arg(crate::image::workspace_root().join("templates/ubuntu-26.04/test_t3os_layer.py"))
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .status()
             .unwrap();

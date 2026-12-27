@@ -1613,7 +1613,7 @@ mod tests {
     }
     #[test]
     fn previous_template_can_refresh_to_current() {
-        assert_eq!(TEMPLATE, "ubuntu-26.04-3.6.2");
+        assert_eq!(TEMPLATE, "ubuntu-26.04-3.7.0");
         assert_eq!(upgrade_direction("ubuntu-26.04-3.2.0").unwrap(), "upgrade");
         let mut old = desired("alpha");
         old["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.2.0");
@@ -1708,7 +1708,7 @@ mod tests {
             json!(""),
             json!("garbage"),
             json!("ubuntu-26.04-03.1.0"),
-            json!("ubuntu-26.04-3.7.0"),
+            json!("ubuntu-26.04-3.8.0"),
         ] {
             let mut instance = desired("alpha");
             instance["expanded_config"]["user.vegetableos.template"] = version;
@@ -2477,7 +2477,7 @@ fn owner_lifecycle_errors_are_closed() {
         (Some("workspace task is paused"), "task_paused"),
         (
             Some(
-                "workspace template differs from ubuntu-26.04-3.6.2; run veg-node workspace upgrade demo explicitly",
+                "workspace template differs from ubuntu-26.04-3.7.0; run veg-node workspace upgrade demo explicitly",
             ),
             "upgrade_required",
         ),

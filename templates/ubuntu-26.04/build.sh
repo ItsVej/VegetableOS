@@ -155,6 +155,7 @@ python3 /definition/install-pi.py /work/root /work/cache /definition/downloads.j
 chroot root /usr/local/bin/pi --version
 python3 /definition/infrastructure.py /work/root
 python3 /definition/browser_media.py /work/root
+python3 /definition/t3os_layer.py /work/root
 # The host attaches only a custom block volume; formatting/mounting stays here.
 install -D -m 755 /definition/workspace-volume.sh root/usr/local/libexec/veg-workspace-volume
 install -D -m 644 /definition/veg-workspace-volume.service root/etc/systemd/system/veg-workspace-volume.service

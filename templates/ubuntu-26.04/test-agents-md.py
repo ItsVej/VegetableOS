@@ -26,13 +26,17 @@ class Instructions(unittest.TestCase):
                 base = root / home
                 opencode = json.loads((base / '.config/opencode/opencode.json').read_text())
                 self.assertEqual(opencode['mcp']['servers']['veg-mcp']['command'], ['/usr/local/bin/veg-guest', 'mcp'])
+                self.assertNotIn('desktop', opencode['mcp']['servers'])
                 claude = json.loads((base / '.claude.json').read_text())
                 self.assertEqual(claude['mcpServers']['veg-mcp']['command'], '/usr/local/bin/veg-guest')
+                self.assertEqual(claude['mcpServers']['desktop']['args'], ['/usr/local/lib/t3os/desktop_mcp.py'])
                 generic = json.loads((base / '.mcp.json').read_text())
                 self.assertIn('veg-mcp', generic['mcpServers'])
+                self.assertIn('desktop', generic['mcpServers'])
                 self.assertNotIn('environment', opencode['mcp']['servers']['veg-mcp'])
                 self.assertNotIn('env', generic['mcpServers']['veg-mcp'])
                 self.assertEqual((base / 'CLAUDE.md').readlink(), pathlib.Path('AGENTS.md'))
+            self.assertIn('## Agent screens (t3os guest layer)', text)
             self.assertNotIn('publishing goes through `request_publish`', text)
             self.assertIn('git push', text)
             self.assertIn('gh pr create', text)
@@ -60,6 +64,20 @@ class Instructions(unittest.TestCase):
                     self.assertIn('git push', header)
                     self.assertIn('gh pr create', header)
                     self.assertEqual('\n\n## Owner fleet instructions' + custom, owner)
+
+    def test_agent_screens_guidance_survives_startup_migration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            module.install(root, HERE / 'agent-toolkit.md')
+            source = (HERE / 'fleet-instructions.py').read_text().replace("'/etc/", "'" + str(root) + "/etc/").replace("'/usr/", "'" + str(root) + "/usr/")
+            scope = {'__name__': 'instruction_migration_test'}
+            exec(compile(source, 'fleet-instructions.py', 'exec'), scope)
+            scope['migrate_builtin_guidance']()
+            migrated = (root / 'usr/share/vegetableos/AGENTS.md').read_text()
+            self.assertIn('## Agent screens (t3os guest layer)', migrated)
+            self.assertIn('screen_info', migrated)
+            self.assertIn('## Tenant MCP', migrated)
+            self.assertIn('## Tool inventory', migrated)
 
 
 if __name__ == '__main__':

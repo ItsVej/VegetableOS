@@ -15,7 +15,7 @@ shell, or guest execution channel. Projects use 1–40 lowercase ASCII letters,
 digits and hyphens, starting with a letter and ending alphanumeric.
 
 `create` allocates a stopped `ws-<project>` Incus VM from the locally imported
-`ubuntu-26.04-3.6.2` image alias, resolving it to a fingerprint before creation.
+`ubuntu-26.04-3.7.0` image alias, resolving it to a fingerprint before creation.
 Each VM has a thin-provisioned 15 GiB root (a whole-machine workspace's root takes the
 same allocation as its data volume, up to 2048 GiB) and its own custom **block** volume (64 GiB by default), also named
 `ws-<project>`, on the `workspaces` LVM-thin pool. There are no profiles or host
@@ -587,7 +587,7 @@ approved ingress. This boot gate grants no new task or owner authorization.
 
 ## Install the workspace template
 
-The OS image ships exactly one workspace template, `ubuntu-26.04-3.6.2`, read-only
+The OS image ships exactly one workspace template, `ubuntu-26.04-3.7.0`, read-only
 under `/usr/share/vegetableos/workspace-template` (its `artifacts.json` plus the
 Incus metadata archive and VM disk). At boot,
 `vegetableos-workspace-template.service` checks each file's size and SHA-256 and
@@ -616,7 +616,7 @@ trusted local build:
 sudo veg-node template import /path/to/template-build
 ```
 
-The import checks the version against `ubuntu-26.04-3.6.2`, verifies both files'
+The import checks the version against `ubuntu-26.04-3.7.0`, verifies both files'
 exact sizes and SHA-256 hashes, and imports metadata and disk into local Incus
 with that alias. The manifest is an integrity check, not a release signature.
 A workspace package refresh still accepts only the signed Incus fingerprint.
