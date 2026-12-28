@@ -1214,7 +1214,7 @@ fn apply_template_with(
     Ok(())
 }
 fn upgrade(project: &str) -> Result<(), String> {
-    crate::snapshot::allow_start(project)?;
+    crate::snapshot::allow_recovery_barriers(project)?;
     let instance = get_instance(project)?.ok_or("workspace does not exist")?;
     if instance["status_code"] != 102 {
         return Err("stop workspace before explicit template upgrade (use local Incus if the old version refuses stop)".into());
@@ -1224,6 +1224,8 @@ fn upgrade(project: &str) -> Result<(), String> {
         &get_volume(project)?.ok_or("missing workspace volume")?,
         project,
     )?;
+    crate::snapshot::recover_stopped(project)?;
+    crate::snapshot::allow_start(project)?;
     crate::snapshot::guest_image(project, &instance)?;
     crate::snapshot::authorize_upgrade(
         project,
@@ -1231,6 +1233,7 @@ fn upgrade(project: &str) -> Result<(), String> {
             .as_str()
             .ok_or("missing source template version")?,
     )?;
+    crate::panic::allow_operations()?;
     apply_template(project, &instance)?;
     checked_instance(project)?;
     println!(
@@ -2403,14 +2406,26 @@ fn missing_template_is_detected_without_allocations() {
 
 // Owner-only control uses the same lock, policy checks and lifecycle as the CLI.
 // Keep expected refusals in a closed result so local and enrolled relays agree.
+// Only Canopy Start and post-update resume call this path; both may auto-upgrade
+// safe stopped template/root drift.
 pub(crate) fn owner_lifecycle(action: &str, project: &str) -> Result<Value, String> {
-    lifecycle_if(action, project, &|| true)
+    lifecycle_if_with(action, project, &|| true, true, lifecycle)
 }
 /// Only if it is still `wanted` once nothing else is busy with a workspace.
+/// Used by crash recovery and ordinary host reboot; never auto-upgrades config.
 pub(crate) fn lifecycle_if(
     action: &str,
     project: &str,
     wanted: &dyn Fn() -> bool,
+) -> Result<Value, String> {
+    lifecycle_if_with(action, project, wanted, false, lifecycle)
+}
+fn lifecycle_if_with(
+    action: &str,
+    project: &str,
+    wanted: &dyn Fn() -> bool,
+    allow_upgrade: bool,
+    run_lifecycle: impl FnOnce(&str, &str) -> Result<(), String>,
 ) -> Result<Value, String> {
     validate_name(project)?;
     let result = (|| {
@@ -2426,13 +2441,36 @@ pub(crate) fn lifecycle_if(
         if action == "power-off" {
             return power_off(project, &instance);
         }
-        lifecycle(action, project)
+        // Owner-only start (Canopy and post-update resume) upgrades a stopped
+        // workspace whose only drift is an older template version or smaller
+        // root disk, keeping all isolation, update-health, snapshot, panic and
+        // pause guards intact.
+        if allow_upgrade
+            && action == "start"
+            && instance["status_code"] == 102
+            && needs_config_upgrade(&instance, project)
+        {
+            crate::updates::allow_workspace_upgrade()?;
+            crate::task_token::check_start(project, false)?;
+            upgrade(project)?;
+        }
+        run_lifecycle(action, project)
     })();
     if let Err(reason) = &result {
         eprintln!("veg-node: {action} {project}: {reason}");
     }
     Ok(
         serde_json::json!({"status": owner_lifecycle_status(result.as_ref().err().map(String::as_str)), "workspace": project}),
+    )
+}
+fn is_upgrade_required_error(error: &str) -> bool {
+    error.starts_with("workspace template differs from ")
+        || error.starts_with("workspace root disk needs growth;")
+}
+fn needs_config_upgrade(instance: &Value, project: &str) -> bool {
+    matches!(
+        validate_instance(instance, project).err().as_deref(),
+        Some(error) if is_upgrade_required_error(error)
     )
 }
 /// Cuts the power of a workspace that does not hear a request to shut down. Only its owner may,
@@ -2457,12 +2495,7 @@ fn owner_lifecycle_status(error: Option<&str>) -> &'static str {
         Some("workspace not found") => "not_found",
         Some("workspace already running") => "already_running",
         Some(crate::task_token::START_PAUSED) => "task_paused",
-        Some(e)
-            if e.starts_with("workspace template differs from ")
-                || e.starts_with("workspace root disk needs growth;") =>
-        {
-            "upgrade_required"
-        }
+        Some(e) if is_upgrade_required_error(e) => "upgrade_required",
         Some(_) => "refused",
     }
 }
@@ -2623,6 +2656,264 @@ pub(crate) fn access_test_instance(project: &str) -> Value {
     value["created_at"] = json!("2026-01-01");
     value["expanded_config"]["volatile.uuid"] = json!("11111111-1111-1111-1111-111111111111");
     value
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // Keep the refusal matrix and happy-path upgrades in one fixture.
+fn owner_start_auto_upgrades_only_safe_stopped_config_drift() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+
+    let make_instance = |template: &str, root_size: &str| {
+        let mut old = desired("demo");
+        old["status_code"] = json!(102);
+        old["expanded_config"]["user.vegetableos.template"] = json!(template);
+        old["expanded_config"]["image.version"] = json!("3.6.0");
+        old["expanded_config"]["volatile.base_image"] = json!("a".repeat(64));
+        old["expanded_devices"]["root"]["size"] = json!(root_size);
+        old
+    };
+    let make_old = || make_instance("ubuntu-26.04-3.6.2", "12GiB");
+
+    let instance = std::rc::Rc::new(std::cell::RefCell::new(make_old()));
+    let patch_count = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let start_count = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let paused = std::rc::Rc::new(std::cell::Cell::new(false));
+    let frosted = std::rc::Rc::new(std::cell::Cell::new(false));
+    let frost_on_snapshot_get = std::rc::Rc::new(std::cell::Cell::new(false));
+    let (current, seen_patches, frosted_snap, frost_trigger) = (
+        instance.clone(),
+        patch_count.clone(),
+        frosted.clone(),
+        frost_on_snapshot_get.clone(),
+    );
+    crate::incus::TEST_API.with(|f| {
+        *f.borrow_mut() = Some(Box::new(move |method, path| match method {
+            "GET" if path == instance_path("demo") => Ok(Some(current.borrow().clone())),
+            "GET" if path == volume_path("demo") => Ok(Some(json!({
+                "name": "ws-demo",
+                "type": "custom",
+                "content_type": "block",
+                "used_by": [],
+                "config": volume_config("demo")
+            }))),
+            "GET" if path.starts_with(&format!("{}/snapshots/", instance_path("demo"))) => {
+                if frost_trigger.get() {
+                    frosted_snap.set(true);
+                }
+                let snap = make_instance("ubuntu-26.04-3.6.2", "15GiB");
+                Ok(Some(json!({
+                    "profiles": snap["profiles"],
+                    "config": snap["expanded_config"],
+                    "devices": snap["expanded_devices"]
+                })))
+            }
+            "GET" if path.starts_with(&format!("{}/snapshots/", volume_path("demo"))) => {
+                Ok(Some(json!({
+                    "content_type": "block",
+                    "config": volume_config("demo")
+                })))
+            }
+            "DELETE" if path.contains("/snapshots/") => Ok(None),
+            "PATCH" if path == instance_path("demo") => {
+                seen_patches.set(seen_patches.get() + 1);
+                let mut cur = current.borrow_mut();
+                cur["expanded_config"]["user.vegetableos.template"] = json!(TEMPLATE);
+                cur["expanded_devices"]["root"]["size"] = json!("15GiB");
+                Ok(None)
+            }
+            _ => panic!("unexpected Incus request: {method} {path}"),
+        }));
+    });
+    let (paused_flag, frosted_flag) = (paused.clone(), frosted.clone());
+    crate::panic::EFFECT.with(|e| {
+        *e.borrow_mut() = Some(Box::new(move |name, _| match name {
+            "panic_status" => Ok(json!(if frosted_flag.get() {
+                "panicked"
+            } else {
+                "clear"
+            })),
+            "drop-status" => Ok(json!(false)),
+            "broker-request" => Ok(json!(if paused_flag.get() {
+                "[\"demo\"]"
+            } else {
+                "[]"
+            })),
+            other => panic!("unexpected effect: {other}"),
+        }));
+    });
+    let owner_start = || {
+        let starts = start_count.clone();
+        lifecycle_if_with("start", "demo", &|| true, true, move |action, project| {
+            assert_eq!((action, project), ("start", "demo"));
+            checked_instance(project)?;
+            starts.set(starts.get() + 1);
+            Ok(())
+        })
+        .unwrap()
+    };
+
+    // Fleet/direct lifecycle("start") and crash/reboot lifecycle_if("start") still refuse
+    // an older template without upgrading.
+    assert!(
+        lifecycle("start", "demo")
+            .unwrap_err()
+            .contains("workspace upgrade demo")
+    );
+    assert_eq!(
+        lifecycle_if("start", "demo", &|| true).unwrap(),
+        json!({"status": "upgrade_required", "workspace": "demo"})
+    );
+    assert_eq!(patch_count.get(), 0);
+
+    // Unsettled OS trial boot refuses automatic upgrade without patching or authorizing.
+    let update_file = root.path().join("update.json");
+    for unsettled in [
+        json!({"state": "healthy", "pending_health": true}),
+        json!({"state": "restarting", "pending_health": false}),
+        json!({"state": "rollback_requested", "pending_health": false}),
+    ] {
+        fs::write(&update_file, unsettled.to_string()).unwrap();
+        assert_eq!(
+            owner_start(),
+            json!({"status": "refused", "workspace": "demo"})
+        );
+        assert_eq!(patch_count.get(), 0);
+        assert_eq!(start_count.get(), 0);
+        assert!(!root.path().join("demo/template-upgrade.json").exists());
+    }
+    fs::write(
+        &update_file,
+        json!({"state": "healthy", "pending_health": false}).to_string(),
+    )
+    .unwrap();
+
+    // Frosted machine refuses without patching or authorizing upgrade.
+    frosted.set(true);
+    assert_eq!(
+        owner_start(),
+        json!({"status": "refused", "workspace": "demo"})
+    );
+    assert_eq!(patch_count.get(), 0);
+    assert!(!root.path().join("demo/template-upgrade.json").exists());
+    frosted.set(false);
+
+    // Paused workspace refuses with task_paused without patching or authorizing upgrade.
+    paused.set(true);
+    assert_eq!(
+        owner_start(),
+        json!({"status": "task_paused", "workspace": "demo"})
+    );
+    assert_eq!(patch_count.get(), 0);
+    assert!(!root.path().join("demo/template-upgrade.json").exists());
+    paused.set(false);
+
+    // Isolation drift, unexpected keys, template downgrade, and restore/refresh barriers refuse.
+    for mutate in [
+        |inst: &mut Value| inst["expanded_config"]["security.guestapi"] = json!("true"),
+        |inst: &mut Value| inst["expanded_config"]["user.vegetableos.zzz"] = json!("extra"),
+        |inst: &mut Value| {
+            inst["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-99.0.0");
+        },
+    ] {
+        *instance.borrow_mut() = make_old();
+        mutate(&mut instance.borrow_mut());
+        assert_eq!(
+            owner_start(),
+            json!({"status": "refused", "workspace": "demo"})
+        );
+        assert_eq!(patch_count.get(), 0);
+    }
+    fs::create_dir_all(root.path().join("demo")).unwrap();
+    for barrier in ["restore.json", "template-refresh.json"] {
+        *instance.borrow_mut() = make_old();
+        let path = root.path().join("demo").join(barrier);
+        fs::write(&path, "{}").unwrap();
+        assert_eq!(
+            owner_start(),
+            json!({"status": "refused", "workspace": "demo"})
+        );
+        assert_eq!(patch_count.get(), 0);
+        fs::remove_file(&path).unwrap();
+    }
+
+    // Frost arriving during snapshot inspection blocks both authorization and PATCH.
+    *instance.borrow_mut() = make_old();
+    let snap_journal = root.path().join("demo/clean-1-0.json");
+    fs::write(
+        &snap_journal,
+        json!({
+            "snapshot": {
+                "name": "clean-1-0",
+                "kind": "clean",
+                "created": 1,
+                "template": "ubuntu-26.04-3.6.2"
+            },
+            "ready": true,
+            "mutation_started": true
+        })
+        .to_string(),
+    )
+    .unwrap();
+    frost_on_snapshot_get.set(true);
+    assert_eq!(
+        owner_start(),
+        json!({"status": "refused", "workspace": "demo"})
+    );
+    assert!(
+        frosted.get(),
+        "snapshot GET must have triggered mid-upgrade frost"
+    );
+    assert_eq!(patch_count.get(), 0);
+    assert!(!root.path().join("demo/template-upgrade.json").exists());
+    frost_on_snapshot_get.set(false);
+    frosted.set(false);
+    fs::remove_file(&snap_journal).unwrap();
+
+    // Template-only drift + interrupted pending capture repairs capture, upgrades and starts.
+    *instance.borrow_mut() = make_instance("ubuntu-26.04-3.6.2", "15GiB");
+    let pending = root.path().join("demo/crash-2-0.json");
+    fs::write(
+        &pending,
+        json!({
+            "snapshot": {
+                "name": "crash-2-0",
+                "kind": "crash",
+                "created": 2,
+                "template": "ubuntu-26.04-3.6.2"
+            },
+            "ready": false,
+            "mutation_started": true
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(owner_start(), json!({"status": "ok", "workspace": "demo"}));
+    assert!(!pending.exists());
+    assert_eq!(patch_count.get(), 1);
+    assert_eq!(start_count.get(), 1);
+    let patched = crate::incus::TEST_BODY.take().unwrap();
+    assert_eq!(
+        patched["config"],
+        json!({"user.vegetableos.template": TEMPLATE})
+    );
+    assert_eq!(patched["devices"]["root"]["size"], json!("15GiB"));
+    assert!(root.path().join("demo/template-upgrade.json").exists());
+
+    // Root-only drift (current template, 12 GiB root) upgrades root size and starts cleanly.
+    *instance.borrow_mut() = make_instance(TEMPLATE, "12GiB");
+    assert_eq!(owner_start(), json!({"status": "ok", "workspace": "demo"}));
+    assert_eq!(patch_count.get(), 2);
+    assert_eq!(start_count.get(), 2);
+    let patched = crate::incus::TEST_BODY.take().unwrap();
+    assert_eq!(patched["devices"]["root"]["size"], json!("15GiB"));
+    assert!(checked_instance("demo").is_ok());
+
+    crate::incus::TEST_API.with(|f| *f.borrow_mut() = None);
+    crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }
 
 #[test]
