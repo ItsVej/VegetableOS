@@ -45,30 +45,36 @@ Other running writers can consume capacity after admission. Owner provisioning
 and the pool's measured capacity can therefore impose a lower cap.
 Canopy creates workspaces directly for the signed-in owner session, defaulting to the whole machine and open networking. Fleet MCP `start_work` starts an existing workspace directly, with the same lifecycle checks. `stop_work` stops it and `checkpoint` captures a tenant checkpoint. Optional prompts are untrusted ledger data only until #VOBP9T62 delivers them to agents.
 
-## Explicit template upgrade
+## Template configuration upgrade
 
-A template bump does not make old configuration valid automatically. Stop the
-workspace before updating the node binary/template when possible. If its old
-version now refuses lifecycle commands, local root can use
-`incus stop ws-<project>`, then run:
+A template bump never widens isolation or makes arbitrary configuration drift
+valid. When an owner-approved OS update resumes previously running workspaces
+after reboot, or when the owner starts a stopped workspace from Canopy,
+`veg-node` runs the same strict config upgrade automatically if the only
+difference is an older template version or a smaller root disk (and the
+workspace is not paused or under a restore barrier). Fleet MCP `start_work` and
+`veg-node workspace verify` never upgrade configurations.
+
+You can also run the upgrade explicitly on the machine (or via
+`veg workspace upgrade <project>`):
 
 ```sh
 veg-node workspace upgrade <project>
 veg-node workspace verify <project>
 ```
 
-The local owner command (also `veg workspace upgrade <project>`) requires a
-stopped VM and no restore barrier. It checks the live VM, volume and **every
-saved snapshot** against the new template's exact configuration, allowing only
-template-version metadata and root-size growth to differ. All other network,
-device, `security.*`, `raw.*`, profile and unknown configuration differences
-refuse the upgrade. Such a change requires a separately reviewed migration;
-this command never widens isolation. It changes version metadata and grows
-the root to at least 15 GiB, **without updating guest software or replacing disk contents**. The host IPv4 reservation
-retains its original template policy selection: upgrade never switches egress
-allowlists. Keep that version's policy file installed; changing it requires the
-normal owner policy approval. Rebuild a workspace
-from the new image when new guest packages are required.
+Both paths require a stopped VM and no restore barrier. They check the live VM,
+volume and **every saved snapshot** against the new template's exact
+configuration, allowing only upward template-version metadata and root-size
+growth to differ. All other network, device, `security.*`, `raw.*`, profile and
+unknown configuration differences refuse the upgrade. Such a change requires a
+separately reviewed migration; this upgrade never widens isolation. It changes
+version metadata and grows the root to at least 15 GiB, **without updating guest
+software or replacing disk contents**. The host IPv4 reservation retains its
+original template policy selection: upgrade never switches egress allowlists.
+Keep that version's policy file installed; changing it requires the normal owner
+policy approval. Rebuild a workspace from the new image when new guest packages
+are required.
 
 New snapshot journal entries record the template version. Restore checks this
 against the saved Incus config; older journals without that field use the saved

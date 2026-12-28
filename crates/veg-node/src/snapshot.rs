@@ -508,7 +508,7 @@ pub(crate) fn finish_template_refresh(
     )?;
     remove(dir, "template-refresh.json")
 }
-pub(crate) fn allow_start(project: &str) -> Result<(), String> {
+pub(crate) fn allow_recovery_barriers(project: &str) -> Result<(), String> {
     let refresh = root().join(project).join("template-refresh.json");
     safe_path(&refresh)?;
     if refresh.exists() {
@@ -522,6 +522,11 @@ pub(crate) fn allow_start(project: &str) -> Result<(), String> {
                 .into(),
         );
     }
+    Ok(())
+}
+
+pub(crate) fn allow_start(project: &str) -> Result<(), String> {
+    allow_recovery_barriers(project)?;
     rows(project)?; // Pending captures/deletions also block start and mutations.
     let marker = root().join(project).join(CAPTURE_FREEZE);
     safe_path(&marker)?;
@@ -1055,6 +1060,9 @@ fn authorize_upgrade_with(
         }
         sources.insert(version.to_owned());
     }
+    // Re-check panic containment right before committing authorization in case
+    // Frost arrived while iterating saved snapshots.
+    crate::panic::allow_operations()?;
     durable(
         &directory(project)?,
         "template-upgrade.json",

@@ -1050,6 +1050,22 @@ fn resume_running() -> Result<(), String> {
 pub(crate) fn about_to_restart() -> bool {
     read().is_ok_and(|r| r["state"] == "restarting" || r["state"] == "rollback_requested")
 }
+/// Refuse automatic workspace upgrades while an OS update is restarting,
+/// awaiting its first-boot health check, or rolling back.
+pub(crate) fn allow_workspace_upgrade() -> Result<(), String> {
+    let record = read()?;
+    if record["pending_health"] == true
+        || matches!(
+            record["state"].as_str(),
+            Some("restarting" | "rollback_requested")
+        )
+    {
+        return Err(
+            "OS update health check is still pending; refusing automatic workspace upgrade".into(),
+        );
+    }
+    Ok(())
+}
 /// The owner start path, with its lock and refusals. None for a virtual machine that is not ours.
 pub(crate) fn start_again(instance: &Value, wanted: &dyn Fn() -> bool) -> Option<Value> {
     let name = instance["name"].as_str()?;
