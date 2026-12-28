@@ -119,7 +119,7 @@ RUN dnf install -y --setopt=install_weak_deps=False rpm-build patch \
     && cp /rpmbuild/RPMS/x86_64/incus-client-6.23-3.fc45.veg1.x86_64.rpm /rpms/incus-client.rpm \
     && cp /rpmbuild/RPMS/x86_64/incus-agent-6.23-3.fc45.veg1.x86_64.rpm /rpms/incus-agent.rpm
 
-FROM quay.io/fedora/fedora-bootc:45@sha256:5c123c97d287a0101fe4cba86b866ad2f16d2250ab7f49b6fb1a9ffe57dc17bd AS host
+FROM quay.io/fedora/fedora-bootc:45@sha256:84d3b4c6a7420f123f4c233fd468dc66fc9a9f0def243b7ea37c711b8e48dc82 AS host
 LABEL org.opencontainers.image.version="0.1.0-beta"
 RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     --mount=type=bind,from=starship,target=/mnt/starship \
