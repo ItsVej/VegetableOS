@@ -55,14 +55,15 @@ cargo xtask release keygen --out /secure/offline/vegetableos-release.pk8
 The parent directory must exist outside the repository. Keygen exclusively
 creates a 0600 PKCS#8 Ed25519 key and prints its public half. Put only that
 public hex in `releases/keys.json` as an entry with `public_key` and `label`; use the
-rotation date. Rebuild the configurator and CLI verification code. Keep the
-private half offline on encrypted storage with a separately stored encrypted
-backup; test recovery. Never commit it, upload it, pass it to Actions or copy it
-to a guest. `sign` rejects symlinks, repository paths and group/world-readable
-keys. Run owner tooling on the owner's computer; signing itself needs no network.
-Publishing needs the owner's existing `gh` login and Docker access to GHCR, but not the key. Only the private-key file read
-buffer is explicitly zeroised. The ring keypair and generated PKCS#8 document
-are not explicitly zeroised by this tool.
+rotation date. Rebuild the configurator and CLI verification code. Keep an
+offline encrypted backup of the private half and test recovery. Never commit
+the key or copy it to a guest. For automated tag-driven releases, store the
+base64-encoded PKCS#8 bytes only in the `v*`-tag-locked GitHub Actions
+`release` environment secret `VEG_RELEASE_SIGNING_KEY` (see the
+[GitHub runbook](runbooks/github-org.md)). `sign` rejects symlinks, repository
+paths and group/world-readable keys. Only the private-key file read buffer is
+explicitly zeroised. The ring keypair and generated PKCS#8 document are not
+explicitly zeroised by this tool.
 
 For rotation, add the next public key through owner-reviewed source changes,
 ship verifiers, then begin signing with it. For compromise, remove the revoked
@@ -89,38 +90,83 @@ lives in `veg_common::release`; browser code uses the same pinned key file and
 
 ## Build and publish
 
-Before the first release, apply the protected v-tag ruleset in the
-[GitHub runbook](runbooks/github-org.md). In the GHCR package settings, give
-`ItsVej/VegetableOS` the **Write** role under **Manage Actions access**, and set the Actions
-variable `VEG_RELEASE_TEMPLATE_IMAGE` to the `ghcr.io/itsvej/vegetableos@sha256:…` image that
-carries the workspace template to ship.
+Before the first release, apply the protected `v*` tag ruleset and the tag-locked
+`release` environment (verified to allow only `v*` tags) with secret
+`VEG_RELEASE_SIGNING_KEY` from the [GitHub runbook](runbooks/github-org.md). In
+the GHCR package settings, give `ItsVej/VegetableOS` the **Write** role under
+**Manage Actions access**. Optionally set the Actions variable
+`VEG_RELEASE_TEMPLATE_IMAGE` to the last published
+`ghcr.io/itsvej/vegetableos@sha256:…` digest so the image build reuses the
+cached workspace template when `template.json`, `downloads.json` and
+`tools.json` have not changed; when the variable is unset, inaccessible or its
+recorded hashes differ from the checkout, the workflow builds the workspace
+template automatically with `cargo xtask template`.
 
-**1. Tag an approved commit.** `image.yml` publishes the image. `release.yml` builds the ISO
-from that image's digest and uploads it, unsigned, as the artifact `vegetableos-release`. The
-artifact is 6 to 7 GiB and is kept for one day. No workflow holds a signing key.
+Making the repository and GHCR package public is what allows machines and `veg`
+to pull releases without signing in; complete the bundled third-party notice
+review described in `templates/ubuntu-26.04/THIRD_PARTY_NOTICES.md` before
+publicly redistributing a built template image. The workflow itself authenticates
+its GHCR reads with `GITHUB_TOKEN`, so it works with both private and public
+packages.
 
-**2. Get the build**, on the owner's computer with the tag checked out:
+### Automated GitHub Actions release (default)
+
+Push an owner-authorized `v*` tag on an approved commit on `master`:
 
 ```sh
-gh run download RUN_ID --repo ItsVej/VegetableOS --name vegetableos-release --dir target/release-build
-(cd target/release-build && sha256sum -c vegetableos-live.iso.sha256)
-IMAGE=$(cat target/release-build/image-digest.txt)
+git tag vX.Y.Z <commit>
+git push origin vX.Y.Z
+```
+
+1. `release.yml`'s `image` job (without access to the `release` environment)
+   reuses or builds the pinned workspace template, builds and rechunks the
+   Fedora bootc image, runs `bootc container lint --fatal-warnings`, publishes
+   `ghcr.io/itsvej/vegetableos:vX.Y.Z` to GHCR, and passes the exact pushed
+   immutable `sha256` digest directly to the `release` job.
+2. `release.yml`'s `release` job (`needs: image`, in the `v*`-tag-only `release`
+   environment) pulls that exact digest, verifies its revision label matches
+   the tagged commit, runs `cargo xtask release gate`, cross-builds both `veg`
+   CLI binaries, builds the generic UEFI live ISO, assembles the split parts
+   and `manifest.json`, signs `manifest.json` in an isolated step with
+   `VEG_RELEASE_SIGNING_KEY` (unsetting the env var before invoking `sign`,
+   recording in `evidence.json` that the 15 KVM drills were skipped in CI and
+   overridden, and shredding the temporary key file immediately), then verifies
+   the complete folder and publishes the GitHub release via
+   `cargo xtask release publish` in a separate step without the signing secret.
+3. After a template version bump publishes, update `VEG_RELEASE_TEMPLATE_IMAGE`
+   to the new immutable GHCR digest so subsequent releases hit the fast path.
+
+### Local bench drills and manual release
+
+When running the full KVM fleet drill suite locally before signing without an
+override, run these steps on a Linux machine with KVM. Because pushing a `v*`
+tag automatically triggers `release.yml`, build and test from an untagged
+`master` commit first, temporarily pause `release.yml` while pushing the tag
+and publishing manually, and re-enable it afterward so automated and manual
+publications never race on the same tag:
+
+**1. Build or select the candidate image digest and generic ISO:**
+
+```sh
+# Trigger `image.yml` manually on `master` (or push a clean local `cargo xtask image`),
+# then record its immutable digest:
+IMAGE=ghcr.io/itsvej/vegetableos@sha256:…
 docker pull "$IMAGE"
+cargo xtask iso --image "$IMAGE"
 cargo xtask release cli --image "$IMAGE" --out target/release-build
 ```
 
-`release cli` builds both `veg` files in a container from the commit the image names. An
-image from `cargo xtask image` and its ISO from `cargo xtask iso` work too when they were
-built without local changes; otherwise the image names no commit.
+An image from `cargo xtask image` and its ISO from `cargo xtask iso` work too
+when built without local changes; otherwise the image names no commit.
 
-**3. Test that exact image**, on a computer with KVM:
+**2. Test that exact image**, on a computer with KVM:
 
 ```sh
 cargo xtask release gate --image "$IMAGE"
-cargo xtask itest installer --iso target/release-build/vegetableos-live.iso
+cargo xtask itest installer --iso target/iso/vegetableos-live.iso
 # The machines start from an older version, normally the last release. Check out its tag for this one command:
 cargo xtask itest fleet create --iso path/to/older/vegetableos-live.iso
-cargo xtask itest fleet image candidate "$IMAGE" --iso target/release-build/vegetableos-live.iso
+cargo xtask itest fleet image candidate "$IMAGE" --iso target/iso/vegetableos-live.iso
 cargo xtask itest fleet drill --image=candidate hub-hang power-cuts certificates hub-lost \
   hub-rebuilt lost-passkey machine-returns pc pc-added \
   update-bad-network update-broken-hub update-broken-boot update-broken-member
@@ -139,12 +185,19 @@ or it stays empty and the run does not count.
 A drill that installs a machine checks that the installer holds that image and that the
 machine boots it, and adds the installer's SHA-256 as `iso`.
 
-**4. Make the release folder and sign it.**
+**3. Make the release folder, sign, verify and publish:**
 
 ```sh
 cargo xtask release manifest --tag vX.Y.Z --image "$IMAGE" \
-  --iso target/release-build/vegetableos-live.iso --cli-dir target/release-build --out target/release-out
+  --iso target/iso/vegetableos-live.iso --cli-dir target/release-build --out target/release-out
 cargo xtask release sign --dir target/release-out --key /secure/offline/vegetableos-release.pk8
+cargo xtask release verify --dir target/release-out
+# Pause automated tag publishing before pushing the tag for manual publish, then re-enable it.
+gh workflow disable release.yml --repo ItsVej/VegetableOS
+git tag vX.Y.Z "$(git rev-parse HEAD)"
+git push origin vX.Y.Z
+cargo xtask release publish --dir target/release-out
+gh workflow enable release.yml --repo ItsVej/VegetableOS
 ```
 
 `manifest` takes the commit and digest from the image, collects the results for that digest
@@ -156,13 +209,6 @@ commit, and those that install a machine used this exact ISO. To release anyway,
 `--override "the reason"`; the reason and what was missing are kept in `evidence.json` and
 published with the release. That file is not signed: it keeps the owner from signing by mistake
 and says what was tested, but it proves nothing to somebody else.
-
-**5. Check and publish.**
-
-```sh
-cargo xtask release verify --dir target/release-out
-cargo xtask release publish --dir target/release-out
-```
 
 `verify` joins the parts and checks every file as `veg` does. `publish` does that again,
 requires the evidence and both `veg` files, checks that the GitHub tag still points to the

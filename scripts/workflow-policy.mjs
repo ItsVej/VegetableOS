@@ -86,6 +86,12 @@ export function violations(source, filename) {
       }
     }
     if (allowed?.if && job.if !== allowed.if) fail("build-ref");
+    if (allowed?.needs && job.needs !== allowed.needs) fail("needs");
+    if (allowed?.environment) {
+      if (job.environment !== allowed.environment) fail("environment");
+    } else if (job.environment !== undefined) {
+      fail("environment");
+    }
     for (const [scope, access] of Object.entries(job.permissions ?? {})) {
       if (access !== "none" && allowed?.permissions[scope] !== access) fail("permissions");
     }
@@ -93,13 +99,22 @@ export function violations(source, filename) {
     const image =
       filename === "image.yml" &&
       id === "image" &&
-      Object.keys(events ?? {}).length > 0 &&
-      Object.keys(events ?? {}).every((e) => ["push", "workflow_dispatch"].includes(e)) &&
-      (!("push" in events) || JSON.stringify(events.push) === JSON.stringify({ tags: ["v*"] })) &&
+      JSON.stringify(events) === JSON.stringify({ workflow_dispatch: null }) &&
       job.if === "github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')";
+    const releaseImage =
+      filename === "release.yml" &&
+      id === "image" &&
+      JSON.stringify(events) === JSON.stringify({ push: { tags: ["v*"] } }) &&
+      job.environment === undefined;
+    const release =
+      filename === "release.yml" &&
+      id === "release" &&
+      JSON.stringify(events) === JSON.stringify({ push: { tags: ["v*"] } }) &&
+      job.needs === "image" &&
+      job.environment === "release";
     permissions(
       job.permissions,
-      image || review || filename === "ci.yml" || filename === "release.yml" ? allowed?.permissions : {},
+      image || review || releaseImage || release || filename === "ci.yml" ? allowed?.permissions : {},
     );
     if (
       review &&
@@ -109,7 +124,7 @@ export function violations(source, filename) {
       fail("review");
     if (
       filename === "image.yml" &&
-      (Object.keys(events ?? {}).some((e) => !["push", "workflow_dispatch"].includes(e)) ||
+      (JSON.stringify(events) !== JSON.stringify({ workflow_dispatch: null }) ||
         job.if !== "github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')")
     )
       fail("build-ref");

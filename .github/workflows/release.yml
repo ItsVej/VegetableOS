@@ -1,57 +1,163 @@
 name: release
+
 on:
   push:
     tags: ["v*"]
+
 permissions:
   contents: read
+
 jobs:
-  release:
+  image:
+    # Build and push the tag image without access to the `release` signing environment.
+    # Pass the exact immutable pushed digest to the `release` job so signing never trusts a mutable tag.
     runs-on: ubuntu-26.04
-    timeout-minutes: 180
+    timeout-minutes: 150
     permissions:
       contents: read
-      packages: read
+      packages: write
+    outputs:
+      image_ref: ${{ steps.publish.outputs.image_ref }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Free disk for the release ISO
-        run: bash scripts/release-runner-space.sh 36
-      - name: Reuse image.yml publication and build generic ISO
+      - name: Select release image tag
         env:
           RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[a-zA-Z0-9_.-]{0,127}$ ]]
+          echo "IMAGE=ghcr.io/itsvej/vegetableos:$RELEASE_TAG" >> "$GITHUB_ENV"
+      - name: Free disk and configure Docker
+        run: bash scripts/release-runner-space.sh 36
+      - name: Check cached workspace template
+        id: template
+        env:
+          TEMPLATE_IMAGE: ${{ vars.VEG_RELEASE_TEMPLATE_IMAGE }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: bash scripts/ci-check-template.sh
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+        if: steps.template.outputs.rebuild == 'true'
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        if: steps.template.outputs.rebuild == 'true'
+      - name: Build workspace template
+        if: steps.template.outputs.rebuild == 'true'
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          cargo xtask template
+          git diff --exit-code templates/ubuntu-26.04/THIRD_PARTY_NOTICES.md templates/ubuntu-26.04/tools.json
+          find target/template -mindepth 1 -maxdepth 1 \
+            ! -name 'artifacts.json' \
+            ! -name 'ubuntu-26.04-*.qcow2' \
+            ! -name 'ubuntu-26.04-*.metadata.tar.xz' \
+            -exec rm -rf -- {} +
+          rm -rf target/debug target/release node_modules apps/ui/dist ~/.local/share/pnpm ~/.cache/pnpm ~/.cargo/registry ~/.cargo/git
+          docker image rm -f vegetableos-itest:t14 || true
+          docker builder prune -af || true
+          jq '{template_version, template_sha256, downloads_sha256, tools_sha256, inputs_sha256, artifacts: [.artifacts[] | {file, sha256, size_bytes}]}' target/template/artifacts.json
+          df -h .
+      - name: Build, rechunk, lint and publish image
+        id: publish
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: bash scripts/ci-build-image.sh
+
+  release:
+    # Only owner-only v* tags can trigger this workflow (enforced by the v-tag ruleset)
+    # and unlock the tag-restricted `release` environment secret VEG_RELEASE_SIGNING_KEY.
+    needs: image
+    environment: release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk and configure Docker
+        run: bash scripts/release-runner-space.sh 36
+      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - name: Pull built digest
+        env:
+          IMAGE_REF: ${{ needs.image.outputs.image_ref }}
           COMMIT_SHA: ${{ github.sha }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^v[a-zA-Z0-9_.-]+$ ]]
-          image="ghcr.io/itsvej/vegetableos:$RELEASE_TAG"
-          trap 'docker logout ghcr.io' EXIT
+          [[ "$IMAGE_REF" =~ ^ghcr\.io/itsvej/vegetableos@sha256:[a-f0-9]{64}$ ]] || {
+            echo "Invalid image_ref from image job: $IMAGE_REF" >&2
+            exit 1
+          }
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-          # Ignore a stale image under a reused tag.
-          ready=false
-          for ((attempt = 0; attempt < 180; attempt++)); do
-            if docker pull "$image" && [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" == "$COMMIT_SHA" ]]; then
-              ready=true
-              break
-            fi
-            sleep 30
-          done
-          "$ready" || { echo 'image.yml has not published this tag'; exit 1; }
-          ref=$(docker image inspect "$image" --format '{{index .RepoDigests 0}}')
-          cargo xtask iso --image "$ref"
+          unset GHCR_TOKEN
+          docker pull "$IMAGE_REF"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_REF")" = "$COMMIT_SHA"
+      - name: Run release gate
+        env:
+          IMAGE_REF: ${{ needs.image.outputs.image_ref }}
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+          cargo build --workspace --locked
+          cargo xtask release gate --image "$IMAGE_REF"
+          cp target/debug/xtask /tmp/veg-xtask
+          chmod 0755 /tmp/veg-xtask
+          rm -rf target/debug target/release node_modules apps/ui/dist ~/.local/share/pnpm ~/.cache/pnpm ~/.cargo/registry ~/.cargo/git
           df -h .
-          printf '%s\n' "$ref" > target/iso/image-digest.txt
-          cd target/iso
-          sha256sum vegetableos-live.iso > vegetableos-live.iso.sha256
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: vegetableos-release
-          path: |
-            target/iso/vegetableos-live.iso
-            target/iso/vegetableos-live.iso.sha256
-            target/iso/image-digest.txt
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
+      - name: Build CLI binaries, generic ISO and release folder
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          IMAGE_REF: ${{ needs.image.outputs.image_ref }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+          unset GHCR_TOKEN
+          /tmp/veg-xtask release cli --image "$IMAGE_REF" --out target/release-cli
+          docker builder prune -af
+          /tmp/veg-xtask iso --image "$IMAGE_REF"
+          rm -f target/iso/source-image.tar target/iso/rootfs.tar
+          df -h .
+          /tmp/veg-xtask release manifest --tag "$RELEASE_TAG" --image "$IMAGE_REF" \
+            --iso target/iso/vegetableos-live.iso --cli-dir target/release-cli --out target/release-out
+          rm -rf target/iso target/release-cli
+          docker image rm -f "$IMAGE_REF" || true
+          docker system prune -af || true
+          df -h .
+      - name: Sign release manifest
+        env:
+          VEG_RELEASE_SIGNING_KEY: ${{ secrets.VEG_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -n "$VEG_RELEASE_SIGNING_KEY" ]] || { echo 'Missing VEG_RELEASE_SIGNING_KEY in release environment' >&2; exit 1; }
+          umask 077
+          key=$(mktemp /tmp/veg-release-key.XXXXXX)
+          trap 'shred -u "$key" 2>/dev/null || rm -f "$key"' EXIT
+          printf '%s' "$VEG_RELEASE_SIGNING_KEY" | tr -d '[:space:]' | base64 -d > "$key"
+          unset VEG_RELEASE_SIGNING_KEY
+          /tmp/veg-xtask release sign --dir target/release-out --key "$key" \
+            --override "Automated GitHub Actions release on owner-only v* tag: CI release gate passed on this commit and image; the 15 KVM installer and fleet drills were skipped in CI and overridden."
+          shred -u "$key" 2>/dev/null || rm -f "$key"
+      - name: Verify and publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+          unset GHCR_TOKEN
+          /tmp/veg-xtask release verify --dir target/release-out
+          /tmp/veg-xtask release publish --dir target/release-out
