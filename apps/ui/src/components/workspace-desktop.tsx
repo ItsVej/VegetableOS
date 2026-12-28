@@ -1,30 +1,44 @@
-import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
-import { desktopChord } from "@/lib/desktop-input";
+import {
+  type ClipboardEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type PointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { buttonMask, edited, isModifier, isPaste, macShortcut, paste, scancode } from "@/lib/desktop-input";
+import { DesktopSession, type DesktopStatus, type Frame } from "@/lib/desktop-session";
 import { Button } from "./ui/button";
 import { useWorkspace } from "./workspace-page";
 
-type Relative = { dx: number; dy: number; button: number };
-type Action = { keys: number[] } | { x: number; y: number; button: number } | Relative;
-type Status = "waiting" | "open" | "closed";
-type Reply = {
-  state: Status;
-  session?: string;
-  frame?: string;
-  input_busy?: boolean;
-  frame_too_large?: boolean;
-  reason?: keyof typeof closedReasons;
-};
-const closedReasons = {
-  frozen: "This machine is frozen. Thaw it before connecting.",
-  stopped: "Start the workspace before opening its desktop.",
-  busy: "Another workspace operation is running. Try again shortly.",
-  console_busy: "Another console viewer is connected. Close it before trying again.",
-  unavailable: "The desktop is unavailable. Check that the machine is online and up to date.",
-};
-const inputLimit = 32;
-const clampMotion = (value: number) => Math.max(-2048, Math.min(2048, value));
-// A route change can remount this component before the old session finishes closing.
-const closingByNode = new Map<string, Promise<void>>();
+const clampMotion = (value: number) => Math.max(-2048, Math.min(2048, Math.round(value)));
+const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+const WHEEL_STEP = 60;
+const MAX_TEXT = 512 * 1024;
+/** How long after the owner did something in the guest its copy can still be theirs. */
+const OWN_COPY = 5_000;
+/** Something for a phone's backspace to delete: an empty field reports nothing. */
+const FILLER = "        ";
+
+type Guest = { absolute: boolean; clipboard: boolean; setup?: "running" | "done" | "failed" };
+const unknownGuest: Guest = { absolute: false, clipboard: false };
+
+async function paint(canvas: HTMLCanvasElement, frame: Frame) {
+  const images = await Promise.all(
+    frame.areas.map(({ image }) => createImageBitmap(new Blob([image], { type: "image/webp" }))),
+  );
+  if (canvas.width !== frame.width || canvas.height !== frame.height) {
+    canvas.width = frame.width;
+    canvas.height = frame.height;
+  }
+  const context = canvas.getContext("2d");
+  images.forEach((image, index) => {
+    const area = frame.areas[index];
+    if (area) context?.drawImage(image, area.x, area.y);
+    image.close();
+  });
+}
 
 export function WorkspaceDesktopTab({
   node,
@@ -40,112 +54,61 @@ export function WorkspaceDesktopTab({
   const selected = isWindows ? windows : workspace;
   const running = selected?.state === "Running";
   const [connected, setConnected] = useState(false);
-  const [status, setStatus] = useState<Status>("closed");
+  const [status, setStatus] = useState<DesktopStatus>("closed");
   const [message, setMessage] = useState("");
-  const [frameTooLarge, setFrameTooLarge] = useState(false);
+  const [guest, setGuest] = useState<Guest>(unknownGuest);
+  const [copied, setCopied] = useState<string>();
   const canvas = useRef<HTMLCanvasElement>(null);
-  const display = useRef<HTMLButtonElement>(null);
+  const keyboard = useRef<HTMLTextAreaElement>(null);
   const disconnect = useRef<HTMLButtonElement>(null);
-  const input = useRef<Action[]>([]);
-  const bounds = useRef({ width: 0, height: 0 });
+  const session = useRef<DesktopSession>(undefined);
+  const move = useRef<{ x: number; y: number; dx: number; dy: number; buttons: number }>(undefined);
+  const wheel = useRef(0);
+  const held = useRef(new Set<number>());
+  const typing = useRef(FILLER);
+  const named = useRef(false);
+  const acted = useRef(Number.NEGATIVE_INFINITY);
+  // Who copied last, and the last text both sides had. Pasting older text would undo a copy.
+  const clip = useRef<{ guest: boolean; text?: string | undefined }>({ guest: false });
+  const open = connected && status === "open";
 
   useEffect(() => {
     if (!connected || !running) return;
-    const abort = new AbortController();
-    const path = `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(name)}/desktop`;
-    let session: string | undefined;
-    let pollTimer: ReturnType<typeof setTimeout> | undefined;
-    let releasePoll: (() => void) | undefined;
-    const surface = display.current;
-    const previous = closingByNode.get(node);
-    let pending: Action[] = [];
-    input.current = [];
-    bounds.current = { width: 0, height: 0 };
-    const request = (action: "open" | "poll" | "close", events?: Action[]) => {
-      const timeout = AbortSignal.timeout(5_000);
-      return fetch(path, {
-        method: "POST",
-        cache: "no-store",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "x-vegetableos-desktop": "1" },
-        body: JSON.stringify({ action, windows: isWindows, session, input: events }),
-        keepalive: action === "close",
-        signal: action === "poll" ? AbortSignal.any([abort.signal, timeout]) : timeout,
-      }).then(async (response) => {
-        if (response.status === 409) throw new Error("The desktop is busy. Try again shortly.");
-        if (!response.ok) throw new Error(closedReasons.unavailable);
-        return (await response.json()) as Reply;
-      });
-    };
-    const close = async () => {
-      if (!session) return;
-      const release = request("close");
-      session = undefined;
-      await release.catch(() => undefined);
-    };
-    async function run() {
-      try {
-        await previous;
-        if (abort.signal.aborted) return;
-        let reply = await request("open");
-        session = reply.session;
-        while (!abort.signal.aborted) {
-          if (reply.state === "closed")
-            throw new Error((reply.reason && closedReasons[reply.reason]) ?? "The desktop session ended.");
-          if (!session) throw new Error(closedReasons.unavailable);
-          if (!reply.input_busy) pending = [];
-          if (reply.frame_too_large) {
-            input.current = [];
-            pending = [];
-            const screen = canvas.current;
-            if (screen) screen.getContext("2d")?.clearRect(0, 0, screen.width, screen.height);
-            bounds.current = { width: 0, height: 0 };
-            if (surface && document.pointerLockElement === surface) document.exitPointerLock();
-          }
-          if (reply.frame) {
-            const bytes = Uint8Array.from(atob(reply.frame), (byte) => byte.charCodeAt(0));
-            const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-            const screen = canvas.current;
-            if (!abort.signal.aborted && screen) {
-              screen.width = bitmap.width;
-              screen.height = bitmap.height;
-              screen.getContext("2d")?.drawImage(bitmap, 0, 0);
-              bounds.current = { width: bitmap.width, height: bitmap.height };
-            }
-            bitmap.close();
-          }
-          if (abort.signal.aborted) break;
-          setFrameTooLarge(reply.frame_too_large === true);
-          setStatus(reply.state);
-          await new Promise<void>((resolve) => {
-            releasePoll = resolve;
-            pollTimer = setTimeout(resolve, 240);
-          });
-          if (abort.signal.aborted) break;
-          if (reply.state === "open" && !pending.length) pending = input.current.splice(0, inputLimit);
-          reply = await request("poll", reply.state === "open" ? pending : []);
-        }
-      } catch (error) {
-        if (!abort.signal.aborted) {
-          setStatus("closed");
-          setConnected(false);
-          setMessage(error instanceof Error ? error.message : closedReasons.unavailable);
-        }
-      } finally {
-        await close();
-      }
-    }
-    const task = run();
+    setGuest(unknownGuest);
+    setCopied(undefined);
+    const current = new DesktopSession(node, name, isWindows, {
+      status: (next, text = "") => {
+        setStatus(next);
+        // The guest forgets the owner's text when a connection ends.
+        if (next !== "open") clip.current = { guest: false };
+        if (next !== "closed") return;
+        setMessage(text);
+        setConnected(false);
+      },
+      frame: async (frame) => {
+        if (canvas.current) await paint(canvas.current, frame);
+      },
+      guest: ({ copied: news, ...state }) => {
+        if (news) clip.current.guest = true;
+        setGuest((before) => ({ ...before, ...state }));
+      },
+      copied: (text) => {
+        // A program that copies by itself, or a browser that refuses, leaves it to a button.
+        if (performance.now() - acted.current > OWN_COPY) return setCopied(text);
+        navigator.clipboard.writeText(text).then(
+          () => {
+            clip.current.text = text;
+            setCopied(undefined);
+          },
+          () => setCopied(text),
+        );
+      },
+    });
+    session.current = current;
     return () => {
-      abort.abort();
-      clearTimeout(pollTimer);
-      releasePoll?.();
-      input.current = [];
-      if (surface && document.pointerLockElement === surface) document.exitPointerLock();
-      const closing = Promise.all([task, close()]).then(() => {
-        if (closingByNode.get(node) === closing) closingByNode.delete(node);
-      });
-      closingByNode.set(node, closing);
+      current.close();
+      session.current = undefined;
+      if (document.pointerLockElement) document.exitPointerLock();
     };
   }, [connected, isWindows, name, node, running]);
 
@@ -153,61 +116,180 @@ export function WorkspaceDesktopTab({
     if (!running) setConnected(false);
   }, [running]);
 
+  useEffect(() => {
+    if (!open) return;
+    keyboard.current?.focus({ preventScroll: true });
+    keyboard.current?.setSelectionRange(FILLER.length, FILLER.length);
+    typing.current = FILLER;
+  }, [open]);
+
+  const absolute = useRef(false);
+  useEffect(() => {
+    absolute.current = guest.absolute;
+    // A captured pointer has no place on the screen, which is what the guest now wants to know.
+    if (guest.absolute && document.pointerLockElement) document.exitPointerLock();
+  }, [guest.absolute]);
+
+  useEffect(() => {
+    // Only elsewhere can the owner have copied something newer than the guest did.
+    const back = () => {
+      clip.current.guest = false;
+    };
+    const lock = () => {
+      if (document.pointerLockElement) {
+        if (absolute.current) document.exitPointerLock();
+        return setMessage("");
+      }
+      // The button may come up where the page no longer hears it.
+      move.current = undefined;
+      held.current.clear();
+      session.current?.send({ t: "release" });
+    };
+    window.addEventListener("focus", back);
+    document.addEventListener("pointerlockchange", lock);
+    return () => {
+      window.removeEventListener("focus", back);
+      document.removeEventListener("pointerlockchange", lock);
+    };
+  }, []);
+
+  useEffect(() => {
+    const screen = canvas.current;
+    if (!screen || !open) return;
+    // React listens passively to the wheel, and then the page would scroll along.
+    const turn = (event: WheelEvent) => {
+      event.preventDefault();
+      wheel.current += event.deltaMode === 0 ? event.deltaY : event.deltaY * 40;
+      while (Math.abs(wheel.current) >= WHEEL_STEP) {
+        session.current?.send({ t: "wheel", up: wheel.current < 0 });
+        wheel.current -= Math.sign(wheel.current) * WHEEL_STEP;
+      }
+    };
+    screen.addEventListener("wheel", turn, { passive: false });
+    return () => screen.removeEventListener("wheel", turn);
+  }, [open]);
+
   if (!selected) return null;
 
-  function enqueue(action: Action) {
-    if (status === "open" && input.current.length < inputLimit) input.current.push(action);
-  }
-  function keyDown(event: KeyboardEvent<HTMLButtonElement>) {
+  function keyDown(event: KeyboardEvent) {
     if (event.code === "Escape" && event.shiftKey) {
       event.preventDefault();
-      if (document.pointerLockElement === display.current) document.exitPointerLock();
+      if (document.pointerLockElement) document.exitPointerLock();
       disconnect.current?.focus();
       return;
     }
-    const keys = desktopChord(event);
-    if (keys) {
+    acted.current = performance.now();
+    named.current = scancode(event.code) !== undefined;
+    // The browser's paste event follows, with the text.
+    if (guest.clipboard && isPaste(event, mac)) return;
+    const shortcut = mac && macShortcut(event, held.current);
+    if (shortcut) {
       event.preventDefault();
-      if (!event.repeat) enqueue({ keys });
-    }
-  }
-  function pointerDown(event: PointerEvent<HTMLButtonElement>) {
-    const { width, height } = bounds.current;
-    const button = [1, 2, 3][event.button];
-    const surface = display.current;
-    if (!width || !height || !button || !canvas.current || !surface) return;
-    surface.focus();
-    if (isWindows) {
-      if (document.pointerLockElement === surface) {
-        enqueue({ dx: 0, dy: 0, button });
-      } else if (button === 1 && typeof surface.requestPointerLock === "function") {
-        void Promise.resolve(surface.requestPointerLock()).catch(() => {
-          setMessage("This browser could not capture the mouse.");
-        });
-      }
+      session.current?.send(...shortcut);
       return;
     }
-    const rect = canvas.current.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    enqueue({
-      x: Math.max(0, Math.min(width - 1, Math.floor(((event.clientX - rect.x) / rect.width) * width))),
-      y: Math.max(0, Math.min(height - 1, Math.floor(((event.clientY - rect.y) / rect.height) * height))),
-      button,
-    });
+    const code = scancode(event.code);
+    // A phone's keyboard names no key; its text arrives as input.
+    if (code === undefined || (mac && event.key === "Meta")) return;
+    event.preventDefault();
+    if (isModifier(code)) held.current.add(code);
+    session.current?.send({ t: "key", code, down: true });
   }
-  function pointerMove(event: PointerEvent<HTMLButtonElement>) {
-    if (!isWindows || document.pointerLockElement !== display.current) return;
-    const dx = Math.round(event.movementX);
-    const dy = Math.round(event.movementY);
-    if (!dx && !dy) return;
-    const last = input.current.at(-1);
-    if (last && "dx" in last && last.button === 0) {
-      last.dx = clampMotion(last.dx + dx);
-      last.dy = clampMotion(last.dy + dy);
-    } else {
-      enqueue({ dx: clampMotion(dx), dy: clampMotion(dy), button: 0 });
+  function keyUp(event: KeyboardEvent) {
+    const code = scancode(event.code);
+    if (code === undefined) return;
+    held.current.delete(code);
+    session.current?.send({ t: "key", code, down: false });
+  }
+  function pasted(event: ClipboardEvent) {
+    event.preventDefault();
+    const bytes = new TextEncoder().encode(event.clipboardData.getData("text/plain"));
+    if (bytes.length > MAX_TEXT) return setMessage("This text is too long to paste. The limit is 512 KB.");
+    setMessage("");
+    const text = new TextDecoder().decode(bytes);
+    const older = !text || clip.current.guest || text === clip.current.text;
+    session.current?.send(...paste(older ? undefined : text, held.current));
+    if (!older) clip.current.text = text;
+  }
+  function typedText(event: FormEvent<HTMLTextAreaElement>) {
+    const field = event.currentTarget;
+    acted.current = performance.now();
+    // An input method composes from keys that the guest already got.
+    if (!named.current) session.current?.send(...edited(typing.current, field.value));
+    typing.current = field.value;
+    // While a phone composes a word it still needs the text it wrote.
+    if (!(event.nativeEvent as InputEvent).isComposing) refill(field);
+  }
+  function refill(field: HTMLTextAreaElement) {
+    field.value = FILLER;
+    typing.current = FILLER;
+  }
+
+  function place(event: PointerEvent) {
+    const screen = canvas.current;
+    const rect = screen?.getBoundingClientRect();
+    if (!screen || !rect?.width || !rect.height) return;
+    const within = (value: number, size: number) => Math.max(0, Math.min(size - 1, Math.floor(value * size)));
+    return {
+      x: within((event.clientX - rect.x) / rect.width, screen.width),
+      y: within((event.clientY - rect.y) / rect.height, screen.height),
+    };
+  }
+  function flush() {
+    const waiting = move.current;
+    move.current = undefined;
+    if (!waiting) return;
+    const { x, y, dx, dy, buttons } = waiting;
+    session.current?.send(
+      guest.absolute
+        ? { t: "point", x, y, buttons }
+        : { t: "move", dx: clampMotion(dx), dy: clampMotion(dy), buttons },
+    );
+  }
+  function pointer(event: PointerEvent<HTMLCanvasElement>) {
+    if (!open) return;
+    const screen = event.currentTarget;
+    if (event.type === "pointerdown") {
+      acted.current = performance.now();
+      event.preventDefault();
+      keyboard.current?.focus({ preventScroll: true });
+      if (guest.absolute) screen.setPointerCapture(event.pointerId);
+      else if (document.pointerLockElement !== screen) {
+        const refused = () => setMessage("This browser could not capture the mouse.");
+        if (!screen.requestPointerLock) return refused();
+        void Promise.resolve(screen.requestPointerLock()).catch(refused);
+        return;
+      }
     }
+    if (!guest.absolute && document.pointerLockElement !== screen) return;
+    const at = place(event);
+    if (!at) return;
+    const moving = event.type === "pointermove";
+    // Movement waits for the next screen refresh; a button goes at once, after where it happened.
+    if (!moving) flush();
+    const scheduled = move.current !== undefined;
+    move.current = {
+      ...at,
+      dx: (move.current?.dx ?? 0) + (moving ? event.movementX : 0),
+      dy: (move.current?.dy ?? 0) + (moving ? event.movementY : 0),
+      buttons: buttonMask(event.buttons),
+    };
+    if (!moving) flush();
+    else if (!scheduled) requestAnimationFrame(flush);
   }
+
+  const statusText = () => {
+    if (!running) return "Start the workspace to connect.";
+    if (!connected) return message;
+    if (status === "reconnecting") return "The connection dropped. Connecting again…";
+    if (status !== "open") return "Connecting…";
+    if (message) return message;
+    if (guest.setup === "running" && !guest.clipboard)
+      return "Connected. Setting up copy and paste; this takes a few minutes the first time.";
+    if (guest.setup === "failed" && !guest.clipboard)
+      return "Connected. Copy and paste could not be set up; Canopy tries again next time you connect.";
+    return "Connected";
+  };
 
   return (
     <section className="panel" aria-labelledby="desktop-title">
@@ -235,50 +317,92 @@ export function WorkspaceDesktopTab({
             disabled={!running}
             onClick={() => {
               setMessage("");
-              setFrameTooLarge(false);
-              setStatus("waiting");
+              setStatus("connecting");
               setConnected(true);
             }}
           >
             Connect desktop
           </Button>
         )}
-        {connected && status === "open" && isWindows && (
-          <Button type="button" variant="outline" onClick={() => enqueue({ keys: [0x1d, 0x38, 0x153] })}>
+        {open && isWindows && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              const keys = [0x1d, 0x38, 0x153];
+              session.current?.send(...keys.map((code) => ({ t: "key" as const, code, down: true })), {
+                t: "release",
+              });
+              keyboard.current?.focus({ preventScroll: true });
+            }}
+          >
             Send Ctrl+Alt+Delete
           </Button>
         )}
+        {open && copied !== undefined && (
+          <Button
+            type="button"
+            onClick={() =>
+              void navigator.clipboard.writeText(copied).then(
+                () => {
+                  clip.current.text = copied;
+                  setCopied(undefined);
+                  setMessage("");
+                },
+                () => setMessage("This browser did not allow copying."),
+              )
+            }
+          >
+            Copy text from the workspace
+          </Button>
+        )}
         <p className="terminal-status" role="status">
-          {!running
-            ? "Start the workspace to connect."
-            : connected
-              ? frameTooLarge
-                ? "Waiting for a smaller screen image. Canopy will retry automatically."
-                : status === "open"
-                  ? message || "Connected"
-                  : "Connecting…"
-              : message}
+          {statusText()}
         </p>
       </div>
       {connected && (
         <>
-          <button
-            ref={display}
-            className="workspace-display"
-            type="button"
-            aria-label="Workspace screen"
-            disabled={status !== "open"}
-            onKeyDown={keyDown}
-            onPointerDown={pointerDown}
-            onPointerMove={pointerMove}
-            onContextMenu={(event) => event.preventDefault()}
-          >
-            <canvas ref={canvas} width={640} height={480} />
-          </button>
-          <p className="terminal-status">
-            {isWindows
-              ? "Click the screen to capture the mouse. Press Esc to release it."
-              : "Focus the screen to type. Press Shift+Esc to leave it."}
+          <div className="workspace-display" data-open={open}>
+            <canvas
+              ref={canvas}
+              width={640}
+              height={480}
+              onPointerDown={pointer}
+              onPointerMove={pointer}
+              onPointerUp={pointer}
+              onPointerCancel={() => {
+                move.current = undefined;
+                session.current?.send({ t: "release" });
+              }}
+              onContextMenu={(event) => event.preventDefault()}
+            />
+            {/* Holds the keyboard: browsers hand pasted text, and phones their keyboard, to a text field. */}
+            <textarea
+              ref={keyboard}
+              aria-label="Workspace screen"
+              aria-describedby="desktop-hint"
+              defaultValue={FILLER}
+              autoCapitalize="off"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              disabled={!open}
+              onKeyDown={keyDown}
+              onKeyUp={keyUp}
+              onPaste={pasted}
+              onInput={typedText}
+              onCompositionEnd={(event) => refill(event.currentTarget)}
+              onBlur={() => {
+                held.current.clear();
+                session.current?.send({ t: "release" });
+              }}
+            />
+          </div>
+          <p className="terminal-status" id="desktop-hint">
+            {guest.absolute
+              ? "Click the screen to type. Press Shift+Esc to leave it."
+              : "Click the screen to capture the mouse. Press Esc to release it, or Shift+Esc to leave the screen."}
+            {guest.clipboard && ` Copy and paste text with ${mac ? "⌘C and ⌘V" : "Ctrl+C and Ctrl+V"}.`}
           </p>
         </>
       )}

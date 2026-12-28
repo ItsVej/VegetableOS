@@ -53,6 +53,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/owner/nodes/{node}/workspace-delete"),
     ("post", "/owner/nodes/{node}/workspaces"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/shell"),
+    ("get", "/owner/nodes/{node}/workspaces/{name}/desktop"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/desktop"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/start"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/stop"),
@@ -133,9 +134,10 @@ fn routes(inbox: Shared) -> Router {
             ("post", "/owner/nodes/{node}/workspace-delete") => post(delete_workspace),
             ("post", "/owner/nodes/{node}/workspaces") => post(create_workspace),
             ("post", "/owner/nodes/{node}/workspaces/{name}/shell") => post(crate::shell::owner),
-            ("post", "/owner/nodes/{node}/workspaces/{name}/desktop") => {
-                post(crate::desktop::owner)
+            ("get", "/owner/nodes/{node}/workspaces/{name}/desktop") => {
+                get(crate::desktop::connect)
             }
+            ("post", "/owner/nodes/{node}/workspaces/{name}/desktop") => post(crate::desktop::open),
             ("post", "/owner/nodes/{node}/workspaces/{name}/start") => post(start_workspace),
             ("post", "/owner/nodes/{node}/workspaces/{name}/stop") => post(stop_workspace),
             ("get", "/owner/nodes/{node}/workspaces/{name}/snapshots") => get(workspace_snapshots),
@@ -378,7 +380,8 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/remove"
             | "/owner/nodes/{node}/return"
             | "/owner/nodes/{node}/tasks/{task}/clear-pause",
-        ) => Route::PrepareOperation,
+        )
+        | ("GET", "/owner/nodes/{node}/workspaces/{name}/desktop") => Route::PrepareOperation,
         ("POST", "/owner/panic" | "/owner/nodes/{node}/panic") => Route::Panic,
         _ => Route::Unknown,
     }
@@ -1606,7 +1609,7 @@ mod login_transport_tests {
             let response = app
                 .clone()
                 .oneshot(
-                    req.body(Body::from(r#"{"action":"open","windows":false}"#))
+                    req.body(Body::from(r#"{"windows":false,"page":"p","again":false}"#))
                         .unwrap(),
                 )
                 .await

@@ -192,7 +192,7 @@ virtual devices, not a host desktop. Keep them until Incus VM provisioning has
 its own integration coverage. Upstream's [packaging guidance](https://linuxcontainers.org/incus/docs/main/packaging/)
 requires the agent in the daemon's PATH; its [installation guidance](https://linuxcontainers.org/incus/docs/main/installing/)
 also lists the VM device dependencies.
-The Canopy desktop input helper uses Fedora's `spice-glib` and
+The Canopy desktop's console helper uses Fedora's `spice-glib` and
 `python3-gobject-base` on the node. It connects to the VM's Unix socket.
 
 The image rebuilds Fedora's Incus 6.23-3 source RPM with

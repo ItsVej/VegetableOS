@@ -326,7 +326,24 @@ pub async fn access(State(auth): State<Shared>, mut request: Request, next: Next
         Err(status) => status.into_response(),
     }
 }
-pub async fn session(State(auth): State<Shared>, request: Request, next: Next) -> Response {
+/// Asks whether the session a request came with still stands, for what outlives the request.
+#[derive(Clone)]
+pub(crate) struct SignedIn(
+    pub(crate) Arc<dyn Fn() -> futures_util::future::BoxFuture<'static, bool> + Send + Sync>,
+);
+impl SignedIn {
+    fn new(auth: Shared, token: String) -> Self {
+        Self(Arc::new(move || {
+            let (auth, token) = (auth.clone(), token.clone());
+            Box::pin(async move {
+                let sessions = auth.sessions.lock().await;
+                let session = sessions.sessions.get(&token);
+                session.is_some_and(|(_, expiry, _)| *expiry > now())
+            })
+        }))
+    }
+}
+pub async fn session(State(auth): State<Shared>, mut request: Request, next: Next) -> Response {
     let valid = {
         let mut sessions = auth.sessions.lock().await;
         let time = now();
@@ -343,6 +360,9 @@ pub async fn session(State(auth): State<Shared>, request: Request, next: Next) -
     };
     if !valid {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(token) = session_token(request.headers()).map(str::to_owned) {
+        request.extensions_mut().insert(SignedIn::new(auth, token));
     }
     next.run(request).await
 }

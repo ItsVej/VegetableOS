@@ -50,6 +50,7 @@ templates/windows-11/*
 !templates/windows-11/desktop-unattend.xml
 !templates/windows-11/configure-network.ps1
 !templates/windows-11/enable-context.ps1
+!templates/windows-11/enable-clipboard.ps1
 !templates/windows-11/enable-ssh.ps1
 !templates/windows-11/configure-access.ps1
 !templates/windows-11/check-access.ps1

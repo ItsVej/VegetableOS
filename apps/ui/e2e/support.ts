@@ -16,7 +16,7 @@ export type Garden = {
   /** Change the garden while the page is open: hang the hub, age a machine, slow a start. */
   change(patch: Patch): Promise<void>;
   /** The garden as the server sees it, with any request no handler answered. */
-  inspect(): Promise<{ world: World; unhandled: string[] }>;
+  inspect(): Promise<{ world: World; unhandled: string[]; desktops: unknown[][] }>;
 };
 
 export const test = base.extend<{ garden: Garden }>({

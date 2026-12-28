@@ -1,10 +1,11 @@
 // Serves the built Canopy shell and an invented owner API, with the hub's real security headers.
 // Run it alone to browse a scenario: `pnpm browser:serve`, then open /__fixture/use/attention.
-import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, normalize } from "node:path";
-import { crc32, deflateSync } from "node:zlib";
+import type { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import * as garden from "./garden.ts";
 
@@ -31,10 +32,16 @@ const types: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 };
 
-type Session = { world: garden.World; unhandled: string[]; held: Set<ServerResponse> };
+type Session = {
+  world: garden.World;
+  unhandled: string[];
+  held: Set<ServerResponse>;
+  /** What the owner did on each desktop connection, in order. */
+  desktops: unknown[][];
+};
 const sessions = new Map<string, Session>();
 async function session(scenario: garden.Scenario): Promise<Session> {
-  return { world: await garden.scenarios[scenario](), unhandled: [], held: new Set() };
+  return { world: await garden.scenarios[scenario](), unhandled: [], held: new Set(), desktops: [] };
 }
 sessions.set("default", await session("normal"));
 
@@ -91,35 +98,90 @@ const shellGreeting = (workspace: string) =>
     `veg@${workspace}:~$ `,
   ].join("\r\n");
 
-/** A desktop to look at: a plain PNG with a panel along the top, made here so that no image is borrowed. */
-const desktopFrame = (() => {
-  const [width, height] = [1280, 720];
-  const row = (y: number) => {
-    const line = Buffer.alloc(1 + width * 3);
-    for (let x = 0; x < width; x++) {
-      const [r, g, b] = y < 32 ? [38, 44, 40] : [70 + ((x + y) >> 5), 104 + (y >> 4), 92 + (x >> 6)];
-      line.set([r, g, b], 1 + x * 3);
+/**
+ * The guest console behind the desktop page. FIXTURE_CONSOLE names a command that speaks the
+ * console helper's protocol, to use a real machine; without it there is a drawn screen.
+ */
+function desktopSocket(req: IncomingMessage, socket: Duplex) {
+  const accept = createHash("sha1")
+    .update(`${req.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+    .digest("base64");
+  socket.write(
+    `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+  );
+  const send = (message: Buffer) => {
+    // A browser refuses a length that would have fitted a shorter form.
+    const size = message.length;
+    const head = Buffer.alloc(size < 126 ? 2 : size < 65536 ? 4 : 10);
+    head[0] = 0x82;
+    head[1] = size < 126 ? size : size < 65536 ? 126 : 127;
+    if (head.length === 4) head.writeUInt16BE(size, 2);
+    if (head.length === 10) head.writeBigUInt64BE(BigInt(size), 2);
+    if (socket.writable) socket.write(Buffer.concat([head, message]));
+  };
+  const state = (value: object) =>
+    send(Buffer.concat([Buffer.from([1]), Buffer.from(JSON.stringify(value))]));
+  const command = process.env["FIXTURE_CONSOLE"]?.split(" ");
+  const helper = command && spawn(command[0] ?? "", command.slice(1), { stdio: ["pipe", "pipe", "inherit"] });
+  const received: unknown[] = [];
+  sessionOf(req).desktops.push(received);
+  let waiting = Buffer.alloc(0);
+  helper?.stdout.on("data", (data: Buffer) => {
+    waiting = Buffer.concat([waiting, data]);
+    while (waiting.length >= 4 && waiting.length >= 4 + waiting.readUInt32BE(0)) {
+      const end = 4 + waiting.readUInt32BE(0);
+      send(waiting.subarray(4, end));
+      waiting = waiting.subarray(end);
     }
-    return line;
-  };
-  const chunk = (type: string, data: Buffer) => {
-    const body = Buffer.concat([Buffer.from(type), data]);
-    const out = Buffer.alloc(8 + data.length + 4);
-    out.writeUInt32BE(data.length, 0);
-    body.copy(out, 4);
-    out.writeUInt32BE(crc32(body), 8 + data.length);
-    return out;
-  };
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header.set([8, 2, 0, 0, 0], 8);
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk("IHDR", header),
-    chunk("IDAT", deflateSync(Buffer.concat(Array.from({ length: height }, (_, y) => row(y))))),
-    chunk("IEND", Buffer.alloc(0)),
-  ]).toString("base64");
+  });
+  helper?.on("exit", () => socket.end());
+  if (!helper) {
+    state({ absolute: true, clipboard: true });
+    send(desktopFrame);
+  }
+  let incoming = Buffer.alloc(0);
+  socket.on("error", () => socket.destroy());
+  socket.on("close", () => helper?.stdin.end());
+  socket.on("data", (data: Buffer) => {
+    incoming = Buffer.concat([incoming, data]);
+    for (;;) {
+      if (incoming.length < 6) return;
+      let length = (incoming[1] ?? 0) & 127;
+      let at = 2;
+      if (length === 126) [length, at] = [incoming.readUInt16BE(2), 4];
+      else if (length === 127) [length, at] = [Number(incoming.readBigUInt64BE(2)), 10];
+      if (incoming.length < at + 4 + length) return;
+      const mask = incoming.subarray(at, at + 4);
+      const text = Buffer.from(incoming.subarray(at + 4, at + 4 + length));
+      for (let i = 0; i < length; i++) text[i] = (text[i] ?? 0) ^ (mask[i % 4] ?? 0);
+      const kind = (incoming[0] ?? 0) & 15;
+      incoming = incoming.subarray(at + 4 + length);
+      if (kind === 8) return socket.end(Buffer.from([0x88, 0]));
+      if (kind !== 1) continue;
+      const event = JSON.parse(text.toString());
+      received.push(event);
+      helper?.stdin.write(`${text}\n`);
+      // The drawn guest answers every C with a copy.
+      if (helper || event.t !== "key" || event.code !== 0x2e || !event.down) continue;
+      state({ copied: true });
+      send(Buffer.concat([Buffer.from([3]), Buffer.from("copied in the guest")]));
+    }
+  });
+}
+
+/** A desktop to look at: a 1280 × 720 WebP with a panel along the top, made for this page. */
+const desktopFrame = (() => {
+  const image = Buffer.from(
+    "UklGRt4BAABXRUJQVlA4TNEBAAAv/8SzAM9BEAhyPlPsb7YAQbYt7mB+gmzbUGdzhM9/EfrdToEEXA6AGMm2aevp27ZtK//QVtUPYXVE/3PAf/7zn//85z//+c9//v8z5D//+c9//mfEf/7zn//8z5j//C8AE/7zvwBM8Z///Oc//zPNf/7zn//8zwz/+V8AZvnP/wIwx3/+85///M88//nPf/7zPwv8538BWOQ//wvAEv/5z3/+8z/L/Oc///nP/6zwn/8FYJX//C8Aa/znP//5z/+s85///Oc//7PBf/4XgE3+878AbPGf//znP/+zzX/+85///M8O//lfAHb5z/8CsMd//vOf//zPPv/5z3/+8z8H/Od/ATjkP/8LwBH/+c9//vM/x/znP//5z/+c8J//BeCU//wvAGf85z//+c//nPOf//znP/9zwX/+F4BL/vO/AFzxn//85z//c81//vOf//zPDf/5XwBu+c//AnDHf/7zn//8zz3/+c9//vM/D/znfwF45D//C8AT//nPf/7zP8/85z//+c//vPCf/wXglf/8LwBv/Oc///nP/7zzn//85z//88F//heAT/7zvwB88Z///Oc///PNf/7zn//8zw//+V8AfvnP/wLwx3/+85///A8A",
+    "base64",
+  );
+  const head = Buffer.alloc(17);
+  head[0] = 2;
+  head.writeUInt32BE(1, 1);
+  head.writeUInt16BE(1280, 5);
+  head.writeUInt16BE(720, 7);
+  head.writeUInt32BE(image.length, 13);
+  return Buffer.concat([head, image]);
 })();
 
 async function body(req: IncomingMessage): Promise<unknown> {
@@ -148,7 +210,11 @@ async function control(req: IncomingMessage, res: ServerResponse, path: string) 
   }
   const current = key ? sessions.get(key) : undefined;
   if (action === "sessions" && current && req.method === "GET") {
-    return send(res, 200, { world: current.world, unhandled: current.unhandled });
+    return send(res, 200, {
+      world: current.world,
+      unhandled: current.unhandled,
+      desktops: current.desktops,
+    });
   }
   if (action === "sessions" && current && req.method === "POST") {
     // A shallow patch of the world, plus per-machine patches keyed by node id.
@@ -335,24 +401,22 @@ async function owner(req: IncomingMessage, res: ServerResponse, url: URL, curren
   // Turning models on is prepared here and approved with the owner's passkey.
   if (method === "POST" && rest === "/model-route" && machine.role === "hub")
     return json(await garden.modelRoute(world));
-  // A terminal or a desktop inside a workspace: the page opens a session and then polls it.
-  const inside = /^\/workspaces\/([^/]+)\/(shell|desktop)$/.exec(rest);
+  // The desktop opens a session here and then holds a WebSocket.
+  const desktop = /^\/workspaces\/([^/]+)\/desktop$/.exec(rest);
+  if (method === "POST" && desktop) return json({ session: "ab".repeat(24) });
+  // A terminal inside a workspace: the page opens a session and then polls it.
+  const inside = /^\/workspaces\/([^/]+)\/shell$/.exec(rest);
   if (method === "POST" && inside) {
     const asked = (await body(req)) as { action: string };
     const workspace = machine.workspaces.find((w) => w.name === decodeURIComponent(inside[1] ?? ""));
     if (!workspace) return send(res, 404, "not found");
-    if (asked.action === "close" || workspace.state !== "Running")
-      return json({ state: "closed", ...(inside[2] === "desktop" ? { reason: "stopped" } : {}) });
+    if (asked.action === "close" || workspace.state !== "Running") return json({ state: "closed" });
     const first = asked.action === "open";
-    return json(
-      inside[2] === "shell"
-        ? {
-            session: "fixture-shell",
-            state: "open",
-            ...(first ? { output: Buffer.from(shellGreeting(workspace.name)).toString("hex") } : {}),
-          }
-        : { session: "fixture-desktop", state: "open", ...(first ? { frame: desktopFrame } : {}) },
-    );
+    return json({
+      session: "fixture-shell",
+      state: "open",
+      ...(first ? { output: Buffer.from(shellGreeting(workspace.name)).toString("hex") } : {}),
+    });
   }
   if (method === "POST" && rest === "/workspaces") {
     const wanted = (await body(req)) as {
@@ -492,10 +556,13 @@ async function asset(res: ServerResponse, path: string) {
   }
 }
 
+function sessionOf(req: IncomingMessage) {
+  const cookie = /(?:^|;\s*)canopy_fixture=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
+  return sessions.get(cookie ?? "default") ?? (sessions.get("default") as Session);
+}
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
-  const cookie = /(?:^|;\s*)canopy_fixture=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
-  const current = sessions.get(cookie ?? "default") ?? (sessions.get("default") as Session);
+  const current = sessionOf(req);
   const run = url.pathname.startsWith("/__fixture/")
     ? control(req, res, url.pathname)
     : url.pathname.startsWith("/owner/") || url.pathname.startsWith("/auth/")
@@ -510,6 +577,11 @@ const server = createServer((req, res) => {
     console.error(error);
     if (!res.headersSent) send(res, 500, "fixture error");
   });
+});
+server.on("upgrade", (req, socket) => {
+  if (/^\/owner\/nodes\/[^/]+\/workspaces\/[^/]+\/desktop\?session=/.test(req.url ?? ""))
+    desktopSocket(req, socket);
+  else socket.destroy();
 });
 const port = Number(process.env.CANOPY_FIXTURE_PORT ?? 4173);
 server.listen(port, "127.0.0.1", () => console.log(`Canopy fixture garden on http://localhost:${port}`));
