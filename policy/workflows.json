@@ -7,7 +7,10 @@
     "concurrency": ["github", "needs", "strategy", "matrix", "vars", "inputs"],
     "timeout-minutes": ["github", "needs", "strategy", "matrix", "vars", "inputs"],
     "strategy": ["github", "needs", "vars", "inputs"],
-    "continue-on-error": ["github", "needs", "strategy", "matrix", "vars", "inputs"]
+    "continue-on-error": ["github", "needs", "strategy", "matrix", "vars", "inputs"],
+    "environment": [],
+    "needs": [],
+    "outputs": ["steps"]
   },
   "repositories": {
     "ItsVej/VegetableOS": {
@@ -35,9 +38,9 @@
         }
       },
       "image.yml": {
-        "triggers": ["push", "workflow_dispatch"],
-        "push": {
-          "tags": ["v*"]
+        "triggers": ["workflow_dispatch"],
+        "exact_events": {
+          "workflow_dispatch": null
         },
         "jobs": {
           "image": {
@@ -45,9 +48,9 @@
               "contents": "read",
               "packages": "write"
             },
+            "exact_permissions": true,
             "if": "github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')",
-            "runner": "ubuntu-26.04",
-            "versioned_actions": ["actions/checkout@v7.0.1"]
+            "runner": "ubuntu-26.04"
           }
         }
       },
@@ -65,14 +68,23 @@
           "contents": "read"
         },
         "jobs": {
-          "release": {
+          "image": {
             "permissions": {
               "contents": "read",
+              "packages": "write"
+            },
+            "exact_permissions": true,
+            "runner": "ubuntu-26.04"
+          },
+          "release": {
+            "needs": "image",
+            "environment": "release",
+            "permissions": {
+              "contents": "write",
               "packages": "read"
             },
             "exact_permissions": true,
-            "runner": "ubuntu-26.04",
-            "versioned_actions": ["actions/checkout@v7.0.1", "actions/upload-artifact@v7.0.2"]
+            "runner": "ubuntu-26.04"
           }
         }
       }

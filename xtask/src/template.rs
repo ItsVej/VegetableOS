@@ -206,6 +206,24 @@ fn notices(definition: &str) -> Result<String, String> {
     Ok(text)
 }
 
+fn template_workspace(
+    manifest_only: bool,
+    github_actions: Option<&str>,
+    runner_env: Option<&str>,
+) -> Result<std::path::PathBuf, String> {
+    if manifest_only {
+        return Ok(crate::image::workspace_root());
+    }
+    if github_actions == Some("true") && runner_env == Some("github-hosted") {
+        let root = fs::canonicalize(crate::image::workspace_root()).map_err(|e| e.to_string())?;
+        if root.to_string_lossy().contains(',') {
+            return Err("workspace path must not contain commas".into());
+        }
+        return Ok(root);
+    }
+    itest::workspace()
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     if matches!(args, [a] if matches!(a.as_str(), "--help" | "-h" | "help")) {
         println!("usage: cargo xtask template [--manifest-only | sync-t3os [--apply] [<tag>]]");
@@ -271,11 +289,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "usage: cargo xtask template [--manifest-only | sync-t3os [--apply] [<tag>]]".into(),
         );
     }
-    let root = if args == ["--manifest-only"] {
-        crate::image::workspace_root()
-    } else {
-        itest::workspace()?
-    };
+    let root = template_workspace(
+        args == ["--manifest-only"],
+        std::env::var("GITHUB_ACTIONS").ok().as_deref(),
+        std::env::var("RUNNER_ENVIRONMENT").ok().as_deref(),
+    )?;
     let out = itest::directory(&root.join("target/template"), &root)?;
     let _lock = itest::lock(&out)?;
     let dir = root.join("templates/ubuntu-26.04");
@@ -312,6 +330,73 @@ pub fn test() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_inputs_sha256_invalidates_on_template_guest_and_recipe_verifier_changes() {
+        let root = crate::image::workspace_root();
+        let script = r"
+import importlib.util, pathlib, subprocess, sys, tempfile
+
+spec = importlib.util.spec_from_file_location('tpl_build', pathlib.Path(sys.argv[1]) / 'templates/ubuntu-26.04/build.py')
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+repo_hash = mod.inputs_sha256(pathlib.Path(sys.argv[1]))
+assert len(repo_hash) == 64 and all(c in '0123456789abcdef' for c in repo_hash)
+
+with tempfile.TemporaryDirectory() as td:
+    tmp = pathlib.Path(td)
+    subprocess.run(['git', 'init', '-q'], cwd=tmp, check=True)
+    tracked = [
+        'templates/ubuntu-26.04/build.sh',
+        'recipes/stage.py',
+        'crates/veg-guest/src/main.rs',
+        'crates/veg-node/src/recipe.rs',
+        'crates/veg-node/src/main.rs',
+        'crates/veg-common/src/identity.rs',
+        'xtask/itest/installer/Dockerfile',
+    ]
+    for rel in tracked:
+        p = tmp / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text('baseline\n')
+    subprocess.run(['git', 'add', *tracked], cwd=tmp, check=True)
+    base = mod.inputs_sha256(tmp)
+    for rel in tracked:
+        p = tmp / rel
+        p.write_text('changed\n')
+        assert mod.inputs_sha256(tmp) != base, f'{rel} did not invalidate inputs_sha256'
+        p.write_text('baseline\n')
+    assert mod.inputs_sha256(tmp) == base
+";
+        let status = Command::new("python3")
+            .args(["-c", script])
+            .arg(&root)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn template_workspace_allows_github_hosted_runner_only() {
+        let canonical = fs::canonicalize(crate::image::workspace_root()).unwrap();
+        assert_eq!(
+            template_workspace(true, None, None),
+            Ok(crate::image::workspace_root())
+        );
+        assert_eq!(
+            template_workspace(false, Some("true"), Some("github-hosted")),
+            Ok(canonical.clone())
+        );
+        // Outside ~/Projects/_agent-work, non-hosted runners must fall back to itest::workspace().
+        let is_agent_work = itest::agent_root().is_ok_and(|a| canonical.starts_with(a));
+        if !is_agent_work {
+            assert!(template_workspace(false, Some("true"), Some("self-hosted")).is_err());
+            assert!(template_workspace(false, None, Some("github-hosted")).is_err());
+            assert!(template_workspace(false, None, None).is_err());
+        }
+    }
 
     #[test]
     fn codex_provider_is_broker_only() {

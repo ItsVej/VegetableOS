@@ -155,6 +155,26 @@ def install_debs(cache, root, lock):
 # Include every source input to the static guest binary, not unrelated node/UI
 # edits. Both index and working tree changes (including untracked files) refuse.
 GUEST_INPUTS = ('crates/veg-guest', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo')
+TEMPLATE_INPUTS = (
+    'templates/ubuntu-26.04',
+    'recipes',
+    *GUEST_INPUTS,
+    'crates/veg-node/src/recipe.rs',
+    'crates/veg-node/src/main.rs',
+    'crates/veg-common/src/identity.rs',
+    'xtask/itest/installer/Dockerfile',
+)
+
+
+def inputs_sha256(root):
+    paths = subprocess.check_output(
+        ['git', '-C', str(root), 'ls-files', '-z', '--', *TEMPLATE_INPUTS]
+    ).split(b'\0')
+    hasher = hashlib.sha256()
+    for raw in sorted(p for p in paths if p):
+        rel = raw.decode()
+        hasher.update(f'{rel}\0{digest(root / rel)}\n'.encode())
+    return hasher.hexdigest()
 
 
 def guest_source(root):
@@ -207,11 +227,23 @@ def main():
     for name in (f'ubuntu-26.04-{version}.qcow2', f'ubuntu-26.04-{version}.metadata.tar.xz'):
         path = OUT / name
         artifacts.append(dict(file=name, size_bytes=path.stat().st_size, sha256=digest(path)))
-    record = dict(template_version=version, tools_sha256=digest(DEFINITION / 'tools.json'),
-                  veg_guest=provenance, artifacts=artifacts)
+    record = dict(
+        template_version=version,
+        template_sha256=digest(DEFINITION / 'template.json'),
+        downloads_sha256=digest(DEFINITION / 'downloads.json'),
+        tools_sha256=digest(DEFINITION / 'tools.json'),
+        inputs_sha256=inputs_sha256(ROOT),
+        veg_guest=provenance,
+        artifacts=artifacts,
+    )
     (OUT / 'artifacts.json').write_text(json.dumps(record, indent=2) + '\n')
     print(json.dumps(record, indent=2), flush=True)
 
 
 if __name__ == '__main__':
-    main()
+    import sys
+
+    if sys.argv[1:] == ['--inputs-sha256']:
+        print(inputs_sha256(ROOT))
+    else:
+        main()

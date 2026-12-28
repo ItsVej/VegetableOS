@@ -174,10 +174,15 @@ test("protected push filters and read-only workflow_run are accepted", () => {
   assert.deepEqual(violations(dump(workflow), "ci.yml"), []);
 });
 
-test("image publication is the only packages write exception", () => {
+test("image publication allows packages write only on guarded image jobs", () => {
   const image = load(readFileSync(".github/workflows/image.yml", "utf8"));
   assert.deepEqual(violations(dump(image), "image.yml"), []);
-  for (const event of [{ pull_request: {} }, { push: { branches: ["master"] } }, { push: {} }]) {
+  for (const event of [
+    { pull_request: {} },
+    { push: { branches: ["master"] } },
+    { push: { tags: ["v*"] } },
+    { push: {} },
+  ]) {
     const fixture = structuredClone(image);
     fixture.on = event;
     assert.ok(violations(dump(fixture), "image.yml").includes("permissions"));
@@ -223,16 +228,21 @@ test("context objects cannot bypass job scope with toJSON", () => {
   assert.ok(violations(dump(workflow), "review.yml").includes("job-context"));
 });
 
-test("release workflows permit only approved action version tags", () => {
+test("release workflows require 40-char commit SHA pins for every action", () => {
   const workflow = load(readFileSync(".github/workflows/release.yml", "utf8"));
   assert.deepEqual(violations(dump(workflow), "release.yml"), []);
-  for (const action of ["actions/upload-artifact@main", "third-party/upload-artifact@v7.0.2"]) {
-    workflow.jobs.release.steps.at(-1).uses = action;
-    assert.ok(violations(dump(workflow), "release.yml").includes("action-pin"));
+  for (const action of [
+    "actions/checkout@v7.0.1",
+    "actions/upload-artifact@main",
+    "third-party/upload-artifact@v7.0.2",
+  ]) {
+    const fixture = structuredClone(workflow);
+    fixture.jobs.release.steps[0].uses = action;
+    assert.ok(violations(dump(fixture), "release.yml").includes("action-pin"), action);
   }
 });
 
-test("release accepts only read-only hosted v-tag builds", () => {
+test("release accepts only v-tag hosted builds with image->release separation", () => {
   const release = load(readFileSync(".github/workflows/release.yml", "utf8"));
   assert.deepEqual(violations(dump(release), "release.yml"), []);
   for (const mutate of [
@@ -249,7 +259,29 @@ test("release accepts only read-only hosted v-tag builds", () => {
       w.jobs.release["runs-on"] = ["self-hosted", "linux"];
     },
     (w) => {
-      w.jobs.release.permissions.contents = "write";
+      delete w.jobs.release.needs;
+    },
+    (w) => {
+      delete w.jobs.release.environment;
+    },
+    (w) => {
+      w.jobs.release.environment = "production";
+    },
+    (w) => {
+      w.jobs.release.environment = { name: "release" };
+    },
+    (w) => {
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub expression fixture
+      w.jobs.release.environment = "${{ inputs.env }}";
+    },
+    (w) => {
+      w.jobs.image.environment = "release";
+    },
+    (w) => {
+      w.jobs.image.permissions.contents = "write";
+    },
+    (w) => {
+      w.jobs.release.permissions.contents = "read";
     },
     (w) => {
       w.jobs.release.permissions.packages = "write";
@@ -262,4 +294,18 @@ test("release accepts only read-only hosted v-tag builds", () => {
     mutate(w);
     assert.ok(violations(dump(w), "release.yml").length > 0);
   }
+});
+
+test("only release.yml may attach to the release environment", () => {
+  for (const [file, job] of [
+    ["ci.yml", "check"],
+    ["image.yml", "image"],
+  ]) {
+    const workflow = load(readFileSync(`.github/workflows/${file}`, "utf8"));
+    workflow.jobs[job].environment = "release";
+    assert.ok(violations(dump(workflow), file).includes("environment"), file);
+  }
+  const rev = load(review);
+  rev.jobs.review.environment = "release";
+  assert.ok(violations(dump(rev), "review.yml").includes("environment"));
 });
