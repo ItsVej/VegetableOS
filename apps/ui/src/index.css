@@ -2336,23 +2336,41 @@ button[data-slot="button"][data-size="icon-lg"] {
   padding-left: 22px;
 }
 .workspace-display {
-  display: block;
+  position: relative;
+  width: fit-content;
   max-width: 100%;
-  padding: 0;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: #101410;
-  cursor: crosshair;
 }
 
 .workspace-display canvas {
   display: block;
   max-width: 100%;
   height: auto;
+  touch-action: none;
 }
 
-.workspace-display:focus-visible {
+.workspace-display[data-open="false"] canvas {
+  opacity: 0.5;
+}
+
+/* Focusable and never seen. 16px keeps a phone from zooming in on it. */
+.workspace-display textarea {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  font-size: 16px;
+  pointer-events: none;
+}
+
+.workspace-display:focus-within {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
 }

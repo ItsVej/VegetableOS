@@ -46,6 +46,7 @@ impl Inbox {
         self.instruction_status.remove(node);
         self.requests.retain(|(n, _)| n != node);
         self.recovery.forget(node);
+        self.desktops.forget(node);
     }
 }
 #[derive(Clone, Debug)]
@@ -66,10 +67,12 @@ pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>
             .route("/nodes/{id}/control", post(control))
             .route("/nodes/{id}/renew", post(renew))
             .route("/nodes/{id}/shell", post(shell))
+            .route("/nodes/{id}/desktop", get(desktop))
             .route(
-                "/nodes/{id}/desktop",
-                post(desktop).layer(DefaultBodyLimit::max(veg_common::desktop::MAX_FRAME + 256)),
+                "/nodes/{id}/desktop/{session}/screen",
+                post(desktop_screen).layer(DefaultBodyLimit::disable()),
             )
+            .route("/nodes/{id}/desktop/{session}/input", get(desktop_input))
             .route("/nodes/{id}/workspace-ssh-key", post(workspace_ssh_key))
             .route(
                 "/nodes/{id}/ledger",
@@ -196,16 +199,34 @@ async fn desktop(
     State(c): State<Connection>,
     current: Current,
     Path(id): Path<String>,
-    axum::Json(report): axum::Json<veg_common::desktop::Report>,
-) -> Result<axum::Json<serde_json::Value>, StatusCode> {
+) -> Result<axum::Json<Option<veg_common::desktop::Start>>, StatusCode> {
     if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
         return Err(StatusCode::FORBIDDEN);
     }
-    let mut inbox = c.inbox.lock().await;
+    let next = crate::desktop::next(c.inbox, &id).await;
     if removed(&current) {
         return Err(StatusCode::FORBIDDEN);
     }
-    Ok(axum::Json(inbox.desktops.node(&id, report)))
+    Ok(next)
+}
+async fn desktop_screen(
+    State(c): State<Connection>,
+    Path((id, session)): Path<(String, String)>,
+    body: axum::body::Body,
+) -> StatusCode {
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return StatusCode::FORBIDDEN;
+    }
+    crate::desktop::screen(c.inbox, &id, &session, body).await
+}
+async fn desktop_input(
+    State(c): State<Connection>,
+    Path((id, session)): Path<(String, String)>,
+) -> axum::response::Response {
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return axum::response::IntoResponse::into_response(StatusCode::FORBIDDEN);
+    }
+    crate::desktop::input(c.inbox, &id, &session).await
 }
 
 async fn control(
@@ -782,28 +803,6 @@ mod tests {
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
         }
     }
-    #[tokio::test]
-    async fn desktop_frames_require_the_matching_node_and_allow_a_display_payload() {
-        for (principal, expected) in [
-            (Principal::Node("a".into()), StatusCode::OK),
-            (Principal::Node("b".into()), StatusCode::FORBIDDEN),
-            (Principal::Owner, StatusCode::FORBIDDEN),
-        ] {
-            let inbox = Arc::default();
-            let body = serde_json::json!({"frame": "A".repeat(32 * 1024)}).to_string();
-            let reply = router(Listener::Node, principal, inbox)
-                .oneshot(
-                    Request::post("/nodes/a/desktop")
-                        .header("content-type", "application/json")
-                        .body(Body::from(body))
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(reply.status(), expected);
-        }
-    }
-
     #[tokio::test]
     async fn actual_routers_enforce_plane_and_node_binding() {
         for listener in [Listener::Node, Listener::Owner] {

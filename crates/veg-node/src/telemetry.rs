@@ -67,7 +67,7 @@ fn installed() -> Result<veg_common::tls::FleetTls, String> {
 fn is_hub() -> bool {
     fs::read_to_string("/etc/vegetableos/role").is_ok_and(|role| role.trim() == "hub")
 }
-type Stream = StreamOwned<ClientConnection, TcpStream>;
+pub(crate) type Stream = StreamOwned<ClientConnection, TcpStream>;
 pub(crate) fn connect(read_timeout: Duration) -> Result<(Stream, String), String> {
     let tls = installed()?;
     Ok((connect_as(&tls, 9443, read_timeout)?, tls.node_id.clone()))
@@ -111,6 +111,8 @@ fn connect_as(
             socket
                 .set_write_timeout(Some(Duration::from_secs(3)))
                 .map_err(|e| e.to_string())?;
+            // Waiting to fill a packet would hold back a small screen change.
+            let _ = socket.set_nodelay(true);
             let connection = ClientConnection::new(
                 config.clone(),
                 ServerName::try_from("veg-hub.local").map_err(|_| "server name")?,
@@ -206,6 +208,29 @@ pub(crate) fn get_file(route: &str, path: &Path, size: u64, sha256: &str) -> Res
         let _ = fs::remove_file(path);
     }
     saved
+}
+/// Ask the hub for work and wait up to `patience` for the answer.
+pub(crate) fn ask(route: &str, patience: Duration) -> Result<serde_json::Value, String> {
+    let (mut stream, node_id) = connect(patience)?;
+    write_get(&mut stream, &node_id, route)?;
+    receive(&mut stream)
+}
+use veg_node::long_request::{Chunks, Upload};
+/// An answer that goes on for as long as the hub has something to say.
+pub(crate) fn listen(route: &str, silence: Duration) -> Result<impl Read + Send + use<>, String> {
+    let (mut stream, node_id) = connect(silence)?;
+    write_get(&mut stream, &node_id, route)?;
+    Chunks::start(stream)
+}
+/// A request that goes on for as long as this machine has something to say.
+pub(crate) fn upload(route: &str) -> Result<Upload<Stream>, String> {
+    let (stream, node_id) = connect(Duration::from_secs(3))?;
+    // A slow connection to the hub holds the sender back; it is not a failure yet.
+    stream
+        .sock
+        .set_write_timeout(Some(Duration::from_secs(20)))
+        .map_err(|e| e.to_string())?;
+    Upload::start(stream, &node_id, route)
 }
 fn write_get(stream: &mut impl Write, node_id: &str, route: &str) -> Result<(), String> {
     write!(

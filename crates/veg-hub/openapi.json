@@ -2957,6 +2957,48 @@
       }
     },
     "/owner/nodes/{node}/workspaces/{name}/desktop": {
+      "get": {
+        "description": "WebSocket. Binary messages carry the screen and copied text; text messages carry input.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{48}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/nodes/{node}/workspaces/{name}/desktop"
+      },
       "post": {
         "parameters": [
           {
@@ -2990,87 +3032,20 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
-                  "action": {
-                    "enum": ["open", "poll", "close"]
+                  "again": {
+                    "description": "Reconnect. Refused with 409 when another page has opened a desktop on this machine since",
+                    "type": "boolean"
                   },
-                  "input": {
-                    "items": {
-                      "oneOf": [
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "keys": {
-                              "items": {
-                                "maximum": 383,
-                                "minimum": 1,
-                                "type": "integer"
-                              },
-                              "maxItems": 4,
-                              "minItems": 1,
-                              "type": "array"
-                            }
-                          },
-                          "required": ["keys"],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "button": {
-                              "maximum": 5,
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "x": {
-                              "maximum": 4095,
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            "y": {
-                              "maximum": 4095,
-                              "minimum": 0,
-                              "type": "integer"
-                            }
-                          },
-                          "required": ["x", "y", "button"],
-                          "type": "object"
-                        },
-                        {
-                          "additionalProperties": false,
-                          "properties": {
-                            "button": {
-                              "maximum": 5,
-                              "minimum": 0,
-                              "type": "integer"
-                            },
-                            "dx": {
-                              "maximum": 2048,
-                              "minimum": -2048,
-                              "type": "integer"
-                            },
-                            "dy": {
-                              "maximum": 2048,
-                              "minimum": -2048,
-                              "type": "integer"
-                            }
-                          },
-                          "required": ["dx", "dy", "button"],
-                          "type": "object"
-                        }
-                      ]
-                    },
-                    "maxItems": 32,
-                    "type": "array"
-                  },
-                  "session": {
-                    "pattern": "^[a-f0-9]{48}$",
+                  "page": {
+                    "description": "A random name for the page that shows the desktop",
+                    "maxLength": 64,
                     "type": "string"
                   },
                   "windows": {
                     "type": "boolean"
                   }
                 },
-                "required": ["action", "windows"],
+                "required": ["windows", "page", "again"],
                 "type": "object"
               }
             }
@@ -3083,29 +3058,13 @@
               "application/json": {
                 "schema": {
                   "properties": {
-                    "frame": {
-                      "description": "Base64 PNG of the guest display",
-                      "type": ["string", "null"]
-                    },
-                    "frame_too_large": {
-                      "description": "The current frame exceeded the transport limit",
-                      "type": "boolean"
-                    },
-                    "input_busy": {
-                      "description": "The submitted input was not accepted and can be retried",
-                      "type": "boolean"
-                    },
-                    "reason": {
-                      "enum": ["frozen", "stopped", "busy", "console_busy", "unavailable", null]
-                    },
                     "session": {
+                      "description": "Names the WebSocket to open next",
+                      "pattern": "^[a-f0-9]{48}$",
                       "type": "string"
-                    },
-                    "state": {
-                      "enum": ["waiting", "open", "closed"]
                     }
                   },
-                  "required": ["state"],
+                  "required": ["session"],
                   "type": "object"
                 }
               }

@@ -185,6 +185,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         owners.local_addr()?,
         &tls.ca,
     )?;
+    let owners = axum::serve::ListenerExt::tap_io(owners, |socket| {
+        let _ = socket.set_nodelay(true); // A key press is smaller than a packet.
+    });
     let owner = async { axum::serve(owners, owner_app).await };
     // Leaves are renewed only at startup; check daily and exit non-zero when renewal is
     // due so `Restart=on-failure` restarts the hub and startup renews them.
@@ -319,6 +322,7 @@ async fn serve_nodes(
             accepted = async {
                 let permit = Arc::clone(&permits).acquire_owned().await?;
                 let (socket, address) = nodes.accept().await?;
+                let _ = socket.set_nodelay(true);
                 Ok::<_, Box<dyn std::error::Error>>((permit, socket, address.ip()))
             } => accepted?,
         };

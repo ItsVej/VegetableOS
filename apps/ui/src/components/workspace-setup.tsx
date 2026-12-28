@@ -51,7 +51,7 @@ function WindowsSetup({ node, name }: { node: string; name: string }) {
       <section className="panel" aria-labelledby="windows-desktop">
         <div className="panel-head">
           <h2 id="windows-desktop">Windows desktop</h2>
-          <p>Open the graphical Incus console to use the Windows desktop.</p>
+          <p>Use the Desktop tab here, or a SPICE viewer on your own network.</p>
         </div>
         <p>From a graphical session on {machine} with a SPICE viewer, run this command.</p>
         <pre>

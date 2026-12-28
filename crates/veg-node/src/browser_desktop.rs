@@ -1,95 +1,31 @@
-//! Only the running, validated workspace can supply a screen or receive input.
+//! Carries a workspace's console between its helper and the hub.
+//!
+//! The helper holds one connection to the running VM's own console socket. That connection
+//! ends with the VM, so once the workspace is verified the session cannot reach another one.
 use std::{
-    io::Write,
-    process::{Command, Stdio},
+    io::{BufRead, BufReader, Read, Write},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::{Arc, Mutex, atomic::AtomicBool, atomic::Ordering},
     time::{Duration, Instant},
 };
-use veg_common::desktop::{self, Closed, Input, Report};
+use veg_common::desktop::{self, Closed, Input, MAX_INPUT, MAX_MESSAGE, Start};
 
-struct Session {
-    id: String,
-    uuid: String,
-    last_capture: Option<Instant>,
-    frame_digest: String,
-    size: (u16, u16),
-    native: (u16, u16),
-}
+const HELPER: &str = "/usr/libexec/vegetableos-console-stream";
+/// How long Windows' own agent gets to answer before Canopy checks that it is installed.
+const AGENT_PATIENCE: Duration = Duration::from_secs(6);
 
-enum Frame {
-    Unchanged,
-    Png(String),
-    TooLarge,
-}
-
-// Never expose a large screenshot to the relay, a command line or a file.
-fn fit_frame(png: &[u8]) -> Result<Vec<u8>, Closed> {
-    let mut child = Command::new("/usr/bin/timeout")
-        .env_clear()
-        .args([
-            "--kill-after=1s",
-            "4s",
-            "/usr/bin/python3",
-            "-I",
-            "/usr/libexec/vegetableos-console-frame",
-        ])
-        .arg(desktop::MAX_PNG.to_string())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| Closed::Unavailable)?;
-    let written = child
-        .stdin
-        .take()
-        .is_some_and(|mut pipe| pipe.write_all(png).is_ok());
-    let output = child.wait_with_output().map_err(|_| Closed::Unavailable)?;
-    if !written || !output.status.success() || desktop::png_size(&output.stdout).is_none() {
-        return Err(Closed::Unavailable);
-    }
-    Ok(output.stdout)
-}
-
-fn native_coordinate(pixel: u16, displayed: u16, native: u16) -> u16 {
-    // Map both edges exactly, including the last row of the taskbar.
-    if displayed <= 1 {
-        return native / 2;
-    }
-    let span = u32::from(displayed - 1);
-    u16::try_from((u32::from(pixel) * u32::from(native - 1) + span / 2) / span)
-        .unwrap_or(native - 1)
-}
-
-fn input(instance: &str, windows: bool, events: &[Input]) -> Result<(), Closed> {
-    let mut process = Command::new("/usr/bin/timeout")
-        .env_clear()
-        .args([
-            "--kill-after=1s",
-            "4s",
-            "/usr/bin/python3",
-            "-I",
-            "/usr/libexec/vegetableos-console-input",
-            if windows { "windows" } else { "ubuntu" },
-            instance,
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| Closed::Unavailable)?;
-    let written = process.stdin.take().is_some_and(|mut input| {
-        serde_json::to_writer(&mut input, events).is_ok() && input.write_all(b"\n").is_ok()
-    });
-    let status = process.wait().map_err(|_| Closed::Unavailable)?;
-    match status.code() {
-        Some(0) if written => Ok(()),
-        Some(75) => Err(Closed::ConsoleBusy),
-        _ => Err(Closed::Unavailable),
+/// A freeze needs the owner; a broker that is only restarting does not.
+fn refused() -> Closed {
+    if crate::panic::contained() {
+        Closed::Frozen
+    } else {
+        Closed::Unavailable
     }
 }
 
-fn running_uuid(command: &desktop::Command, instance: &str) -> Result<String, Closed> {
+fn running_uuid(start: &Start, instance: &str) -> Result<String, Closed> {
     let (vm, _) = crate::incus::within(Duration::from_secs(2), || {
-        crate::browser_shell::running_instance(&command.name, command.windows)
+        crate::browser_shell::running_instance(&start.name, start.windows)
     })
     .map_err(|error| match error.as_str() {
         "frozen" => Closed::Frozen,
@@ -106,261 +42,394 @@ fn running_uuid(command: &desktop::Command, instance: &str) -> Result<String, Cl
         .ok_or(Closed::Unavailable)
 }
 
-fn step(
-    command: &mut desktop::Command,
-    session: &mut Option<Session>,
-    probe: impl Fn(&desktop::Command, &str) -> Result<String, Closed>,
-    capture: impl FnOnce(&str) -> Result<Option<Vec<u8>>, String>,
-    fit: impl FnOnce(&[u8]) -> Result<Vec<u8>, Closed>,
-) -> Result<Frame, Closed> {
-    let capture_due = session
-        .as_ref()
-        .and_then(|active| active.last_capture)
-        .is_none_or(|last| last.elapsed() >= Duration::from_millis(650));
-    if !capture_due && command.input.is_empty() {
-        return Ok(Frame::Unchanged);
+/// The next message of the helper with its length in front, or nothing at its end.
+fn message(output: &mut impl Read) -> Option<Vec<u8>> {
+    let mut head = [0; 4];
+    output.read_exact(&mut head).ok()?;
+    let length = usize::try_from(u32::from_be_bytes(head)).ok()?;
+    if length == 0 || length > MAX_MESSAGE {
+        return None;
     }
+    let mut out = vec![0; 4 + length];
+    out[..4].copy_from_slice(&head);
+    output.read_exact(&mut out[4..]).ok()?;
+    Some(out)
+}
+
+fn framed(message: &[u8]) -> Vec<u8> {
+    let mut out = u32::try_from(message.len())
+        .unwrap_or_default()
+        .to_be_bytes()
+        .to_vec();
+    out.extend_from_slice(message);
+    out
+}
+
+struct Console {
+    child: Child,
+    input: ChildStdin,
+    output: ChildStdout,
+    /// Its first message, read before the workspace was verified again.
+    first: Vec<u8>,
+    uuid: String,
+}
+
+fn helper_closed(child: &mut Child) -> Closed {
+    match child.wait().ok().and_then(|status| status.code()) {
+        Some(75) => Closed::ConsoleBusy,
+        _ => Closed::Unavailable,
+    }
+}
+
+fn open(
+    start: &Start,
+    instance: &str,
+    probe: impl Fn(&Start, &str) -> Result<String, Closed>,
+    helper: impl FnOnce() -> Command,
+) -> Result<Console, Closed> {
     // A stalled broker or nft probe must never hold the lifecycle lock.
-    crate::panic::allow_operations().map_err(|_| Closed::Frozen)?;
-    let input_lock = if command.input.is_empty() {
-        None
-    } else {
-        Some(
-            crate::workspace::operation_lock_within(Duration::from_millis(250))
-                .map_err(|_| Closed::Busy)?,
-        )
+    crate::panic::allow_operations().map_err(|_| refused())?;
+    let _lock = crate::workspace::operation_lock_within(Duration::from_secs(2))
+        .map_err(|_| Closed::Busy)?;
+    let uuid = probe(start, instance)?;
+    let mut child = helper()
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| Closed::Unavailable)?;
+    let (Some(input), Some(mut output)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Closed::Unavailable);
     };
-    let instance = if command.windows {
-        command.name.clone()
-    } else {
-        format!("ws-{}", command.name)
+    // The helper gives up by itself when the console does not answer.
+    let Some(first) = message(&mut output) else {
+        return Err(helper_closed(&mut child));
     };
-    let uuid = probe(command, &instance)?;
-    let active = session.get_or_insert_with(|| Session {
-        id: command.session.clone(),
-        uuid: uuid.clone(),
-        last_capture: None,
-        frame_digest: String::new(),
-        size: (0, 0),
-        native: (0, 0),
+    // A lifecycle operation outside VegetableOS can replace a VM while the helper connects.
+    let checked = probe(start, instance).and_then(|now| {
+        if now == uuid {
+            Ok(())
+        } else {
+            Err(Closed::Stopped)
+        }
     });
-    if active.uuid != uuid {
-        return Err(Closed::Stopped);
+    if let Err(reason) = checked {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(reason);
     }
-    if !command.input.is_empty() {
-        crate::panic::allow_narrowing().map_err(|_| Closed::Frozen)?;
-        let (width, height) = active.size;
-        if width != 0
-            && height != 0
-            && !command.input.iter().any(
-                |event| matches!(event, Input::Click { x, y, .. } if *x >= width || *y >= height),
-            )
-        {
-            // Windows sends relative motion, which is already in guest units.
-            for event in &mut command.input {
-                if let Input::Click { x, y, .. } = event {
-                    *x = native_coordinate(*x, width, active.native.0);
-                    *y = native_coordinate(*y, height, active.native.1);
-                }
+    Ok(Console {
+        child,
+        input,
+        output,
+        first,
+        uuid,
+    })
+}
+
+/// What the parts of one session tell each other.
+struct Shared {
+    over: AtomicBool,
+    reason: Mutex<Option<Closed>>,
+    child: Mutex<Child>,
+    upload: Mutex<Option<veg_node::long_request::Upload<crate::telemetry::Stream>>>,
+    clipboard: AtomicBool,
+}
+
+impl Shared {
+    fn stop(&self, reason: Option<Closed>) {
+        if let Ok(mut current) = self.reason.lock() {
+            *current = current.or(reason);
+        }
+        self.over.store(true, Ordering::Relaxed);
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.kill();
+        }
+    }
+    fn send(&self, framed: &[u8]) -> Result<(), String> {
+        self.upload
+            .lock()
+            .map_err(|_| "desktop upload")?
+            .as_mut()
+            .ok_or("desktop closed")?
+            .send(framed)
+    }
+}
+
+fn take_input(shared: &Shared, input: impl Read, mut console: ChildStdin) {
+    let mut lines = BufReader::new(input);
+    loop {
+        let mut line = String::new();
+        let limit = u64::try_from(MAX_INPUT).unwrap_or(u64::MAX);
+        match lines.by_ref().take(limit).read_line(&mut line) {
+            Ok(1..) => {}
+            _ => break,
+        }
+        if shared.over.load(Ordering::Relaxed) {
+            break;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        if crate::panic::allow_narrowing().is_err() {
+            return shared.stop(Some(Closed::Frozen));
+        }
+        let Some(line) = Input::line(line.trim_end()) else {
+            break;
+        };
+        if console.write_all(line.as_bytes()).is_err() {
+            break;
+        }
+    }
+    // The end of its input makes the helper let go of every key before it leaves.
+    drop(console);
+    std::thread::sleep(Duration::from_millis(700));
+    shared.stop(None);
+}
+
+/// Checks the workspace while it is on screen, and brings the clipboard to Windows once.
+fn watch(shared: &Arc<Shared>, start: &Start, instance: &str, uuid: &str) {
+    let began = Instant::now();
+    let mut prepared = !start.windows;
+    while !shared.over.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_secs(1));
+        if crate::panic::allow_operations().is_err() {
+            return shared.stop(Some(refused()));
+        }
+        match running_uuid(start, instance) {
+            Ok(now) if now == uuid => {}
+            Ok(_) => return shared.stop(Some(Closed::Stopped)),
+            Err(reason @ (Closed::Frozen | Closed::Stopped)) => return shared.stop(Some(reason)),
+            // Incus can be slow for a moment. The console connection still belongs to this VM.
+            Err(_) => {}
+        }
+        if !prepared && began.elapsed() >= AGENT_PATIENCE {
+            prepared = true;
+            if !shared.clipboard.load(Ordering::Relaxed) {
+                let (shared, start) = (Arc::clone(shared), start.clone());
+                let (instance, uuid) = (instance.to_owned(), uuid.to_owned());
+                std::thread::spawn(move || prepare_clipboard(&shared, &start, &instance, &uuid));
             }
-            input(&instance, command.windows, &command.input)?;
         }
     }
-    drop(input_lock);
-    if !capture_due {
-        return Ok(Frame::Unchanged);
-    }
-    crate::panic::allow_narrowing().map_err(|_| Closed::Frozen)?;
-    let image = capture(&instance).map_err(|_| Closed::Unavailable)?;
-    // A lifecycle operation can replace a VM while Incus takes its screenshot.
-    // Verify the identity before the frame can leave this node.
-    if probe(command, &instance)? != active.uuid {
-        return Err(Closed::Stopped);
-    }
-    crate::panic::allow_narrowing().map_err(|_| Closed::Frozen)?;
-    active.last_capture = Some(Instant::now());
-    let Some(png) = image else {
-        active.frame_digest.clear();
-        active.size = (0, 0);
-        return Ok(Frame::TooLarge);
+}
+
+/// Installs the SPICE guest agent, which owns Windows' side of the clipboard and pointer.
+/// It goes on when the owner leaves; the next session then finds it done.
+fn prepare_clipboard(shared: &Shared, start: &Start, instance: &str, uuid: &str) {
+    static ONE: Mutex<()> = Mutex::new(());
+    const SCRIPT: &str = include_str!("../../../templates/windows-11/enable-clipboard.ps1");
+    let tell = |state: &str| {
+        let state = desktop::message(desktop::STATE, &serde_json::json!({ "setup": state }));
+        let _ = shared.send(&framed(&state));
     };
-    let digest = veg_common::identity::digest_hex(&png);
-    if active.frame_digest == digest {
-        return Ok(Frame::Unchanged);
+    tell("running");
+    // Another workspace, or an earlier session of this one, can be busy with it.
+    let _one = ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if shared.over.load(Ordering::Relaxed) || shared.clipboard.load(Ordering::Relaxed) {
+        return;
     }
-    // Validate the native IHDR before decoding. Small and unchanged captures
-    // never need to spawn the image helper.
-    let native =
-        desktop::png_size(png.get(..24).ok_or(Closed::Unavailable)?).ok_or(Closed::Unavailable)?;
-    let png = if png.len() > desktop::MAX_PNG {
-        let fitted = fit(&png)?;
-        if probe(command, &instance)? != active.uuid {
-            return Err(Closed::Stopped);
+    let done = (|| {
+        let (mut command, _hosts) = crate::browser_shell::windows_command(&start.name).ok()?;
+        // The command accepts only this VM's own host key, so a later one cannot get the script.
+        if running_uuid(start, instance).ok()? != uuid {
+            return None;
         }
-        crate::panic::allow_narrowing().map_err(|_| Closed::Frozen)?;
-        fitted
+        let mut child = command
+            .args([
+                "powershell.exe",
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "\"& ([scriptblock]::Create([Console]::In.ReadToEnd()))\"",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let sent = child
+            .stdin
+            .take()
+            .is_some_and(|mut stdin| stdin.write_all(SCRIPT.as_bytes()).is_ok());
+        let deadline = Instant::now() + Duration::from_mins(10);
+        while sent && Instant::now() < deadline {
+            if let Some(status) = child.try_wait().ok()? {
+                return Some(status.success());
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        None
+    })();
+    tell(if done == Some(true) { "done" } else { "failed" });
+}
+
+fn session(start: &Start) -> Result<(), String> {
+    let route = |end: &str| format!("desktop/{}/{end}", start.session);
+    let mut upload = crate::telemetry::upload(&route("screen"))?;
+    let instance = if start.windows {
+        start.name.clone()
     } else {
-        png
+        format!("ws-{}", start.name)
     };
-    active.size = desktop::png_size(&png).ok_or(Closed::Unavailable)?;
-    active.native = native;
-    active.frame_digest = digest;
-    Ok(Frame::Png(openssl::base64::encode_block(&png)))
+    let console = open(start, &instance, running_uuid, || {
+        let mut command = Command::new("/usr/bin/python3");
+        command.args([
+            "-I",
+            HELPER,
+            if start.windows { "windows" } else { "ubuntu" },
+            &instance,
+        ]);
+        command
+    });
+    let mut console = match console {
+        Ok(console) => console,
+        Err(reason) => {
+            upload.send(&framed(&desktop::closed(Some(reason))))?;
+            upload.finish();
+            return Ok(());
+        }
+    };
+    let input = match crate::telemetry::listen(&route("input"), Duration::from_secs(15)) {
+        Ok(input) => input,
+        Err(error) => {
+            let _ = console.child.kill();
+            let _ = console.child.wait();
+            return Err(error);
+        }
+    };
+    let shared = Arc::new(Shared {
+        over: AtomicBool::new(false),
+        reason: Mutex::new(None),
+        child: Mutex::new(console.child),
+        upload: Mutex::new(Some(upload)),
+        clipboard: AtomicBool::new(false),
+    });
+    std::thread::scope(|scope| {
+        scope.spawn(|| take_input(&shared, input, console.input));
+        scope.spawn(|| watch(&shared, start, &instance, &console.uuid));
+        let mut next = Some(console.first);
+        while let Some(message) = next {
+            if message[4] == desktop::STATE
+                && serde_json::from_slice::<serde_json::Value>(&message[5..])
+                    .is_ok_and(|state| state["clipboard"] == true)
+            {
+                shared.clipboard.store(true, Ordering::Relaxed);
+            }
+            // Nothing leaves a frozen machine.
+            if crate::panic::allow_narrowing().is_err() {
+                shared.stop(Some(Closed::Frozen));
+                break;
+            }
+            if shared.send(&message).is_err() {
+                break;
+            }
+            next = self::message(&mut console.output);
+        }
+        shared.stop(None);
+        let ended = shared
+            .child
+            .lock()
+            .map_or(Closed::Unavailable, |mut child| helper_closed(&mut child));
+        let reason = shared.reason.lock().ok().and_then(|reason| *reason);
+        if let Some(mut upload) = shared.upload.lock().ok().and_then(|mut u| u.take()) {
+            let _ = upload.send(&framed(&desktop::closed(Some(reason.unwrap_or(ended)))));
+            upload.finish();
+        }
+    });
+    Ok(())
 }
 
 pub(crate) fn serve() {
-    let mut session: Option<Session> = None;
-    let mut report = Report::default();
     loop {
-        let reply = crate::telemetry::send("desktop", &serde_json::json!(report))
-            .ok()
-            .and_then(|value| serde_json::from_value::<desktop::Command>(value).ok())
-            .filter(|command| {
-                veg_common::install_config::fleet::valid_hex(&command.session, 24)
-                    && crate::workspace::validate_name(&command.name).is_ok()
-                    && command.input.len() <= desktop::MAX_INPUT
-                    && command.input.iter().all(Input::valid)
-            });
-        report = if let Some(mut command) = reply {
-            if session
-                .as_ref()
-                .is_some_and(|active| active.id != command.session)
-            {
-                session = None;
-            }
-            let (frame, frame_too_large, closed) = match step(
-                &mut command,
-                &mut session,
-                running_uuid,
-                crate::incus::console_image,
-                fit_frame,
-            ) {
-                Ok(Frame::Unchanged) => (None, false, None),
-                Ok(Frame::Png(png)) => (Some(png), false, None),
-                Ok(Frame::TooLarge) => (None, true, None),
-                Err(reason) => {
-                    session = None;
-                    (None, false, Some(reason))
+        // The hub answers when the owner opens a desktop here, and otherwise after a while.
+        match crate::telemetry::ask("desktop", Duration::from_secs(40)) {
+            Ok(serde_json::Value::Null) => {}
+            Ok(value) => {
+                let start = serde_json::from_value::<Start>(value).ok().filter(|start| {
+                    veg_common::install_config::fleet::valid_hex(&start.session, 24)
+                        && crate::workspace::validate_name(&start.name).is_ok()
+                });
+                if start.is_none_or(|start| session(&start).is_err()) {
+                    std::thread::sleep(Duration::from_secs(1));
                 }
-            };
-            Report {
-                session: Some(command.session),
-                frame,
-                frame_too_large,
-                closed,
             }
-        } else {
-            session = None;
-            Report::default()
-        };
-        std::thread::sleep(if report.session.is_some() {
-            Duration::from_millis(240)
-        } else {
-            Duration::from_secs(2)
-        });
+            // The hub is away, or older than this machine.
+            Err(_) => std::thread::sleep(Duration::from_secs(2)),
+        }
     }
 }
 
-#[test]
-fn captures_without_blocking_lifecycle_and_discards_frames_after_replacement() {
-    let root = tempfile::tempdir().unwrap();
-    crate::panic::TEST_ROOT.with(|p| *p.borrow_mut() = Some(root.path().into()));
-    let mut command = desktop::Command {
-        session: "session".into(),
-        name: "demo".into(),
-        windows: false,
-        input: Vec::new(),
-    };
-    let replaced = std::cell::Cell::new(false);
-    let mut session = None;
-    let mut acquired = false;
-    let result = step(
-        &mut command,
-        &mut session,
-        |_, _| Ok(if replaced.get() { "next" } else { "original" }.into()),
-        |_| {
-            acquired = crate::workspace::operation_lock().is_ok();
-            replaced.set(true);
-            Ok(Some(
-                b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01".to_vec(),
-            ))
-        },
-        |_| panic!("replaced VM"),
-    );
-    crate::panic::TEST_ROOT.with(|p| *p.borrow_mut() = None);
-    assert!(acquired);
-    assert!(matches!(result, Err(Closed::Stopped)));
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[test]
-fn windows_relay_fits_only_changed_large_frames_and_rechecks_identity() {
-    let root = tempfile::tempdir().unwrap();
-    crate::panic::TEST_ROOT.with(|p| *p.borrow_mut() = Some(root.path().into()));
-    let mut command = desktop::Command {
-        session: "test".into(),
-        name: "desktop".into(),
-        windows: true,
-        input: vec![],
-    };
-    let mut session = None;
-    let small = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x07\x80\0\0\x04\x38";
-    let mut large = small.to_vec();
-    large[16..].copy_from_slice(b"\0\0\x0f\x00\0\0\x08\x70");
-    large.resize(desktop::MAX_PNG + 1, 0);
-    let uuid = std::cell::Cell::new("one");
-    let probe = |_: &desktop::Command, _: &str| Ok(uuid.get().to_owned());
-    let result = step(
-        &mut command,
-        &mut session,
-        probe,
-        |_| Ok(Some(large.clone())),
-        |_| Ok(small.to_vec()),
-    );
-    assert!(matches!(result, Ok(Frame::Png(s)) if s == openssl::base64::encode_block(small)));
-    let active = session.as_mut().unwrap();
-    assert_eq!(active.native, (3840, 2160));
-    assert_eq!(active.size, (1920, 1080));
-    active.last_capture = None;
-    let result = step(
-        &mut command,
-        &mut session,
-        probe,
-        |_| Ok(Some(large.clone())),
-        |_| panic!("unchanged"),
-    );
-    assert!(matches!(result, Ok(Frame::Unchanged)));
-    session.as_mut().unwrap().last_capture = None;
-    let result = step(
-        &mut command,
-        &mut session,
-        probe,
-        |_| Ok(Some(small.to_vec())),
-        |_| panic!("already fits"),
-    );
-    assert!(matches!(result, Ok(Frame::Png(_))));
-    session.as_mut().unwrap().last_capture = None;
-    let result = step(
-        &mut command,
-        &mut session,
-        probe,
-        |_| Ok(Some(large)),
-        |_| {
-            uuid.set("two");
-            Ok(small.to_vec())
-        },
-    );
-    crate::panic::TEST_ROOT.with(|p| *p.borrow_mut() = None);
-    assert!(matches!(result, Err(Closed::Stopped)));
-}
+    fn helper(script: &str) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]);
+        command
+    }
+    fn start() -> Start {
+        Start {
+            session: "ab".repeat(24),
+            name: "demo".into(),
+            windows: true,
+        }
+    }
+    fn within<T>(test: impl FnOnce() -> T) -> T {
+        let root = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|p| *p.borrow_mut() = Some(root.path().into()));
+        let out = test();
+        crate::panic::TEST_ROOT.with(|p| *p.borrow_mut() = None);
+        out
+    }
 
-#[test]
-fn scaled_clicks_cover_the_native_desktop() {
-    assert_eq!(native_coordinate(0, 1920, 3840), 0);
-    assert_eq!(native_coordinate(1919, 1920, 3840), 3839);
-    assert_eq!(native_coordinate(1079, 1080, 2160), 2159);
-    assert_eq!(native_coordinate(500, 1001, 2001), 1000);
-    assert_eq!(native_coordinate(0, 1, 1), 0);
-    for x in 0..4096 {
-        assert_eq!(native_coordinate(x, 4096, 4096), x);
+    #[test]
+    fn a_vm_replaced_while_connecting_shows_nothing() {
+        within(|| {
+            let calls = std::cell::Cell::new(0);
+            let probe = |_: &Start, _: &str| {
+                calls.set(calls.get() + 1);
+                Ok(if calls.get() == 1 { "one" } else { "two" }.to_owned())
+            };
+            let console = open(&start(), "demo", probe, || {
+                helper(r"printf '\000\000\000\001\004'; exec sleep 30")
+            });
+            assert!(matches!(console, Err(Closed::Stopped)));
+        });
+    }
+
+    #[test]
+    fn a_console_in_use_is_reported_and_a_verified_one_opens() {
+        within(|| {
+            let probe = |_: &Start, _: &str| Ok("one".to_owned());
+            assert!(matches!(
+                open(&start(), "demo", probe, || helper("exit 75")),
+                Err(Closed::ConsoleBusy)
+            ));
+            let mut console = open(&start(), "demo", probe, || {
+                helper(r"printf '\000\000\000\002\004x\000\000\000\001\004'")
+            })
+            .ok()
+            .unwrap();
+            assert_eq!(console.first, b"\0\0\0\x02\x04x");
+            assert_eq!(message(&mut console.output).unwrap(), b"\0\0\0\x01\x04");
+            assert!(message(&mut console.output).is_none());
+            let _ = console.child.wait();
+        });
+    }
+
+    #[test]
+    fn oversized_messages_end_the_session() {
+        assert!(message(&mut &b"\xff\xff\xff\xffabc"[..]).is_none());
+        assert!(message(&mut &b"\0\0\0\0"[..]).is_none());
     }
 }

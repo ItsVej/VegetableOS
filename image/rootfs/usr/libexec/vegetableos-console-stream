@@ -1,0 +1,770 @@
+#!/usr/bin/python3 -I
+"""Carry one workspace VM console: changed screen areas out; keys, pointer and clipboard in.
+
+Usage: vegetableos-console-stream ubuntu|windows INSTANCE
+
+The node verifies the workspace, its VM type and its running state before and after
+it starts this helper. The helper connects only to Incus's local SPICE socket,
+/run/incus/INSTANCE/qemu.spice, and never listens or uses the network. It holds that
+one connection until stdin closes, so it can never reach a VM that replaced this one.
+
+stdout carries messages: a big-endian u32 length, a type byte and the payload.
+  1  JSON state: {"absolute": bool, "clipboard": bool}, and {"copied": true} when the guest
+     copied anything, text or not
+  2  a frame: u32 number, u16 width, u16 height, then areas of u16 x, u16 y,
+     u32 length and a WebP image. The areas are painted in order.
+  3  text the guest copied, UTF-8
+  4  nothing: the console is still there
+stdin carries one JSON object per line:
+  {"t":"key","code":30,"down":true}     PC XT set 1; an E0-prefixed key is 0x100 | code
+  {"t":"point","x":1,"y":2,"buttons":1} absolute, in framebuffer pixels
+  {"t":"move","dx":1,"dy":2,"buttons":0} relative, for a guest without an absolute pointer
+  {"t":"wheel","up":true}
+  {"t":"clip","text":"..."}             offered to the guest as its clipboard
+  {"t":"ack","frame":7}                 the owner's browser has painted this frame
+  {"t":"release"}                       let go of every key and button
+buttons is a mask: 1 left, 2 middle, 4 right.
+
+Frames wait for acknowledgements, so a slow connection gets fewer and rougher frames
+of the current screen instead of a queue of old ones. Areas that were sent rough are
+sent again without loss once the screen is quiet.
+
+The exit status reports the outcome:
+  0  stdin closed
+  64 invalid arguments
+  65 invalid input
+  69 console unavailable or closed
+  75 another console client is connected; nothing was sent
+  70 internal failure
+stderr carries at most one generic line and never input or clipboard contents.
+"""
+
+import collections
+import ctypes
+import io
+import json
+import os
+import queue
+import signal
+import stat
+import struct
+import sys
+import threading
+import time
+
+EX_OK, EX_USAGE, EX_DATAERR, EX_UNAVAILABLE, EX_SOFTWARE, EX_TEMPFAIL = 0, 64, 65, 69, 70, 75
+RUN_ROOT = "/run/incus"
+SOCKET_NAME = "qemu.spice"
+MAX_LINE = 4 << 20  # JSON may write one clipboard character as six
+MAX_CLIPBOARD = 512 << 10
+MAX_SIDE = 4096
+START_DEADLINE = 8.0
+MOUSE_MODE_CLIENT = 2
+UTF8_TEXT = 1  # VD_AGENT_CLIPBOARD_UTF8_TEXT
+BUTTONS = {1: 1, 2: 2, 3: 4}  # SPICE button: its bit in the mask
+# spice-glib surface formats: Pillow raw mode.
+FORMATS = {16: "BGR;15", 80: "BGR;16", 32: "BGRX", 96: "BGRX"}
+
+TILE = 64
+FRAME_GAP = 1 / 30
+PIECE = (16, 4)  # tiles
+MAX_PART = 96 * 1024
+QUIET = 0.35  # before rough areas are sharpened
+MAX_FLIGHT = 8  # frames
+STATE, FRAME, CLIP, ALIVE = 1, 2, 3, 4
+
+
+class Failure(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def fail(status, message):
+    raise Failure(status, message)
+
+
+def valid_label(text):
+    return (
+        1 <= len(text) <= 40
+        and "a" <= text[0] <= "z"
+        and (text[-1].isascii() and (text[-1].islower() or text[-1].isdigit()))
+        and all(c.isascii() and (c.islower() or c.isdigit() or c == "-") for c in text)
+    )
+
+
+def instance_name(argv):
+    if len(argv) != 3:
+        fail(EX_USAGE, "usage: vegetableos-console-stream ubuntu|windows INSTANCE")
+    kind, name = argv[1], argv[2]
+    if kind == "ubuntu":
+        ok = name.startswith("ws-") and valid_label(name[3:])
+    elif kind == "windows":
+        ok = valid_label(name) and not name.startswith("ws-")
+    else:
+        ok = False
+    if not ok:
+        fail(EX_USAGE, "invalid workspace kind or instance name")
+    return name
+
+
+def socket_path(name):
+    """Validate /run/incus/NAME/qemu.spice without following links; return a stable path."""
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        root = os.open(RUN_ROOT, flags)
+        st = os.fstat(root)
+        if st.st_uid != 0 or st.st_mode & 0o022:
+            fail(EX_UNAVAILABLE, "unsafe Incus runtime directory")
+        instance = os.open(name, flags, dir_fd=root)
+        os.close(root)
+        st = os.fstat(instance)
+        if st.st_mode & 0o002:
+            fail(EX_UNAVAILABLE, "unsafe instance runtime directory")
+        st = os.stat(SOCKET_NAME, dir_fd=instance, follow_symlinks=False)
+    except OSError:
+        fail(EX_UNAVAILABLE, "console socket unavailable")
+    if not stat.S_ISSOCK(st.st_mode):
+        fail(EX_UNAVAILABLE, "console socket unavailable")
+    # Connect through the verified directory descriptor so a later rename cannot redirect us.
+    return instance, f"/proc/self/fd/{instance}/{SOCKET_NAME}"
+
+
+def console_busy(name):
+    """True when QEMU already holds an accepted connection on this socket.
+
+    SPICE admits one client: a new connection silently drops the owner's console.
+    Accepted server sockets carry the listener's path in /proc/net/unix. Without
+    QEMU's listener in view (another network namespace) the check cannot work,
+    so it fails closed.
+    """
+    path = f"{RUN_ROOT}/{name}/{SOCKET_NAME}"
+    listening = connected = False
+    try:
+        with open("/proc/net/unix", encoding="utf-8", errors="replace") as table:
+            next(table, None)
+            for line in table:
+                fields = line.split(None, 7)
+                if len(fields) == 8 and fields[7].rstrip("\n") == path:
+                    listening |= fields[5] == "01"
+                    connected |= fields[5] == "03"
+    except OSError:
+        listening = False
+    if not listening:
+        fail(EX_UNAVAILABLE, "cannot inspect console clients")
+    return connected
+
+
+def connect_fd(path):
+    import socket
+
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
+    try:
+        sock.settimeout(1.0)
+        sock.connect(path)
+        sock.setblocking(True)
+    except OSError:
+        sock.close()
+        fail(EX_UNAVAILABLE, "cannot connect to the console")
+    return sock.detach()
+
+
+def minimal_environment():
+    # GLib, GIO and spice-glib read debug, module and plugin paths from the environment.
+    os.environ.clear()
+    # The console channels use no GStreamer plugins. Avoid scanning or caching them.
+    os.environ.update({"PATH": "/usr/bin:/usr/sbin", "LANG": "C.UTF-8", "GST_REGISTRY_DISABLE": "yes"})
+
+
+class Pace:
+    """What the connection to the browser can carry, learned from its acknowledgements."""
+
+    def __init__(self):
+        self.flight = {}
+        self.delivered = 0
+        self.trips = collections.deque(maxlen=40)
+        self.rates = collections.deque(maxlen=12)
+        self.quality = 50
+
+    def trip(self, unknown):
+        """The distance alone, seen on frames too small to say anything about capacity."""
+        return min(self.trips, default=unknown)
+
+    @property
+    def rate(self):
+        return max(self.rates, default=250_000)  # bytes per second
+
+    def sent(self, number, size, now):
+        self.flight[number] = (now, size, self.delivered)
+
+    def acked(self, number, now):
+        """A number that was never sent, or already acknowledged, says nothing."""
+        entry = self.flight.pop(number, None)
+        if entry is None:
+            return
+        when, size, before = entry
+        self.delivered += size
+        took = max(now - when, 0.001)
+        if size < 8192:
+            self.trips.append(took)
+        else:
+            self.rates.append((self.delivered - before) / max(took - 0.8 * self.trip(0), took / 5))
+
+    def ready(self):
+        waiting = sum(size for _, size, _ in self.flight.values())
+        return len(self.flight) < MAX_FLIGHT and waiting < max(32_768, self.rate * (self.trip(0.1) + 0.1))
+
+    def encoded(self, size):
+        """Aim for a large change that takes about an eighth of a second to arrive."""
+        share = size / (self.rate / 8)
+        if share > 1.5:
+            self.quality = max(25, self.quality - 12)
+        elif share < 0.7:
+            self.quality = min(75, self.quality + 6)
+
+
+def rectangles(tiles):
+    """Cover the tiles with few rectangles: runs in a row, joined with equal runs below."""
+    runs, done = {}, []
+    for y in sorted({y for _, y in tiles}):
+        columns = sorted(x for x, row in tiles if row == y)
+        current, start, previous = {}, columns[0], columns[0]
+        for x in [*columns[1:], None]:
+            if x is not None and x == previous + 1:
+                previous = x
+                continue
+            current[start, previous + 1] = runs.pop((start, previous + 1), y)
+            start = previous = x
+        done += [(left, top, right, y) for (left, right), top in runs.items()]
+        runs = current
+        if not any(row == y + 1 for _, row in tiles):
+            done += [(left, top, right, y + 1) for (left, right), top in runs.items()]
+            runs = {}
+    # Small enough that one image never holds back what comes after it on a slow connection.
+    return [
+        (x, y, min(x + PIECE[0], right), min(y + PIECE[1], bottom))
+        for left, top, right, bottom in done
+        for y in range(top, bottom, PIECE[1])
+        for x in range(left, right, PIECE[0])
+    ]
+
+
+class Screen:
+    """What the browser shows, and the images that bring it up to date. Used by one thread."""
+
+    def __init__(self, image_module, chops, pace):
+        self.image, self.chops, self.pace = image_module, chops, pace
+        self.shown = None
+        self.rough = set()
+        self.blurred = 0.0  # when a rough area last went out
+
+    def webp(self, picture, **options):
+        out = io.BytesIO()
+        picture.save(out, "WEBP", method=0, **options)
+        return out.getvalue()
+
+    def exact(self, picture):
+        """Text and flat colour are smallest without loss; a photograph is not."""
+        data = self.webp(picture, lossless=True, quality=0)
+        if len(data) <= picture.width * picture.height // 3:
+            return data
+        return self.webp(picture, quality=90)
+
+    def areas(self, tiles, quality):
+        width, height = self.shown.size
+        out, size = [], 0
+        for left, top, right, bottom in rectangles(tiles):
+            x, y = left * TILE, top * TILE
+            picture = self.shown.crop((x, y, min(right * TILE, width), min(bottom * TILE, height)))
+            data = self.exact(picture) if quality is None else self.webp(picture, quality=quality)
+            size += len(data)
+            out.append(struct.pack(">HHI", x, y, len(data)) + data)
+        return out, size
+
+    def update(self, picture, top, tiles):
+        """The rows from `top` as the guest has them now; `tiles` are those it touched."""
+        width = self.shown.size[0]
+        bottom = top + picture.height
+        difference = self.chops.difference(self.shown.crop((0, top, width, bottom)), picture)
+        changed = {
+            (x, y) for x, y in tiles
+            if difference.crop((x * TILE, y * TILE - top, min((x + 1) * TILE, width),
+                                min((y + 1) * TILE, bottom) - top)).getbbox()
+        }
+        if not changed:
+            return []
+        self.shown.paste(picture, (0, top))
+        if len(changed) <= 6:
+            self.rough -= changed
+            return self.areas(changed, None)[0]
+        out, size = self.areas(changed, self.pace.quality)
+        self.rough |= changed
+        self.blurred = time.monotonic()
+        if len(changed) >= 64:
+            self.pace.encoded(size)
+        return out
+
+    def sharpen(self):
+        """A share of the rough areas, small enough not to delay what the owner does next."""
+        count = max(4, min(64, int(self.pace.rate * 0.15 / 1200)))
+        tiles = set(sorted(self.rough, key=lambda tile: (tile[1], tile[0]))[:count])
+        self.rough -= tiles
+        return self.areas(tiles, None)[0]
+
+
+def guarded(callback):
+    """A failing GLib callback ends the session (releasing input) instead of stalling it."""
+
+    def run(self, *args):
+        try:
+            return callback(self, *args)
+        except Exception:
+            try:
+                self.finish(EX_SOFTWARE)
+            except Exception:
+                os._exit(EX_SOFTWARE)
+            return False
+
+    return run
+
+
+class Console:
+    def __init__(self, spice, glib, unix, gobject, pillow, path, windows):
+        self.spice, self.glib, self.unix = spice, glib, unix
+        self.path, self.windows = path, windows
+        self.image, chops = pillow
+        # Session.connect and Channel.connect are SPICE methods; signals need GObject's.
+        self.on = gobject.Object.connect
+        self.status = None
+        self.main = self.inputs = self.display = None
+        self.opened, self.connected = set(), set()
+        self.state = None
+        self.pressed, self.buttons = [], 0
+        self.pending, self.waiting, self.partial = collections.deque(), False, b""
+        self.offered = ""
+        self.surface = None  # width, height, stride, raw mode, address
+        self.dirty, self.fresh = set(), False
+        self.last_frame = 0.0
+        self.number, self.working, self.timer, self.due = 0, False, None, 0.0
+        self.pace = Pace()
+        self.screen = Screen(self.image, chops, self.pace)
+        self.jobs, self.out = queue.SimpleQueue(), queue.SimpleQueue()
+        self.latest, self.latest_lock = {}, threading.Lock()
+        self.loop = glib.MainLoop()
+        self.session = spice.Session()
+        for name in "enable-audio", "enable-smartcard", "enable-usbredir":
+            self.session.set_property(name, False)
+        self.on(self.session, "channel-new", self.channel_new)
+
+    def run(self):
+        main_fd = connect_fd(self.path)
+        if not self.session.open_fd(main_fd):
+            os.close(main_fd)
+            fail(EX_UNAVAILABLE, "cannot open the console session")
+        os.set_blocking(0, False)
+        flags = self.glib.IOCondition
+        self.unix.fd_add_full(self.glib.PRIORITY_DEFAULT, 0, flags.IN | flags.HUP | flags.ERR, self.readable)
+        self.unix.signal_add(self.glib.PRIORITY_HIGH, signal.SIGTERM, self.finish, EX_OK)
+        self.glib.timeout_add(int(START_DEADLINE * 1000), self.expire)
+        self.glib.timeout_add(5000, self.alive)
+        for target in self.encode, self.write:
+            threading.Thread(target=target, daemon=True).start()
+        self.loop.run()
+        return self.status
+
+    # Channels
+
+    @guarded
+    def channel_new(self, _session, channel):
+        spice = self.spice
+        if isinstance(channel, spice.MainChannel):
+            self.main = channel
+            channel.set_property("max-clipboard", MAX_CLIPBOARD)
+            for name in "notify::mouse-mode", "notify::agent-connected":
+                self.on(channel, name, self.report)
+            self.on(channel, "main-clipboard-selection-grab", self.guest_copied)
+            self.on(channel, "main-clipboard-selection", self.guest_text)
+            self.on(channel, "main-clipboard-selection-request", self.guest_pastes)
+        elif isinstance(channel, spice.InputsChannel) and self.inputs is None:
+            self.inputs = channel
+        elif isinstance(channel, spice.DisplayChannel) and self.display is None:
+            self.display = channel
+            self.on(channel, "display-primary-create", self.surface_created)
+            self.on(channel, "display-primary-destroy", self.surface_gone)
+            self.on(channel, "display-invalidate", self.invalidated)
+        else:
+            return  # Cursor, audio, USB, smartcard and folder channels never get a socket.
+        self.on(channel, "channel-event", self.channel_event)
+        if channel is not self.main:
+            # spice-glib may request the fd before announcing the channel; supply it either way.
+            self.on(channel, "open-fd", self.open_channel)
+            self.glib.idle_add(self.open_channel, channel, False)
+
+    @guarded
+    def open_channel(self, channel, _tls):
+        if channel in self.connected or self.status is not None:
+            return False
+        self.connected.add(channel)
+        try:
+            fd = connect_fd(self.path)
+        except Failure as error:
+            self.finish(error.status)
+            return False
+        if not channel.open_fd(fd):
+            os.close(fd)
+            self.finish(EX_UNAVAILABLE)
+        return False
+
+    @guarded
+    def channel_event(self, channel, event):
+        if self.status is not None:
+            return
+        if event == self.spice.ChannelEvent.OPENED:
+            self.opened.add(channel)
+            if channel is self.main:
+                channel.request_mouse_mode(MOUSE_MODE_CLIENT)
+            self.report()
+            self.deliver()
+        elif event != self.spice.ChannelEvent.NONE:
+            self.finish(EX_UNAVAILABLE)
+
+    def ready(self):
+        return {self.main, self.inputs, self.display} <= self.opened
+
+    @guarded
+    def report(self, *_):
+        if not self.ready():
+            return
+        absolute = self.main.get_property("mouse-mode") == MOUSE_MODE_CLIENT
+        agent = bool(self.main.get_property("agent-connected"))
+        if agent and not absolute:
+            self.main.request_mouse_mode(MOUSE_MODE_CLIENT)
+        if self.state != (absolute, agent):
+            self.state = (absolute, agent)
+            self.tell(STATE, {"absolute": absolute, "clipboard": agent})
+
+    @guarded
+    def alive(self):
+        self.tell(ALIVE, b"")
+        return self.status is None
+
+    @guarded
+    def expire(self):
+        if not self.ready():
+            self.finish(EX_UNAVAILABLE)
+        return False
+
+    # Screen
+
+    @guarded
+    def surface_created(self, _channel, form, width, height, stride, _shmid, data):
+        mode = FORMATS.get(int(form))
+        if mode is None or not data or not (0 < width <= MAX_SIDE and 0 < height <= MAX_SIDE) or stride <= 0:
+            self.surface = None
+            return
+        self.surface = (width, height, stride, mode, int(data))
+        self.fresh = True
+        self.touch(0, 0, width, height)
+
+    @guarded
+    def surface_gone(self, _channel):
+        self.surface = None
+        self.dirty.clear()
+
+    @guarded
+    def invalidated(self, _channel, x, y, width, height):
+        self.touch(x, y, width, height)
+
+    def touch(self, x, y, width, height):
+        if self.surface is None:
+            return
+        right, bottom = min(x + width, self.surface[0]), min(y + height, self.surface[1])
+        x, y = max(x, 0), max(y, 0)
+        if x >= right or y >= bottom:
+            return
+        self.dirty.update(
+            (column, row)
+            for row in range(y // TILE, (bottom - 1) // TILE + 1)
+            for column in range(x // TILE, (right - 1) // TILE + 1)
+        )
+        self.schedule(0)
+
+    def schedule(self, delay):
+        due = time.monotonic() + delay
+        if self.timer is not None:
+            if self.due <= due:
+                return
+            # A change must not wait for the moment planned to sharpen the last one.
+            self.glib.source_remove(self.timer)
+        self.due = due
+        self.timer = self.glib.timeout_add(max(1, int(delay * 1000)), self.pump)
+
+    @guarded
+    def pump(self):
+        """Hand the current state of what changed to the encoder, when the browser keeps up."""
+        self.timer = None
+        if self.status is not None or self.working or self.surface is None or not self.pace.ready():
+            return False
+        now = time.monotonic()
+        if self.dirty:
+            if now - self.last_frame < FRAME_GAP:
+                self.schedule(FRAME_GAP - (now - self.last_frame))
+                return False
+            width, height, stride, mode, data = self.surface
+            tiles, self.dirty = self.dirty, set()
+            top = min(y for _, y in tiles) * TILE
+            bottom = min((max(y for _, y in tiles) + 1) * TILE, height)
+            # Copied here: spice-glib draws on this thread, the encoder reads on another.
+            rows = ctypes.string_at(data + top * stride, (bottom - top) * stride)
+            self.last_frame = now
+            self.working = True
+            fresh, self.fresh = self.fresh, False
+            self.jobs.put((fresh, (width, height), mode, stride, top, bottom - top, rows, tiles))
+        elif self.screen.rough:
+            if now - self.screen.blurred < QUIET:
+                self.schedule(QUIET - (now - self.screen.blurred))
+                return False
+            self.working = True
+            self.jobs.put(None)
+        return False
+
+    def encode(self):
+        try:
+            while True:
+                job = self.jobs.get()
+                if job is None:
+                    areas = self.screen.sharpen()
+                else:
+                    fresh, size, mode, stride, top, height, rows, tiles = job
+                    if fresh:
+                        # Not a colour a guest shows by itself, so that every tile counts as changed.
+                        self.screen.shown = self.image.new("RGB", size, (1, 254, 3))
+                        self.screen.rough.clear()
+                    picture = self.image.frombuffer("RGB", (size[0], height), rows, "raw", mode, stride, 1)
+                    areas = self.screen.update(picture, top, tiles)
+                self.glib.idle_add(self.encoded, areas, self.screen.shown.size)
+        except Exception:
+            self.glib.idle_add(self.finish, EX_SOFTWARE)
+
+    @guarded
+    def encoded(self, areas, size):
+        self.working = False
+        while areas:
+            # Each part is acknowledged by itself, so a large change shows progress.
+            part = areas.pop(0)
+            while areas and len(part) + len(areas[0]) <= MAX_PART:
+                part += areas.pop(0)
+            self.number += 1
+            payload = struct.pack(">IHH", self.number, *size) + part
+            self.pace.sent(self.number, len(payload), time.monotonic())
+            self.out.put((FRAME, payload))
+        self.schedule(0)
+        return False
+
+    def tell(self, kind, news):
+        """Only the latest news waits: a guest cannot fill memory while the browser is slow."""
+        with self.latest_lock:
+            waiting = self.latest.get(kind)
+            self.latest[kind] = {**(waiting or {}), **news} if kind == STATE else news
+        if waiting is None:
+            self.out.put((kind, None))
+
+    def write(self):
+        try:
+            while True:
+                kind, payload = self.out.get()
+                if payload is None:
+                    with self.latest_lock:
+                        payload = self.latest.pop(kind)
+                    if kind == STATE:
+                        payload = json.dumps(payload).encode()
+                data = memoryview(struct.pack(">IB", len(payload) + 1, kind) + payload)
+                while data:
+                    data = data[os.write(1, data):]
+        except OSError:
+            self.glib.idle_add(self.finish, EX_OK)
+
+    # Clipboard
+
+    @guarded
+    def guest_copied(self, _channel, selection, types, _count):
+        if selection != 0 or not types:
+            return False
+        # Also said of a picture or a file, which stays in the guest.
+        self.tell(STATE, {"copied": True})
+        if UTF8_TEXT in types:
+            self.main.clipboard_selection_request(selection, UTF8_TEXT)
+        return True
+
+    @guarded
+    def guest_text(self, _channel, selection, kind, data, _size):
+        if selection != 0 or kind != UTF8_TEXT or not data or len(data) > MAX_CLIPBOARD:
+            return
+        text = bytes(data).rstrip(b"\0").decode("utf-8", "replace")
+        if self.windows:
+            text = text.replace("\r\n", "\n")
+        self.tell(CLIP, text.encode())
+
+    @guarded
+    def guest_pastes(self, _channel, selection, kind):
+        if selection != 0 or kind != UTF8_TEXT:
+            return False
+        text = self.offered
+        if self.windows:
+            text = text.replace("\r\n", "\n").replace("\n", "\r\n")
+        self.main.clipboard_selection_notify(selection, UTF8_TEXT, text.encode())
+        return True
+
+    # Input
+
+    @guarded
+    def readable(self, _fd, _condition):
+        while True:
+            try:
+                chunk = os.read(0, 65536)
+            except BlockingIOError:
+                break
+            if not chunk:
+                self.finish(EX_OK)
+                return False
+            *lines, self.partial = (self.partial + chunk).split(b"\n")
+            if len(self.partial) > MAX_LINE:
+                self.finish(EX_DATAERR)
+                return False
+            for line in filter(None, lines):
+                try:
+                    event = json.loads(line)
+                    if event["t"] == "ack":
+                        self.pace.acked(int(event["frame"]), time.monotonic())
+                        self.schedule(0)
+                    else:
+                        self.pending.append(event)
+                except (ValueError, KeyError, TypeError):
+                    self.finish(EX_DATAERR)
+                    return False
+        self.deliver()
+        return self.status is None
+
+    @guarded
+    def resume(self):
+        self.waiting = False
+        self.deliver()
+        return False
+
+    @guarded
+    def deliver(self):
+        while self.pending and not self.waiting and self.status is None and self.ready():
+            event = self.pending.popleft()
+            kind = event["t"]
+            if kind == "key":
+                self.key(int(event["code"]), event["down"] is True)
+            elif kind == "point":
+                self.inputs.position(int(event["x"]), int(event["y"]), 0, self.buttons)
+                self.press(int(event["buttons"]))
+            elif kind == "move":
+                self.inputs.motion(int(event["dx"]), int(event["dy"]), self.buttons)
+                self.press(int(event["buttons"]))
+            elif kind == "wheel":
+                button = 4 if event["up"] is True else 5
+                self.inputs.button_press(button, self.buttons)
+                self.inputs.button_release(button, self.buttons)
+            elif kind == "release":
+                self.release_all()
+            elif kind == "clip" and self.main.get_property("agent-connected"):
+                self.offered = str(event["text"])
+                self.main.clipboard_selection_grab(0, [UTF8_TEXT])
+                # The offer and the paste shortcut travel separately; let the offer arrive first.
+                self.waiting = True
+                self.glib.timeout_add(120, self.resume)
+
+    def key(self, code, down):
+        if not (0x01 <= code <= 0x7F or 0x101 <= code <= 0x17F):
+            return
+        if down:
+            if code not in self.pressed:
+                self.pressed.append(code)
+            self.inputs.key_press(code)  # again while held: the guest's own repeat
+        elif code in self.pressed:
+            self.pressed.remove(code)
+            self.inputs.key_release(code)
+
+    def press(self, wanted):
+        for button, bit in BUTTONS.items():
+            if wanted & bit and not self.buttons & bit:
+                self.inputs.button_press(button, self.buttons)
+                self.buttons |= bit
+            elif self.buttons & bit and not wanted & bit:
+                self.buttons &= ~bit
+                self.inputs.button_release(button, self.buttons)
+
+    def release_all(self):
+        for code in reversed(self.pressed[:]):
+            self.key(code, False)
+        self.press(0)
+
+    # End
+
+    def finish(self, status):
+        """Release everything, drain the inputs channel, then disconnect."""
+        if self.status is not None:
+            return False
+        self.status = status
+        self.glib.timeout_add(300, self.close)  # a flush that never completes must not hang
+        if self.inputs in self.opened:
+            self.release_all()
+            self.inputs.flush_async(None, self.flushed, None)
+        else:
+            self.close()
+        return False
+
+    def flushed(self, channel, result, _data):
+        try:
+            channel.flush_finish(result)
+        except Exception:
+            pass
+        # Lets QEMU drain the inputs socket before the main channel closes.
+        self.glib.timeout_add(100, self.close)
+
+    def close(self):
+        if self.loop.is_running():
+            self.loop.quit()
+        return False
+
+
+def serve(name, windows):
+    instance_fd, path = socket_path(name)
+    if console_busy(name):
+        fail(EX_TEMPFAIL, "another console client is connected")
+    minimal_environment()
+    try:
+        import gi
+
+        gi.require_version("SpiceClientGLib", "2.0")
+        from gi.repository import GLib, GLibUnix, GObject, SpiceClientGLib
+        from PIL import Image, ImageChops
+    except (ImportError, ValueError):
+        fail(EX_SOFTWARE, "console libraries unavailable")
+    pillow = (Image, ImageChops)
+    status = Console(SpiceClientGLib, GLib, GLibUnix, GObject, pillow, path, windows).run()
+    os.close(instance_fd)
+    return status
+
+
+def main(argv):
+    try:
+        name = instance_name(argv)
+        status = serve(name, argv[1] == "windows")
+        if status not in (EX_OK, None):
+            print("vegetableos-console-stream: the console closed", file=sys.stderr)
+    except Failure as error:
+        status = error.status
+        print(f"vegetableos-console-stream: {error}", file=sys.stderr)
+    except Exception:
+        status = EX_SOFTWARE
+        print("vegetableos-console-stream: internal failure", file=sys.stderr)
+    sys.stderr.flush()
+    os._exit(status if status is not None else EX_SOFTWARE)
+
+
+if __name__ == "__main__":
+    main(sys.argv)

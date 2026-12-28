@@ -40,7 +40,7 @@ COPY templates/ubuntu-26.04/t3-provider-settings.py templates/ubuntu-26.04/t3-pr
 COPY templates/ubuntu-26.04/t3-connect.sh templates/ubuntu-26.04/t3-connect.sh
 COPY templates/ubuntu-26.04/t3-login.sh templates/ubuntu-26.04/t3-login.sh
 COPY templates/ubuntu-26.04/t3-service.env templates/ubuntu-26.04/t3-service.env
-COPY templates/windows-11/desktop-unattend.xml templates/windows-11/configure-network.ps1 templates/windows-11/finish-setup.ps1 templates/windows-11/connect-t3.ps1 templates/windows-11/tools.json templates/windows-11/
+COPY templates/windows-11/desktop-unattend.xml templates/windows-11/configure-network.ps1 templates/windows-11/finish-setup.ps1 templates/windows-11/connect-t3.ps1 templates/windows-11/enable-clipboard.ps1 templates/windows-11/tools.json templates/windows-11/
 COPY templates/windows-11/enable-context.ps1 templates/windows-11/install-context.ps1 templates/windows-11/sync-context.ps1 templates/windows-11/
 COPY templates/windows-11/install-tools.ps1 templates/windows-11/check-tools.ps1 templates/windows-11/sync-toolkit.ps1 templates/windows-11/tool-path.ps1 templates/windows-11/
 COPY templates/windows-11/prepare-toolkit.ps1 templates/windows-11/
@@ -135,7 +135,7 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
       qemu-kvm-core qemu-img edk2-ovmf swtpm xorriso \
       qemu-audio-spice qemu-char-spice qemu-device-display-virtio-gpu \
       qemu-device-display-virtio-vga qemu-device-usb-redirect \
-      # Canopy's console input helper is a local SPICE client on the Incus VM socket.
+      # Canopy's console helper is a local SPICE client on the Incus VM socket.
       spice-glib python3-gobject-base python3-pillow \
       tmux btop ripgrep fd-find bat eza fish fastfetch fzf zoxide atuin sudo shadow-utils \
       git-core openssl lvm2 e2fsprogs nftables podman openssh-server jq pciutils dracut-live systemd-boot-unsigned audit \
@@ -256,8 +256,7 @@ RUN set -eu; \
     sh /tmp/checks/firstboot.sh; \
     sh /tmp/checks/owner.sh; \
     sh /tmp/checks/template.sh; \
-    python3 -I /tmp/checks/console-frame.py; \
-    bash /tmp/checks/console-input.sh; \
+    bash /tmp/checks/console-stream.sh; \
     find /tmp -mindepth 1 -delete; \
     bootc container lint --fatal-warnings
 

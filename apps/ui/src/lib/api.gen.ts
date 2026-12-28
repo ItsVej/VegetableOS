@@ -2199,7 +2199,33 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    get?: never;
+    /**
+     * GET /owner/nodes/{node}/workspaces/{name}/desktop
+     * @description WebSocket. Binary messages carry the screen and copied text; text messages carry input.
+     */
+    get: {
+      parameters: {
+        query: {
+          session: string;
+        };
+        header?: never;
+        path: {
+          node: string;
+          name: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description WebSocket */
+        101: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
     put?: never;
     /** POST /owner/nodes/{node}/workspaces/{name}/desktop */
     post: {
@@ -2217,24 +2243,10 @@ export interface paths {
       requestBody: {
         content: {
           "application/json": {
-            /** @enum {unknown} */
-            action: "open" | "poll" | "close";
-            input?: (
-              | {
-                  keys: number[];
-                }
-              | {
-                  button: number;
-                  x: number;
-                  y: number;
-                }
-              | {
-                  button: number;
-                  dx: number;
-                  dy: number;
-                }
-            )[];
-            session?: string;
+            /** @description Reconnect. Refused with 409 when another page has opened a desktop on this machine since */
+            again: boolean;
+            /** @description A random name for the page that shows the desktop */
+            page: string;
             windows: boolean;
           };
         };
@@ -2247,17 +2259,8 @@ export interface paths {
           };
           content: {
             "application/json": {
-              /** @description Base64 PNG of the guest display */
-              frame?: string | null;
-              /** @description The current frame exceeded the transport limit */
-              frame_too_large?: boolean;
-              /** @description The submitted input was not accepted and can be retried */
-              input_busy?: boolean;
-              /** @enum {unknown} */
-              reason?: "frozen" | "stopped" | "busy" | "console_busy" | "unavailable" | null;
-              session?: string;
-              /** @enum {unknown} */
-              state: "waiting" | "open" | "closed";
+              /** @description Names the WebSocket to open next */
+              session: string;
             };
           };
         };

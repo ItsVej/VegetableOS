@@ -21,13 +21,26 @@
 ## Workspace desktop
 
 Open **Desktop** on a running Windows or Ubuntu workspace and select **Connect
-desktop** to view the VM console, type, and click. Windows also has a
-**Send Ctrl+Alt+Delete** action. In Windows, click the screen once to capture the
-mouse and press Esc to release it. The console works independently of guest SSH.
-Ubuntu workspaces without a desktop environment show their console instead.
-Only a signed-in owner can connect, and each machine supports one desktop
-session at a time. Close an open Incus graphical viewer before using desktop
-input in Canopy.
+desktop** to view the VM console, type, and click. Canopy sends only the parts of
+the screen that changed and lowers their quality while they move, so it stays
+usable over a mobile connection. A connection that drops is opened again.
+
+Copy and paste text between your computer and Windows with your usual shortcuts.
+On a Mac, ⌘ with a letter or digit acts as Ctrl. What you copy in Windows goes to
+your computer at once. **Copy text from the workspace** appears instead when your
+browser does not allow that, or when a program copied something by itself. Files and
+pictures stay in Windows.
+
+The first connection to a Windows workspace sets up copy and paste, which takes a
+few minutes and needs internet in the workspace. It installs two signed packages:
+the VirtIO serial driver and the SPICE guest agent. Until then, click the screen
+once to capture the mouse and press Esc to release it. Windows also has a **Send
+Ctrl+Alt+Delete** action.
+
+The screen, keyboard and mouse work independently of guest SSH. Ubuntu workspaces
+without a desktop environment show their console instead. Only a signed-in owner can
+connect, and each machine supports one desktop session at a time: opening another
+one ends the first. Close an open Incus graphical viewer before connecting.
 
 ## Instructions and skills
 

@@ -56,35 +56,6 @@ fn expired_incus_request_budget_fails_before_using_the_socket() {
     assert!(REQUEST_DEADLINE.get().is_none());
 }
 
-pub(crate) fn console_image(instance: &str) -> Result<Option<Vec<u8>>, String> {
-    let result = Command::new("/usr/bin/curl")
-        .args([
-            "-q",
-            "--fail",
-            "--silent",
-            "--noproxy",
-            "*",
-            "--proto",
-            "=http",
-            "--max-time",
-            "3",
-            "--max-filesize",
-        ])
-        // Bound the local capture separately from the much smaller relay frame.
-        .arg((68 * 1024 * 1024).to_string())
-        .args(["--unix-socket", SOCKET])
-        .arg(format!(
-            "http://localhost/1.0/instances/{instance}/console?project=default&type=vga"
-        ))
-        .output()
-        .map_err(|_| "display unavailable")?;
-    match result.status.code() {
-        Some(0) => Ok(Some(result.stdout)),
-        Some(63) => Ok(None), // Above the local limit even for a 4096 × 4096 RGBA screenshot.
-        _ => Err("display unavailable".into()),
-    }
-}
-
 #[derive(Debug, Deserialize)]
 pub struct Server {
     pub config: BTreeMap<String, serde_json::Value>,

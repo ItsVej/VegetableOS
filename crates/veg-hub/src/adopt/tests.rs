@@ -2037,7 +2037,11 @@ async fn report_that_arrives_during_a_removal_leaves_nothing_behind() {
             let principal = crate::authz::Principal::Node(node.clone());
             let app =
                 crate::nodeapi::router(crate::authz::Listener::Node, principal, inbox.clone());
-            let request = axum::http::Request::post(format!("/nodes/{node}/{path}"))
+            // The desktop waits for work in a request of its own.
+            let method = if path == "desktop" { "GET" } else { "POST" };
+            let request = axum::http::Request::builder()
+                .method(method)
+                .uri(format!("/nodes/{node}/{path}"))
                 .header("content-type", "application/json")
                 .body(axum::body::Body::from(body.to_string()))
                 .unwrap();
